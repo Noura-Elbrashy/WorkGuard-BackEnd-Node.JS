@@ -1,0 +1,196 @@
+const mongoose = require('mongoose');
+
+const DailyAttendanceSummarySchema = new mongoose.Schema({
+  user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', index: true ,  required: false},
+ 
+  branch: { type: mongoose.Schema.Types.ObjectId, ref: 'Branch', index: true },
+branchesVisited: [
+  {
+    branch: { type: mongoose.Schema.Types.ObjectId, ref: 'Branch' },
+    name: String
+  }
+]
+,
+  date: { type: Date, index: true }, // 2025-09-01 00:00
+
+decisionType: {
+  type: String,
+  enum: [
+    'WORKING_DAY',
+    'ABSENT_NO_PERMISSION',
+    'LEAVE_UNPAID',
+    'LEAVE_PAID',
+    'NON_WORKING_DAY',
+    'NO_DATA'
+  ],
+  required: true
+},
+workMode: {
+  type: String,
+  enum: ['ONSITE', 'REMOTE'],
+  default: 'ONSITE'
+}
+,
+nonWorkingReason: {
+  type: String,
+  enum: ['WEEKLY_OFF', 'HOLIDAY'],
+  default: null
+},
+  dayStatus: {
+    type: String,
+    enum: [
+      'working',
+      'holiday',
+      'absent',
+      'leave_paid',
+      'leave_unpaid',
+      'non_working_day',
+      'no_data',
+      // 'partial_leave'
+    ],
+    default: 'working'
+  },
+  payrollLocked: { type: Boolean, default: false }
+,
+  attendancePolicySnapshot: {
+  grace: {
+    lateMinutes: { type: Number, default: 0 },
+    earlyLeaveMinutes: { type: Number, default: 0 }
+  },
+  rates: {
+    latePerMinute: { type: Number, default: 0 },
+    earlyLeavePerMinute: { type: Number, default: 0 },
+      transitPerMinute: { type: Number, default: 0 },
+    absenceDayRate: { type: Number, default: 1 }
+  },
+  absence: {
+    markDayAbsent: { type: Boolean, default: true },
+      deductSalary: { type: Boolean, default: true },
+
+  deductionType: {
+    type: String,
+    enum: ['daily', 'percentage'],
+    default: 'percentage'
+  },
+
+  percentage: { type: Number, default: 100 },
+
+  dayRate: {
+    type: Number,
+    min: 0,
+    max: 1,
+    default: 1
+  },
+
+  paid: { type: Boolean, default: false }
+  },
+   policyId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'AttendancePolicy',
+    required: true
+  },
+   version: {
+    type: Number,
+    default: 1
+  },
+
+  scope: { 
+    type: String,
+    enum: ['global', 'branch', 'role', 'user'],
+    default: 'global'
+  },
+  scopeId: { type: mongoose.Schema.Types.ObjectId }, 
+  role: { type: String, enum: ['admin', 'staff'] },  
+  capturedAt: {
+    type: Date,
+    default: Date.now
+  }
+}
+,
+absenceSnapshot: {
+  isAbsent: Boolean,
+    deductSalary: Boolean,
+  paid: Boolean,
+  dayRate: {
+    type: Number,
+    min: 0,
+    max: 1
+  }
+  // countedAsUnpaidLeave: Boolean,
+  // salaryDeducted: Boolean,
+  // rule: {
+  //   type: {
+  //     type: String,
+  //     enum: ['daily', 'percentage']
+  //   },
+  //   value: Number
+  // }
+}
+
+
+,
+ adminNotes: [
+  {
+    type: String
+  }
+]
+,
+transits: [
+  {
+    fromBranch: { type: mongoose.Schema.Types.ObjectId, ref: 'Branch' },
+    fromBranchName: String,
+    toBranch: { type: mongoose.Schema.Types.ObjectId, ref: 'Branch' },
+    toBranchName: String,
+    gapMinutes: Number,
+    threshold: Number,
+    deductionMinutes: Number,
+    paid: Boolean
+  }
+]
+,
+  hasCheckIn: Boolean,
+  hasCheckOut: Boolean,
+
+  firstCheckInTime: Date,
+  lastCheckOutTime: Date,
+
+  attendanceCount: { type: Number, default: 0 },
+
+  // totalWorkedMinutes: { type: Number, default: 0 },
+  totalLateMinutes: { type: Number, default: 0 },
+  totalEarlyLeaveMinutes: { type: Number, default: 0 },
+  totalTransitDeductionMinutes: { type: Number, default: 0 },
+
+  earlyArrivalMinutes: { type: Number, default: 0 },   // حضر قبل الشيفت
+lateDepartureMinutes: { type: Number, default: 0 },  // انصرف بعد الشيفت
+
+  allInvalid: { type: Boolean, default: false },
+
+  // hasInvalidated: { type: Boolean, default: false },
+  records: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Attendance' }],
+  hasConflict: { type: Boolean, default: false },
+
+adminOverride: {
+  applied: { type: Boolean, default: false },
+  decision: {
+    type: String,
+    enum: ['count_as_working', 'keep_leave']
+  }
+,
+  decidedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  decidedAt: Date,
+  reason: String
+}
+
+}, { timestamps: true });
+
+DailyAttendanceSummarySchema.index({ user: 1, date: 1 }, { unique: true });
+DailyAttendanceSummarySchema.index({ date: -1 });
+DailyAttendanceSummarySchema.index({ user: 1, date: -1 });
+DailyAttendanceSummarySchema.index({ branch: 1, date: -1 });
+DailyAttendanceSummarySchema.index({ dayStatus: 1 });
+
+module.exports = mongoose.model(
+  'DailyAttendanceSummary',
+  DailyAttendanceSummarySchema
+);

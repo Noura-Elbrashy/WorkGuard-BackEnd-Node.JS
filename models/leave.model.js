@@ -1,3 +1,86 @@
+// const mongoose = require('mongoose');
+
+// const leaveSchema = new mongoose.Schema({
+//   user: {
+//     type: mongoose.Schema.Types.ObjectId,
+//     ref: 'User',
+//     required: true
+//   },
+//   branch: {
+//   type: mongoose.Schema.Types.ObjectId,
+//   ref: 'Branch', // لو عندك موديل Branch، أو استخدمي String لو مجرد اسم
+//   required: false,
+//   default: null
+// },
+//   leaveType: {
+//     type: String,
+//     enum: ['annual', 'sick','unpaid'],
+//     required: true
+//   },
+//   startDate: {
+//     type: Date,
+//     required: true
+//   },
+//   endDate: {
+//     type: Date,
+//     required: true
+//   },
+  
+//   leaveYear: {
+//   type: Number,
+//   index: true
+// },
+//   totalDays: {
+//     type: Number,
+//     required: true
+//   },
+//   reason: {
+//     type: String,
+//     trim: true
+//   },
+//   status: {
+//     type: String,
+//     enum: ['pending', 'approved', 'rejected', 'cancelled'],
+//     default: 'pending'
+//   },
+//   decision: {
+//   type: String,
+//   enum: ['approved', 'rejected', 'cancelled'],
+//   default: null
+// },
+// decidedBy: {
+//   type: mongoose.Schema.Types.ObjectId,
+//   ref: 'User'
+// },
+// decidedAt: {
+//   type: Date
+// },
+
+//   rejectionReason: {
+//     type: String,
+//     trim: true
+//   },
+//   approvedBy: {
+//     type: mongoose.Schema.Types.ObjectId,
+//     ref: 'User'
+//   },
+//   approvedAt: Date,
+
+//     isPaid: { type: Boolean, default: false },
+//   autoApplied: { type: Boolean, default: false }, // لو الإنشـاء تم تلقائيًا (auto-absence)
+//   metadata: { type: mongoose.Schema.Types.Mixed, default: {} }
+// }, { timestamps: true });
+
+
+// // Indexes
+// leaveSchema.index({ user: 1, startDate: -1 });
+// leaveSchema.index({ status: 1 });
+// leaveSchema.index({ leaveType: 1 });
+// leaveSchema.index({ user: 1, status: 1, startDate: -1 });
+
+// module.exports = mongoose.model('Leave', leaveSchema);
+
+
 const mongoose = require('mongoose');
 
 const leaveSchema = new mongoose.Schema({
@@ -6,57 +89,96 @@ const leaveSchema = new mongoose.Schema({
     ref: 'User',
     required: true
   },
-  leaveType: {
-    type: String,
-    enum: ['annual', 'sick', 'emergency', 'unpaid', 'maternity', 'paternity'],
+
+  branch: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Branch',
     required: true
   },
+
+  leaveType: {
+    type: String,
+    enum: ['annual', 'sick', 'unpaid'],
+    required: true
+  },
+
   startDate: {
     type: Date,
     required: true
   },
+
   endDate: {
     type: Date,
     required: true
   },
+
+  leaveYear: {
+    type: Number,
+    index: true
+  },
+
   totalDays: {
     type: Number,
     required: true
   },
+
   reason: {
     type: String,
     trim: true
   },
+
   status: {
     type: String,
     enum: ['pending', 'approved', 'rejected', 'cancelled'],
-    default: 'pending'
+    default: 'pending',
+    index: true
   },
+
+  // 🎯 Decision (Single source of truth)
+  decision: {
+    type: String,
+    enum: ['approved', 'rejected', 'cancelled'],
+    default: null
+  },
+
+  decidedBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null
+  },
+
+  decidedAt: {
+    type: Date,
+    default: null
+  },
+
   rejectionReason: {
     type: String,
     trim: true
   },
-  approvedBy: {
-    type: mongoose.Schema.Types.ObjectId,
-    ref: 'User'
-  },
-  approvedAt: Date,
-  createdAt: {
-    type: Date,
-    default: Date.now
-  },
-  updatedAt: Date
-});
 
-// تحديث الحقل تلقائيًا عند أي تعديل
-leaveSchema.pre('save', function (next) {
-  this.updatedAt = new Date();
-  next();
-});
+  // 💰 Payment result (after approval)
+  isPaid: {
+    type: Boolean,
+    default: false
+  },
 
-// فهرسة لتحسين الأداء
+  autoApplied: {
+    type: Boolean,
+    default: false
+  },
+
+  metadata: {
+    type: mongoose.Schema.Types.Mixed,
+    default: {}
+  }
+
+}, { timestamps: true });
+
+
+// Indexes
 leaveSchema.index({ user: 1, startDate: -1 });
-leaveSchema.index({ status: 1 });
+leaveSchema.index({ user: 1, status: 1 });
 leaveSchema.index({ leaveType: 1 });
 
 module.exports = mongoose.model('Leave', leaveSchema);

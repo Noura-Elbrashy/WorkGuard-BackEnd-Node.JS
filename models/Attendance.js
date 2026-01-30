@@ -4,123 +4,126 @@ const mongoose = require('mongoose');
 const attendanceSchema = new mongoose.Schema({
   user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   branch: { type: mongoose.Schema.Types.ObjectId, ref: 'Branch', required: true },
+
   checkInTime: { type: Date, required: true },
   checkOutTime: { type: Date },
   durationMinutes: { type: Number },
-  locationIn: { lat: { type: Number, required: true }, lng: { type: Number, required: true } },
-  locationOut: { lat: { type: Number }, lng: { type: Number } },
+
+  locationIn: {
+    lat: { type: Number, required: false },
+    lng: { type: Number, required: false }
+  },
+  locationOut: {
+    lat: { type: Number, required: false },
+    lng: { type: Number, required: false }
+  },
+
   outOfLocation: { type: Boolean, default: false },
-  dayStatus: { type: String, enum: ['working', 'holiday', 'absent'], default: 'working' },
+
+  // dayStatus: فقط للحالات التشغيلية؛ invalidation منفصل بواسطة الحقل boolean
+  dayStatus: { type: String, enum: ['working','holiday','absent','leave_paid', 'leave_unpaid'], default: 'working' },
+
+  // علم لإبطال السجل (مستقل عن dayStatus)
+  invalidated: { type: Boolean, default: false },
+  invalidatedAt: { type: Date, default: null },
+  invalidatedBy: { type: String, default: null }, // 'system' أو admin id
+  invalidatedReason: { type: String, default: null },
+
   lateMinutes: { type: Number, default: 0 },
   earlyLeaveMinutes: { type: Number, default: 0 },
-  
-  // إضافة حقول جديدة للأمان والتتبع
-  deviceFingerprint: { 
-    type: String,
-    required: true 
-  },
-  deviceId: String, 
+ earlyArrivalMinutes: { type: Number, default: 0 },   // حضر قبل الشيفت
+lateDepartureMinutes: { type: Number, default: 0 },  // انصرف بعد الشيفت
+
+  // transit info
+  transitFromBranch: { type: mongoose.Schema.Types.ObjectId, ref: 'Branch', default: null },
+  transitGapMinutes: { type: Number, default: 0 },
+  transitPaid: { type: Boolean, default: true },
+  transitDeductionMinutes: { type: Number, default: 0 },
+transitAppliedAt: { type: Date, default: null },
+
+  reviewRequired: { type: Boolean, default: false }, // لو الأدمن لازم يفحصه
+  reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  reviewedAt: { type: Date, default: null },
+
+  notes: [],
+  //{ type: String, default: '' }
+  adminNotes: [],
+  // { type: String, default: '' },
+
+  // أمان/جهاز
+  deviceFingerprint: { type: String }, // لو محتاجة تخلّيها required فكري قبل كده
+  deviceId: { type: String },
   deviceInfo: {
-    userAgent: String,
-    platform: String,
-    browserFingerprint: String
+    userAgent: { type: String },
+    platform: { type: String },
+    browserFingerprint: { type: String }
   },
-  
-  // معلومات التحقق والأمان
+// Attendance schema
+workMode: {
+  type: String,
+  enum: ['ONSITE', 'REMOTE'],
+  default: 'ONSITE'
+}
+,
   verificationMethods: [{
-    method: {
-      type: String,
-      enum: ['location', 'wifi', 'biometrics', 'device', 'emergency']
-    },
-    verified: Boolean,
-    timestamp: {
-      type: Date,
-      default: Date.now
-    }
+    method: { type: String, enum: ['location', 'wifi', 'biometrics', 'device', 'emergency'] },
+    verified: { type: Boolean, default: false },
+    timestamp: { type: Date, default: Date.now }
   }],
-  
-  // معلومات الاتصال والشبكة
-  ipAddress: String,
-  isRemoteCheckin: {
-    type: Boolean,
-    default: false
-  },
-  isRemoteCheckout: {
-    type: Boolean,
-    default: false
-  },
-  
-  // حالة الموافقة والمراجعة
-  approved: {
-    type: Boolean,
-    default: true
-  },
-  reviewRequired: {
-    type: Boolean,
-    default: false
-  },
-  reviewedBy: {
-    type: mongoose.Schema.Types.ObjectId,
-    ref: 'User'
-  },
-  reviewedAt: Date,
-  
-  // ملاحظات
-  notes: String,
-  adminNotes: String,
-  
-  // تقييم الأمان
-  securityScore: {
-    type: Number,
-    min: 0,
-    max: 100,
-    default: 100
-  },
-  
- 
-  metadata: {
-    type: mongoose.Schema.Types.Mixed
-  }
+
+  ipAddress: { type: String },
+  isRemoteCheckin: { type: Boolean, default: false },
+  isRemoteCheckout: { type: Boolean, default: false },
+autoInvalidated: {
+  type: Boolean,
+  default: false
+},
+
+  approved: { type: Boolean, default: true }, // لو عندك عملية موافقة لاحقة، خليها false افتراضيًا حسب سياستك
+
+  securityScore: { type: Number, min: 0, max: 100, default: 100 },
+
+  metadata: { type: mongoose.Schema.Types.Mixed, default: {} }
+
 }, {
   timestamps: true
 });
 
-// إضافة فهارس للأداء
+// Indexes مفيدة
 attendanceSchema.index({ user: 1, checkInTime: -1 });
 attendanceSchema.index({ branch: 1, checkInTime: -1 });
 attendanceSchema.index({ checkInTime: -1 });
 attendanceSchema.index({ dayStatus: 1 });
 attendanceSchema.index({ deviceFingerprint: 1 });
 attendanceSchema.index({ deviceId: 1 });
-attendanceSchema.index({ approved: 1 });
-attendanceSchema.index({ reviewRequired: 1 });
+// partial index للي لسه معملهمش checkout
+attendanceSchema.index({ user: 1 }, { partialFilterExpression: { checkOutTime: { $exists: false } } });
 
-// إضافة دالة لحساب مدة العمل
+// Methods
 attendanceSchema.methods.calculateWorkDuration = function() {
   if (this.checkInTime && this.checkOutTime) {
-    const duration = this.checkOutTime - this.checkInTime;
-    this.durationMinutes = Math.floor(duration / 60000);
+    const durationMs = new Date(this.checkOutTime) - new Date(this.checkInTime);
+    this.durationMinutes = Math.max(0, Math.floor(durationMs / 60000));
     return this.durationMinutes;
   }
+  this.durationMinutes = undefined;
   return 0;
 };
 
-// إضافة دالة لتقييم الأمان
 attendanceSchema.methods.calculateSecurityScore = function() {
   let score = 100;
-  
-  // خصم نقاط حسب العوامل المختلفة
+
   if (this.outOfLocation) score -= 20;
   if (this.isRemoteCheckin) score -= 10;
-  if (this.lateMinutes > 0) score -= Math.min(this.lateMinutes / 2, 15);
-  if (this.earlyLeaveMinutes > 0) score -= Math.min(this.earlyLeaveMinutes / 2, 15);
-  
-  // زيادة النقاط للتحقق الإضافي
-  const verifiedMethods = this.verificationMethods.filter(v => v.verified).length;
+  if (this.lateMinutes && this.lateMinutes > 0) score -= Math.min(this.lateMinutes / 2, 15);
+  if (this.earlyLeaveMinutes && this.earlyLeaveMinutes > 0) score -= Math.min(this.earlyLeaveMinutes / 2, 15);
+
+  const verifiedMethods = (this.verificationMethods || []).filter(v => v.verified).length;
   if (verifiedMethods > 2) score += 5;
-  
-  this.securityScore = Math.max(0, Math.min(100, score));
-  return this.securityScore;
+
+  score = Math.max(0, Math.min(100, score));
+  this.securityScore = score;
+  return score;
 };
 
 module.exports = mongoose.model('Attendance', attendanceSchema);

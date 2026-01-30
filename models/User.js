@@ -28,6 +28,40 @@ const userSchema = new mongoose.Schema({
     enum: ['staff', 'admin'],
     default: 'staff',
   },
+  employmentStatus: {
+  type: String,
+  enum: ['active', 'resigned', 'terminated', 'suspended'],
+  default: 'active'
+},
+employmentHistory: [
+  {
+    startDate: {
+      type: Date,
+      required: true
+    },
+    endDate: {
+      type: Date,
+      default: null
+    },
+    status: {
+      type: String,
+      enum: ['active', 'resigned', 'terminated', 'suspended'],
+      required: true
+    },
+    reason: String
+  }
+]
+,
+employmentStartDate: {
+  type: Date,
+  default: null
+},
+
+employmentEndedAt: Date,
+employmentEndReason: String,
+
+rehireDate: Date,
+
   branches: [
     {
       type: mongoose.Schema.Types.ObjectId,
@@ -37,6 +71,32 @@ const userSchema = new mongoose.Schema({
   phone: String,
   address: String,
   salary: Number,
+
+// leaveBalance: {
+//   annualDays: { type: Number, default: 21 },
+//   sickDays: { type: Number, default: 10 },
+//   specialDays: { type: Number, default: 0 },
+
+//   unpaidAllowed: { type: Boolean, default: true },
+
+//   lastBalanceUpdatedAt: { type: Date, default: Date.now },
+
+//   // annualYear: Number,
+//   // sickYear: Number
+// },
+
+// leaveYear: {
+//   type: Number,
+//   required: true,
+//   index: true
+// }
+leaveYear: {
+  type: Number,
+  required: true,
+  default: new Date().getFullYear()
+}
+
+,
   requiredWorkingDays: {
     type: Number,
     default: 5,
@@ -68,62 +128,87 @@ const userSchema = new mongoose.Schema({
     type: Boolean,
     default: false,
   },
+  allowedTransitMinutes: {
+  type: Number,
+  default: null, 
+  min : 0
+}
+,
   feedback: [
-    {
-      message: String,
-      isWarning: Boolean,
-      date: {
-        type: Date,
-        default: Date.now,
-      },
+  {
+    message: {
+      type: String,
+      required: true
     },
-  ],
-  // تحديث هيكل الأجهزة المسجلة مع الحفاظ على الحقول الموجودة
-  registeredDevices: [
-    {
-      deviceFingerprint: {
-        type: String,
-        required: true
-      },
-      approved: {
-        type: Boolean,
-        default: false,
-      },
-    
-      deviceId: String, 
-      userAgent: String,
-      platform: String,
-      registeredAt: {
-        type: Date,
-        default: Date.now
-      },
-      approvedAt: Date,
-      approvedBy: {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: 'User'
-      },
-      lastUsed: {
-        type: Date,
-        default: Date.now
-      },
-      isActive: {
-        type: Boolean,
-        default: true
-      },
-      // معلومات إضافية للأمان
-      securityFlags: {
-        suspiciousActivity: {
-          type: Boolean,
-          default: false
-        },
-        multipleFailedAttempts: {
-          type: Number,
-          default: 0
-        },
-        lastFailedAttempt: Date
-      }
+    isWarning: {
+      type: Boolean,
+      default: false
     },
-  ],
+    visibleToEmployee: {
+      type: Boolean,
+      default: false // 👈 الافتراضي مخفي
+    },
+    createdAt: {
+      type: Date,
+      default: Date.now
+    },
+    updatedAt: {
+      type: Date
+    }
+  }
+]
+
+  ,registeredDevices: [
+  {
+    deviceId: {
+      type: String,
+      required: true
+    },
+
+    userAgent: String,
+    platform: String,
+
+    approved: {
+      type: Boolean,
+      default: false
+    },
+
+    approvedAt: Date,
+    approvedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User'
+    },
+
+    registeredAt: {
+      type: Date,
+      default: Date.now
+    },
+
+    lastUsed: {
+      type: Date,
+      default: Date.now
+    },
+
+    isActive: {
+      type: Boolean,
+      default: true
+    },
+
+    // Security flags (ممتازة وسيبيها)
+    securityFlags: {
+      suspiciousActivity: {
+        type: Boolean,
+        default: false
+      },
+      multipleFailedAttempts: {
+        type: Number,
+        default: 0
+      },
+      lastFailedAttempt: Date
+    }
+  }
+]
+,
   remotePermissions: [
     {
       branchId: {
@@ -141,12 +226,26 @@ const userSchema = new mongoose.Schema({
         default: Date.now
       },
       reason: String,
-      isActive: {
-        type: Boolean,
-        default: true
-      }
+      revoked: {
+  type: Boolean,
+  default: false
+},
+revokedAt: Date,
+revokedBy: {
+  type: mongoose.Schema.Types.ObjectId,
+  ref: 'User'
+},
+revokedReason: String
+
+      // isActive: {
+      //   type: Boolean,
+      //   default: true
+      // }
     },
   ],
+
+
+
   activationToken: {
     type: String,
   },
@@ -154,12 +253,23 @@ const userSchema = new mongoose.Schema({
     type: Boolean,
     default: false,
   },
-  // إضافة حقول جديدة للبيومتريكس والأمان
-  biometricsEnabled: {
+  
+  // ✅ هل البصمة مطلوبة ولا لأ (الادمن يقدر يطفيها لموظف معيّن)
+  biometricsRequired: {
     type: Boolean,
-    default: false
+    default: true
   },
-  biometricsRegisteredAt: Date,
+
+
+  // ✅ طلب إعادة تعيين بصمة
+ biometricsEnabled: {
+  type: Boolean,
+  default: false
+},
+biometricsRegisteredAt: Date,
+biometricsLastVerifiedAt: Date,
+
+
   // إحصائيات المستخدم
   stats: {
     totalCheckIns: {
@@ -174,6 +284,10 @@ const userSchema = new mongoose.Schema({
       type: Number,
       default: 0
     },
+    totalTransitDeductionMinutes: {
+    type: Number,
+    default: 0
+  },
     lastCheckIn: Date,
     lastCheckOut: Date
   },
@@ -185,7 +299,7 @@ const userSchema = new mongoose.Schema({
     },
     requireBiometrics: {
       type: Boolean,
-      default: false
+      default: true
     },
     sessionTimeout: {
       type: Number,
@@ -194,9 +308,7 @@ const userSchema = new mongoose.Schema({
   }
 });
 
-// إضافة فهارس للأداء
-userSchema.index({ email: 1 });
-userSchema.index({ 'registeredDevices.deviceFingerprint': 1 });
+//index
 userSchema.index({ 'registeredDevices.approved': 1 });
 userSchema.index({ branches: 1 });
 
@@ -206,5 +318,10 @@ userSchema.pre('save', async function (next) {
   this.password = await bcrypt.hash(this.password, salt);
   next();
 });
+
+
+userSchema.index({ 'remotePermissions.date': 1 });
+userSchema.index({ 'remotePermissions.branchId': 1 });
+userSchema.index({ 'remotePermissions.revoked': 1 });
 
 module.exports = mongoose.model('User', userSchema);

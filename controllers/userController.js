@@ -1,42 +1,90 @@
-const User = require('../models/User');
+const { v4: uuidv4 } = require('uuid');
 const Attendance = require('../models/Attendance');
 const bcrypt = require('bcryptjs');
+const User = require('../models/User');
+
 const jwt = require('jsonwebtoken');
 const { sendAlert } = require('../config/nodemailer');
+const calcPayrollForUser = require('../helpers/calcPayrollForUser');
+const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
+const getWeekRange = require('../helpers/getWeekRange');
+const recalculateDayForUser = require('../helpers/recalculateDayForUser');
+const UserLeaveYear = require('../models/UserLeaveYear');
+// const getEffectiveAttendancePolicy = require('../helpers/getEffectiveAttendancePolicy');
+const {
+  getEffectiveAttendancePolicy,
+  clearPolicyCache
+} = require('../helpers/getEffectiveAttendancePolicy');
+
+
+const getEffectiveLeaveSettings =
+  require('../helpers/getEffectiveLeaveSettings');
+const normalizeDay = require('../helpers/normalizeDay');
+const isPayrollLocked = require('../helpers/isPayrollLocked');
+
 
 exports.getAllUsers = async (req, res) => {
   try {
-    let { page = 1, limit = 10, name, branch } = req.query;
+    let { page = 1, limit = 10, name, branch, status } = req.query;
     page = parseInt(page);
     limit = parseInt(limit);
     const skip = (page - 1) * limit;
 
-    // Build query object
-    let query = {};
-    if (name) {
-      // Trim and normalize spaces
-      const normalizedName = name.trim().replace(/\s+/g, ' ');
-      // Split search term into words
-      const words = normalizedName.split(' ').filter(word => word.length > 0);
-      // Create regex for each word
-      const regexConditions = words.map(word => ({
-        name: { $regex: word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' }
-      }));
-      // Use $and to ensure all words match (in any order)
-      query.$and = regexConditions.length > 0 ? regexConditions : [{ name: { $regex: normalizedName, $options: 'i' } }];
-    }
+    let query = {
+      // employmentStatus: 'active',
+      // isActive: true
+    };
+
+    // 🟡 status filter
+   if (status) {
+  switch (status) {
+    case 'active':
+      query.employmentStatus = 'active';
+      query.isActive = true;
+      break;
+
+    case 'inactive': // لسه مافعلش
+    case 'pending':
+      query.isActive = false;
+      break;
+
+    case 'former':
+      query.employmentStatus = { 
+        $in: ['resigned', 'terminated', 'suspended'] 
+      };
+      break;
+
+    case 'all':
+      delete query.employmentStatus;
+      delete query.isActive;
+      break;
+  }
+}
+
+
+    // 🟡 branch filter
     if (branch) {
       query.branches = branch;
     }
 
-    // Debug log
-    console.log('Employee filter query:', query);
+    // 🟡 name search
+    if (name) {
+      const normalizedName = name.trim().replace(/\s+/g, ' ');
+      const words = normalizedName.split(' ').filter(Boolean);
+
+      query.$and = words.map(word => ({
+        name: {
+          $regex: word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+          $options: 'i'
+        }
+      }));
+    }
+
     const users = await User.find(query)
       .select('-password')
       .populate('branches')
       .skip(skip)
       .limit(limit);
-    console.log('Filtered users:', users.map(u => u.name));
 
     const totalUsers = await User.countDocuments(query);
 
@@ -47,10 +95,10 @@ exports.getAllUsers = async (req, res) => {
       users
     });
   } catch (err) {
-    console.error('Error fetching users:', err);
     res.status(500).json({ message: 'Failed to fetch users', error: err.message });
   }
 };
+
 
 exports.getUserById = async (req, res) => {
   try {
@@ -58,7 +106,7 @@ exports.getUserById = async (req, res) => {
 
     // لو مش أدمن ومش بيطلب بياناته
     if (req.user.role !== 'admin' && requestedId !== req.user.id) {
-      return res.status(403).json({ message: 'غير مسموح لك بالوصول لهذه البيانات' });
+      return res.status(403).json({ message: 'You are not allowed to access this data' });
     }
 
     const user = await User.findById(requestedId)
@@ -72,8 +120,9 @@ exports.getUserById = async (req, res) => {
     const attendance = await Attendance.find({ user: requestedId })
       .populate('branch')
       .sort({ checkInTime: -1 });
+res.json({ user });
 
-    res.json({ user, attendance });
+    // res.json({ user, attendance });
   } catch (err) {
     console.error('Error fetching user:', err);
     res.status(500).json({ message: 'Failed to fetch user', error: err.message });
@@ -81,50 +130,299 @@ exports.getUserById = async (req, res) => {
 };
 
 
+//  lightweight search for selects (HR safe)
+
+//   exports.searchUsers = async (req, res) => {
+//     const { q = '' } = req.query;
+
+//     const users = await User.find({
+//       $or: [
+//         { name: { $regex: q, $options: 'i' } },
+//         { email: { $regex: q, $options: 'i' } }
+//       ]
+//     })
+//       .select('_id name email')
+//       .limit(10)
+//       .lean();
+
+//     res.json({
+//       data: users
+//     });
+//   }
+// ;
+exports.searchUsers = async (req, res) => {
+  const { q = '', branch } = req.query;
+
+  const query = {
+    $or: [
+      { name: { $regex: q, $options: 'i' } },
+      { email: { $regex: q, $options: 'i' } }
+    ]
+  };
+
+  if (branch) {
+    query.branches = branch;
+  }
+
+  const users = await User.find(query)
+    .select('_id name email')
+    .limit(10)
+    .lean();
+
+  res.json({ data: users });
+};
+
+//1
+// exports.updateUser = async (req, res) => {
+//   try {
+//     const {
+//       name, email, branches, role, password, phone, address, salary,
+//       requiredWorkingDays, workingDaysNames, workingHoursPerDay,
+//       workStartTime, workEndTime, absenceDeductionRate, lateDeductionRate,
+//       earlyLeaveDeductionRate, allowRemoteAbsence,allowedTransitMinutes,  requireBiometrics,
+
+//     } = req.body;
+
+//     const updateData = {};
+//     if (name) updateData.name = name;
+//     if (email) updateData.email = email;
+//     if (role) updateData.role = role;
+//     if (branches && Array.isArray(branches)) updateData.branches = branches;
+//     if (phone) updateData.phone = phone;
+//     if (address) updateData.address = address;
+//     if (salary !== undefined) updateData.salary = Number(salary);
+//     if (requiredWorkingDays !== undefined) updateData.requiredWorkingDays = Number(requiredWorkingDays);
+    
+//     if (workingDaysNames !== undefined) {
+//   if (Array.isArray(workingDaysNames)) {
+//     // الحالة الصح الجديدة: جاية Array من الفرونت
+//     updateData.workingDaysNames = workingDaysNames;
+//   } else if (typeof workingDaysNames === 'string') {
+//     // لو عندك داتا قديمة أو كول قديم بيبعت string
+//     updateData.workingDaysNames = workingDaysNames
+//       .split(',')
+//       .map(d => d.trim())
+//       .filter(Boolean);
+//   }
+// }
+
+//     if (workingHoursPerDay !== undefined) updateData.workingHoursPerDay = Number(workingHoursPerDay);
+//     if (workStartTime) updateData.workStartTime = workStartTime;
+//     if (workEndTime) updateData.workEndTime = workEndTime;
+//     if (absenceDeductionRate !== undefined) updateData.absenceDeductionRate = Number(absenceDeductionRate);
+//     if (lateDeductionRate !== undefined) updateData.lateDeductionRate = Number(lateDeductionRate);
+//     if (earlyLeaveDeductionRate !== undefined) updateData.earlyLeaveDeductionRate = Number(earlyLeaveDeductionRate);
+//     if (allowRemoteAbsence !== undefined) updateData.allowRemoteAbsence = allowRemoteAbsence;
+// if (allowedTransitMinutes !== undefined) {
+//   updateData.allowedTransitMinutes = Number(allowedTransitMinutes) || 0;
+// }
+// // if (typeof requireBiometrics === 'boolean') {
+// //   updateData.securitySettings.requireBiometrics = requireBiometrics;
+// // }
+// if (typeof requireBiometrics === 'boolean') {
+//   updateData.securitySettings = {
+//     ...(updateData.securitySettings || {}),
+//     requireBiometrics
+//   };
+// }
+
+//     if (password) {
+//       updateData.password = await bcrypt.hash(password, 10);
+//     }
+
+//     const user = await User.findByIdAndUpdate(req.params.id, updateData, { new: true, runValidators: true }).select('-password').populate('branches');
+    
+//     if (!user) {
+//       return res.status(404).json({ message: 'User not found' });
+//     }
+//     res.json({ message: 'User updated successfully', user });
+//   } catch (err) {
+//     console.error('Error updating user:', err);
+//     res.status(500).json({ message: 'Failed to update user', error: err.message });
+//   }
+// };
 
 
-// userController.js - exports.updateUser المحدث
+
 exports.updateUser = async (req, res) => {
   try {
     const {
       name, email, branches, role, password, phone, address, salary,
       requiredWorkingDays, workingDaysNames, workingHoursPerDay,
-      workStartTime, workEndTime, absenceDeductionRate, lateDeductionRate,
-      earlyLeaveDeductionRate, allowRemoteAbsence
+      workStartTime, workEndTime,
+      allowRemoteAbsence, allowedTransitMinutes, requireBiometrics
     } = req.body;
 
     const updateData = {};
+
     if (name) updateData.name = name;
     if (email) updateData.email = email;
     if (role) updateData.role = role;
-    if (branches && Array.isArray(branches)) updateData.branches = branches;
+    if (Array.isArray(branches)) updateData.branches = branches;
     if (phone) updateData.phone = phone;
     if (address) updateData.address = address;
     if (salary !== undefined) updateData.salary = Number(salary);
-    if (requiredWorkingDays !== undefined) updateData.requiredWorkingDays = Number(requiredWorkingDays);
-    if (workingDaysNames) updateData.workingDaysNames = workingDaysNames.split(',').map(day => day.trim());
-    if (workingHoursPerDay !== undefined) updateData.workingHoursPerDay = Number(workingHoursPerDay);
+
+    if (requiredWorkingDays !== undefined)
+      updateData.requiredWorkingDays = Number(requiredWorkingDays);
+
+    if (workingDaysNames !== undefined) {
+      updateData.workingDaysNames = Array.isArray(workingDaysNames)
+        ? workingDaysNames
+        : String(workingDaysNames)
+            .split(',')
+            .map(d => d.trim())
+            .filter(Boolean);
+    }
+
+    if (workingHoursPerDay !== undefined)
+      updateData.workingHoursPerDay = Number(workingHoursPerDay);
+
     if (workStartTime) updateData.workStartTime = workStartTime;
     if (workEndTime) updateData.workEndTime = workEndTime;
-    if (absenceDeductionRate !== undefined) updateData.absenceDeductionRate = Number(absenceDeductionRate);
-    if (lateDeductionRate !== undefined) updateData.lateDeductionRate = Number(lateDeductionRate);
-    if (earlyLeaveDeductionRate !== undefined) updateData.earlyLeaveDeductionRate = Number(earlyLeaveDeductionRate);
-    if (allowRemoteAbsence !== undefined) updateData.allowRemoteAbsence = allowRemoteAbsence;
+
+    if (allowedTransitMinutes !== undefined)
+      updateData.allowedTransitMinutes = Number(allowedTransitMinutes) || 0;
+
+    if (typeof allowRemoteAbsence === 'boolean')
+      updateData.allowRemoteAbsence = allowRemoteAbsence;
+
+    if (typeof requireBiometrics === 'boolean') {
+      updateData.securitySettings = {
+        ...(updateData.securitySettings || {}),
+        requireBiometrics
+      };
+    }
 
     if (password) {
       updateData.password = await bcrypt.hash(password, 10);
     }
 
-    const user = await User.findByIdAndUpdate(req.params.id, updateData, { new: true, runValidators: true }).select('-password').populate('branches');
+    const user = await User.findByIdAndUpdate(
+      req.params.id,
+      updateData,
+      { new: true, runValidators: true }
+    )
+      .select('-password')
+      .populate('branches');
+
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
-    res.json({ message: 'User updated successfully', user });
+
+    // 🔁 Fire & Forget recalculation
+   setImmediate(async () => {
+  try {
+    const today = normalizeDay(new Date());
+    const start = normalizeDay(new Date());
+    start.setMonth(start.getMonth() - 2);
+
+    for (let d = new Date(start); d <= today; d.setDate(d.getDate() + 1)) {
+      const day = normalizeDay(d);
+
+      const locked = await isPayrollLocked(user._id, day);
+      if (locked) continue;
+
+      await recalculateDayForUser(user._id, day);
+    }
+
+    console.log(`[UserRecalcDone] user=${user._id}`);
+  } catch (err) {
+    console.error(
+      `[UserRecalcFailed] user=${user._id}`,
+      err.message
+    );
+  }
+});
+
+
+    return res.json({
+      message: 'User updated successfully. Attendance & payroll recalculation started.',
+      user
+    });
+
   } catch (err) {
     console.error('Error updating user:', err);
-    res.status(500).json({ message: 'Failed to update user', error: err.message });
+    return res.status(500).json({
+      message: 'Failed to update user',
+      error: err.message
+    });
   }
 };
+
+
+
+
+//reused functions
+// exports.deactivateUser = async (req, res) => {
+//   try {
+//     const { reason, status } = req.body;
+
+//     const user = await User.findById(req.params.id);
+//     if (!user) {
+//       return res.status(404).json({ message: 'User not found' });
+//     }
+
+//     // 🔴 قفل آخر فترة عمل
+//     const lastPeriod = user.employmentHistory?.[user.employmentHistory.length - 1];
+
+//     if (lastPeriod && !lastPeriod.endDate) {
+//       lastPeriod.endDate = new Date();
+//       lastPeriod.status = status || 'terminated';
+//       lastPeriod.reason = reason || null;
+//     }
+
+//     // ⚠️ نخلي القديم شغال مؤقتًا
+//     user.employmentStatus = status || 'terminated';
+//     user.employmentEndedAt = new Date();
+//     user.employmentEndReason = reason || null;
+//     user.isActive = false;
+
+//     await user.save();
+
+//     res.json({
+//       message: 'Employee deactivated successfully',
+//       user
+//     });
+//   } catch (err) {
+//     console.error(err);
+//     res.status(500).json({ message: 'Failed to deactivate user' });
+//   }
+// };
+
+
+// exports.rehireUser = async (req, res) => {
+//   try {
+//     const user = await User.findById(req.params.id);
+//     if (!user) {
+//       return res.status(404).json({ message: 'User not found' });
+//     }
+
+//     // 🟢 فتح فترة عمل جديدة
+//     user.employmentHistory.push({
+//       startDate: new Date(),
+//       endDate: null,
+//       status: 'active'
+//     });
+
+//     // ⚠️ الحقول القديمة (مؤقتًا)
+//     user.employmentStatus = 'active';
+//     user.employmentEndedAt = null;
+//     user.employmentEndReason = null;
+//     user.isActive = true;
+
+//     await user.save();
+
+//     res.json({
+//       message: 'Employee rehired successfully',
+//       user
+//     });
+//   } catch (err) {
+//     console.error(err);
+//     res.status(500).json({ message: 'Failed to rehire user' });
+//   }
+// };
+
 
 exports.deleteUser = async (req, res) => {
   try {
@@ -139,243 +437,200 @@ exports.deleteUser = async (req, res) => {
   }
 };
 
+// exports.addFeedback = async (req, res) => {
+//   try {
+//     const { message, isWarning } = req.body;
+//     const user = await User.findByIdAndUpdate(
+//       req.params.id,
+//       { $push: { feedback: { message, isWarning } } },
+//       { new: true }
+//     );
+//     if (!user) {
+//       return res.status(404).json({ message: 'User not found' });
+//     }
+//     res.json({ message: 'Feedback added', user });
+//   } catch (err) {
+//     console.error('Error adding feedback:', err);
+//     res.status(500).json({ message: 'Failed to add feedback', error: err.message });
+//   }
+// };
 exports.addFeedback = async (req, res) => {
   try {
-    const { message, isWarning } = req.body;
+    const { message, isWarning, visibleToEmployee } = req.body;
+
     const user = await User.findByIdAndUpdate(
       req.params.id,
-      { $push: { feedback: { message, isWarning } } },
+      {
+        $push: {
+          feedback: {
+            message,
+            isWarning: !!isWarning,
+            visibleToEmployee: !!visibleToEmployee,
+            createdAt: new Date()
+          }
+        }
+      },
       { new: true }
     );
+
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
-    res.json({ message: 'Feedback added', user });
+
+    res.json({ message: 'Feedback added', feedback: user.feedback });
   } catch (err) {
     console.error('Error adding feedback:', err);
-    res.status(500).json({ message: 'Failed to add feedback', error: err.message });
+    res.status(500).json({ message: 'Failed to add feedback' });
   }
 };
 
-// exports.getMonthlyReport = async (req, res) => {
-//   try {
-//     const { userId, year, month } = req.params;
-//     const startDate = new Date(year, month - 1, 1);
-//     const endDate = new Date(year, month, 0);
-//     const daysInMonth = endDate.getDate();
-
-//     const user = await User.findById(userId);
-//     if (!user) return res.status(404).json({ message: 'User not found' });
-
-//     const attendance = await Attendance.find({
-//       user: userId,
-//       checkInTime: { $gte: startDate, $lte: endDate },
-//     }).populate('branch');
-
-//     const workingDays = [];
-//     const holidays = [];
-//     const absences = [];
-//     let totalLateMinutes = 0;
-//     let totalEarlyLeaveMinutes = 0;
-
-
-//     let expectedWorkingDaysInMonth = 0;
-//     for (let day = 1; day <= daysInMonth; day++) {
-//       const date = new Date(year, month - 1, day);
-//       const dayName = date.toLocaleString('en-us', { weekday: 'long' });
-//       // if (!user.workingDaysNames.includes(dayName)) continue; // Skip non-working days
-      
-// // إذا كان اليوم في workingDaysNames، زِد العداد
-//         if (user.workingDaysNames.includes(dayName)) {
-//           expectedWorkingDaysInMonth++;
-//         } else {
-//           continue; // تخطي الأيام غير العاملة (مثل الجمعة/السبت إذا لم تكن في workingDaysNames)
-//         }
-//       const record = attendance.find(
-//         (r) => new Date(r.checkInTime).toDateString() === date.toDateString()
-//       );
-//       if (record) {
-//         if (record.dayStatus === 'working') {
-//           workingDays.push(date);
-//           totalLateMinutes += record.lateMinutes || 0;
-//           totalEarlyLeaveMinutes += record.earlyLeaveMinutes || 0;
-//         } else if (record.dayStatus === 'holiday') holidays.push(date);
-//         else if (record.dayStatus === 'absent') absences.push(date);
-//       } else {
-//         absences.push(date);
-//       }
-//     }
-
-//     const expectedWorkingDays = user.workingDaysNames.length * 4; // Approx 4 weeks
-//     // const absenceDeduction = absences.length * (user.salary / expectedWorkingDays) * user.absenceDeductionRate;
-//     const absenceDeduction = absences.length * (user.salary / expectedWorkingDaysInMonth) * user.absenceDeductionRate;
-//     const lateDeduction = (totalLateMinutes / 60) * (user.salary / (expectedWorkingDaysInMonth * user.workingHoursPerDay)) * user.lateDeductionRate;
-//     const earlyDeduction = (totalEarlyLeaveMinutes / 60) * (user.salary / (expectedWorkingDaysInMonth * user.workingHoursPerDay)) * user.earlyLeaveDeductionRate;
-//     const netSalary = user.salary - absenceDeduction - lateDeduction - earlyDeduction;
-
-//     res.json({
-//       workingDays: workingDays.length,
-//       holidays: holidays.length,
-//       absences: absences.length,
-//       totalLateMinutes,
-//       totalEarlyLeaveMinutes,
-//       deductions: { absence: absenceDeduction, late: lateDeduction, early: earlyDeduction },
-//       netSalary,
-//       records: attendance,
-//     });
-//   } catch (err) {
-//     console.error('Error generating report:', err);
-//     res.status(500).json({ message: 'Failed to generate report', error: err.message });
-//   }
+// exports.getUserFeedbacks = async (req, res) => {
+//   const user = await User.findById(req.params.userId).select('name feedback');
+//   if (!user) return res.status(404).json({ message: 'User not found' });
+//   res.json(user);
 // };
+exports.getUserFeedbacks = async (req, res) => {
+  try {
+    const page = Math.max(Number(req.query.page) || 1, 1);
+    const limit = Math.min(Number(req.query.limit) || 5, 20);
+    const skip = (page - 1) * limit;
+
+    const user = await User.findById(req.params.userId).select('feedback');
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    const isAdmin = req.user.role === 'admin';
+
+    // 1️⃣ فلترة حسب الصلاحيات
+    let feedback = isAdmin
+      ? user.feedback
+      : user.feedback.filter(f => f.visibleToEmployee);
+
+    // 2️⃣ فلترة التحذيرات فقط (اختياري)
+    if (req.query.onlyWarnings === 'true') {
+      feedback = feedback.filter(f => f.isWarning);
+    }
+
+    // 3️⃣ ترتيب من الأحدث للأقدم
+    feedback = feedback.sort(
+      (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
+    );
+
+    const total = feedback.length;
+
+    // 4️⃣ Pagination
+    const paginated = feedback.slice(skip, skip + limit);
+
+    res.json({
+      data: paginated,
+      pagination: {
+        page,
+        limit,
+        total,
+        pages: Math.ceil(total / limit)
+      }
+    });
+  } catch (err) {
+    console.error('getUserFeedbacks error:', err);
+    res.status(500).json({ message: 'Failed to load feedback' });
+  }
+};
 
 
-// تحديث userController.js - getMonthlyReport function
 
+// exports.updateFeedback = async (req, res) => {
+//   const { userId, feedbackId } = req.params;
+//   const { message, isWarning } = req.body;
+
+//   const user = await User.findOneAndUpdate(
+//     { _id: userId, 'feedback._id': feedbackId },
+//     {
+//       $set: {
+//         'feedback.$.message': message,
+//         'feedback.$.isWarning': isWarning,
+//         'feedback.$.updatedAt': new Date()
+//       }
+//     },
+//     { new: true }
+//   );
+
+//   if (!user) return res.status(404).json({ message: 'Feedback not found' });
+
+//   res.json({ message: 'Feedback updated' });
+// };
+exports.updateFeedback = async (req, res) => {
+  const { userId, feedbackId } = req.params;
+  const { message, isWarning, visibleToEmployee } = req.body;
+
+  const user = await User.findOneAndUpdate(
+    { _id: userId, 'feedback._id': feedbackId },
+    {
+      $set: {
+        'feedback.$.message': message,
+        'feedback.$.isWarning': isWarning,
+        'feedback.$.visibleToEmployee': visibleToEmployee,
+        'feedback.$.updatedAt': new Date()
+      }
+    },
+    { new: true }
+  );
+
+  if (!user) {
+    return res.status(404).json({ message: 'Feedback not found' });
+  }
+
+  res.json({ message: 'Feedback updated' });
+};
+
+exports.deleteFeedback = async (req, res) => {
+  await User.findByIdAndUpdate(
+    req.params.userId,
+    { $pull: { feedback: { _id: req.params.feedbackId } } }
+  );
+  res.json({ message: 'Feedback deleted' });
+};
 exports.getMonthlyReport = async (req, res) => {
   try {
     const { userId, year, month } = req.params;
-    const startDate = new Date(year, month - 1, 1);
-    const endDate = new Date(year, month, 0);
-    const daysInMonth = endDate.getDate();
-
-    const user = await User.findById(userId);
-    if (!user) return res.status(404).json({ message: 'User not found' });
-
-    // حساب ساعات العمل اليومية من أوقات الدوام
-    const calculateWorkingHours = (startTime, endTime, isNightShift = false) => {
-      const [startHour, startMin] = startTime.split(':').map(Number);
-      const [endHour, endMin] = endTime.split(':').map(Number);
-      
-      let startMinutes = startHour * 60 + startMin;
-      let endMinutes = endHour * 60 + endMin;
-      
-      // في حالة الورديات الليلية
-      if (isNightShift && endHour < startHour) {
-        endMinutes += 24 * 60; // إضافة 24 ساعة
-      }
-      
-      return (endMinutes - startMinutes) / 60; // العودة بالساعات
-    };
-
-    const actualWorkingHours = calculateWorkingHours(
-      user.workStartTime, 
-      user.workEndTime, 
-      user.isNightShift
-    );
-
-    const attendance = await Attendance.find({
-      user: userId,
-      checkInTime: { $gte: startDate, $lte: endDate },
-    }).populate('branch');
-
-    const workingDays = [];
-    const holidays = [];
-    const absences = [];
-    let totalLateMinutes = 0;
-    let totalEarlyLeaveMinutes = 0;
-
-    // حساب الأيام العاملة المتوقعة في الشهر الفعلي
-    let expectedWorkingDaysInMonth = 0;
-    for (let day = 1; day <= daysInMonth; day++) {
-      const date = new Date(year, month - 1, day);
-      const dayName = date.toLocaleString('en-us', { weekday: 'long' });
-      
-      if (user.workingDaysNames.includes(dayName)) {
-        expectedWorkingDaysInMonth++;
-        
-        const record = attendance.find(
-          (r) => new Date(r.checkInTime).toDateString() === date.toDateString()
-        );
-        
-        if (record) {
-          if (record.dayStatus === 'working') {
-            workingDays.push(date);
-            
-            // حساب دقائق التأخير
-            const workStart = new Date(date);
-            const [startHour, startMin] = user.workStartTime.split(':').map(Number);
-            workStart.setHours(startHour, startMin, 0, 0);
-            const lateMs = record.checkInTime - workStart;
-            if (lateMs > 0) totalLateMinutes += Math.floor(lateMs / 60000);
-
-            // حساب دقائق الانصراف المبكر
-            if (record.checkOutTime) {
-              const workEnd = new Date(date);
-              const [endHour, endMin] = user.workEndTime.split(':').map(Number);
-              workEnd.setHours(endHour, endMin, 0, 0);
-              
-              // تعديل للورديات الليلية
-              if (user.isNightShift && endHour < startHour) {
-                workEnd.setDate(workEnd.getDate() + 1);
-              }
-              
-              const earlyMs = workEnd - record.checkOutTime;
-              if (earlyMs > 0) totalEarlyLeaveMinutes += Math.floor(earlyMs / 60000);
-            }
-          } else if (record.dayStatus === 'holiday') {
-            holidays.push(date);
-          } else if (record.dayStatus === 'absent') {
-            absences.push(date);
-          }
-        } else {
-          absences.push(date);
-        }
-      }
-    }
-
-    // حساب الخصومات بناءً على النسب الصحيحة
-    const dailySalary = user.salary / expectedWorkingDaysInMonth;
-    const hourlySalary = dailySalary / actualWorkingHours;
-
-    // خصم الغياب: نسبة من الراتب الإجمالي
-    const absenceDeduction = absences.length * dailySalary * user.absenceDeductionRate;
-    
-    // خصم التأخير: نسبة من الراتب بناءً على الساعات
-    const lateHours = totalLateMinutes / 60;
-    const lateDeduction = lateHours * hourlySalary * user.lateDeductionRate;
-    
-    // خصم الانصراف المبكر: نسبة من الراتب بناءً على الساعات
-    const earlyLeaveHours = totalEarlyLeaveMinutes / 60;
-    const earlyDeduction = earlyLeaveHours * hourlySalary * user.earlyLeaveDeductionRate;
-    
-    const totalDeductions = absenceDeduction + lateDeduction + earlyDeduction;
-    const netSalary = user.salary - totalDeductions;
-
+    const y = Number(year);
+    const m = Number(month);
+    const result = await calcPayrollForUser(userId, y, m);
+    // لو حابة تحتفظي بنفس شكل الاستجابة القديمة، ممكن تعيدي بناء بعض الحقول:
     res.json({
-      period: { year, month },
-      expectedWorkingDays: expectedWorkingDaysInMonth,
-      actualWorkingDays: workingDays.length,
-      holidays: holidays.length,
-      absences: absences.length,
-      actualWorkingHours,
+      period: result.period,
+      expectedWorkingDays: result.expectedWorkingDays,
+      actualWorkingDays: result.expectedWorkingDays - result.details.absencesFromAttendance, // تقريب
+      holidays: 0, // لو عندك holidays logic اضيفيها
+      absences: result.payrollUnpaidDays,
+      actualWorkingHours: result.hourlySalary * (result.dailySalary / (result.hourlySalary || 1)), // اختياري
       attendance: {
-        workingDays: workingDays.length,
-        totalLateMinutes,
-        totalEarlyLeaveMinutes,
-        lateHours: Math.round(lateHours * 100) / 100,
-        earlyLeaveHours: Math.round(earlyLeaveHours * 100) / 100
+        workingDays: result.expectedWorkingDays - result.details.absencesFromAttendance,
+        totalLateMinutes: result.details.totalLateMinutes,
+        totalEarlyLeaveMinutes: result.details.totalEarlyMinutes,
+        lateHours: Math.round((result.details.totalLateMinutes/60) * 100) / 100,
+        earlyLeaveHours: Math.round((result.details.totalEarlyMinutes/60) * 100) / 100
       },
       salary: {
-        baseSalary: user.salary,
-        dailySalary: Math.round(dailySalary * 100) / 100,
-        hourlySalary: Math.round(hourlySalary * 100) / 100
+        baseSalary: result.baseSalary,
+        dailySalary: result.dailySalary,
+        hourlySalary: result.hourlySalary
       },
-      deductions: { 
-        absence: Math.round(absenceDeduction * 100) / 100, 
-        late: Math.round(lateDeduction * 100) / 100, 
-        early: Math.round(earlyDeduction * 100) / 100,
-        total: Math.round(totalDeductions * 100) / 100
+      deductions: {
+        absence: result.absenceDeduction,
+        late: result.lateDeduction,
+        early: result.earlyDeduction,
+        total: result.totalDeductions
       },
-      netSalary: Math.round(netSalary * 100) / 100,
-      records: attendance,
+      netSalary: result.netSalary,
+      records: [] // لو حبيتي ترجعي سجلات الحضور الأصلية، جبيها هنا
     });
   } catch (err) {
-    console.error('Error generating report:', err);
+    console.error('Error generating payroll report:', err);
     res.status(500).json({ message: 'Failed to generate report', error: err.message });
   }
 };
-// authController.js - exports.registerUser المحدث
+
 exports.registerUser = async (req, res) => {
   try {
     const { name, email, password, role, branches } = req.body;
@@ -404,95 +659,625 @@ exports.registerUser = async (req, res) => {
 };
 
 
+// exports.registerDevice = async (req, res) => {
+//   try {
+//     const { deviceFingerprint } = req.body;
+//     if (!deviceFingerprint) return res.status(400).json({ success: false, message: 'Device fingerprint required' });
+
+//     const user = await User.findById(req.user.userId);
+//     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+
+//     if (user.registeredDevices.some(d => d.deviceFingerprint === deviceFingerprint)) {
+//       return res.status(400).json({ success: false, message: 'Device already registered' });
+//     }
+
+//     user.registeredDevices.push({ deviceFingerprint, approved: false });
+//     await user.save();
+
+//     res.status(201).json({ success: true, message: 'Device registered, awaiting approval' });
+//   } catch (err) {
+//     res.status(500).json({ success: false, message: 'Error registering device' });
+//   }
+// };
+
 exports.registerDevice = async (req, res) => {
   try {
-    const { deviceFingerprint } = req.body;
-    if (!deviceFingerprint) return res.status(400).json({ success: false, message: 'Device fingerprint required' });
+    const { userAgent, platform } = req.body;
 
     const user = await User.findById(req.user.userId);
-    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
-
-    if (user.registeredDevices.some(d => d.deviceFingerprint === deviceFingerprint)) {
-      return res.status(400).json({ success: false, message: 'Device already registered' });
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
     }
 
-    user.registeredDevices.push({ deviceFingerprint, approved: false });
+    // 🔒 limit devices
+    const max = user.securitySettings?.maxDevicesAllowed || 3;
+    if (user.registeredDevices.length >= max) {
+      return res.status(403).json({
+        message: 'Maximum number of devices reached'
+      });
+    }
+
+    const deviceId = uuidv4();
+
+    user.registeredDevices.push({
+      deviceId,
+      userAgent,
+      platform,
+      approved: false,
+      isActive: true,
+      registeredAt: new Date(),
+      lastUsed: new Date()
+    });
+
     await user.save();
 
-    res.status(201).json({ success: true, message: 'Device registered, awaiting approval' });
+    res.status(201).json({
+      message: 'Device registered, awaiting admin approval',
+      deviceId
+    });
   } catch (err) {
-    res.status(500).json({ success: false, message: 'Error registering device' });
+    console.error('registerDevice error:', err);
+    res.status(500).json({ message: 'Error registering device' });
   }
 };
-exports.approveDevice = async (req, res) => {
-  try {
-    const { userId, deviceFingerprint } = req.body;
-    const user = await User.findById(userId);
-    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
 
-    const device = user.registeredDevices.find(d => d.deviceFingerprint === deviceFingerprint);
-    if (!device) return res.status(404).json({ success: false, message: 'Device not found' });
+// ===============================
+// ✅ Approve / Enable Device
+// ===============================
+// exports.approveDevice = async (req, res) => {
+//   try {
+//     const { userId, deviceId } = req.body;
+
+//     if (!userId || !deviceId) {
+//       return res.status(400).json({ message: 'userId and deviceId are required' });
+//     }
+
+//     const user = await User.findById(userId);
+//     if (!user) {
+//       return res.status(404).json({ message: 'User not found' });
+//     }
+
+//     const device = user.registeredDevices.find(
+//       d => d.deviceId === deviceId
+//     );
+
+//     if (!device) {
+//       return res.status(404).json({ message: 'Device not found' });
+//     }
+
+//     // ✅ لو already approved & active
+//     if (device.approved && device.isActive) {
+//       return res.status(200).json({
+//         message: 'Device already approved and active'
+//       });
+//     }
+
+//     // ✅ Approve + Enable
+//     device.approved = true;
+//     device.isActive = true;
+//     device.approvedAt = new Date();
+//     device.approvedBy = req.user?.userId || req.user?.id || null;
+
+//     await user.save();
+
+//     return res.json({
+//       message: 'Device approved and enabled successfully',
+//       device: {
+//         deviceId: device.deviceId,
+//         approved: device.approved,
+//         isActive: device.isActive
+//       }
+//     });
+
+//   } catch (err) {
+//     console.error('approveDevice error:', err);
+//     return res.status(500).json({
+//       message: 'Error approving device'
+//     });
+//   }
+// };
+
+
+
+// // ===============================
+// // ❌ Disable Device
+// // ===============================
+// exports.disableDevice = async (req, res) => {
+//   try {
+//     const { userId, deviceId } = req.body;
+
+//     if (!userId || !deviceId) {
+//       return res.status(400).json({ message: 'userId and deviceId are required' });
+//     }
+
+//     const user = await User.findById(userId);
+//     if (!user) {
+//       return res.status(404).json({ message: 'User not found' });
+//     }
+
+//     const device = user.registeredDevices.find(
+//       d => d.deviceId === deviceId
+//     );
+
+//     if (!device) {
+//       return res.status(404).json({ message: 'Device not found' });
+//     }
+
+//     if (!device.isActive) {
+//       return res.status(200).json({
+//         message: 'Device already disabled'
+//       });
+//     }
+
+//     device.isActive = false;
+
+//     await user.save();
+
+//     return res.json({
+//       message: 'Device disabled successfully',
+//       device: {
+//         deviceId: device.deviceId,
+//         approved: device.approved,
+//         isActive: device.isActive
+//       }
+//     });
+
+//   } catch (err) {
+//     console.error('disableDevice error:', err);
+//     return res.status(500).json({
+//       message: 'Error disabling device'
+//     });
+//   }
+// };
+
+
+// // exports.rejectDevice = async (req, res) => {
+// //   try {
+// //     const { userId, deviceId } = req.body;
+
+// //     const user = await User.findById(userId);
+// //     if (!user) {
+// //       return res.status(404).json({ message: 'User not found' });
+// //     }
+
+// //     const before = user.registeredDevices.length;
+
+// //     user.registeredDevices = user.registeredDevices.filter(
+// //       d => d.deviceId !== deviceId
+// //     );
+
+// //     if (user.registeredDevices.length === before) {
+// //       return res.status(404).json({ message: 'Device not found' });
+// //     }
+
+// //     await user.save();
+
+// //     res.json({ message: 'Device rejected and removed' });
+// //   } catch (err) {
+// //     console.error('rejectDevice error:', err);
+// //     res.status(500).json({ message: 'Error rejecting device' });
+// //   }
+// // };
+
+
+// exports.rejectDevice = async (req, res) => {
+//   try {
+//     const { userId, deviceId } = req.body;
+
+//     if (!userId || !deviceId) {
+//       return res.status(400).json({
+//         message: 'userId and deviceId are required'
+//       });
+//     }
+
+//     const user = await User.findById(userId);
+//     if (!user) {
+//       return res.status(404).json({ message: 'User not found' });
+//     }
+
+//     if (!Array.isArray(user.registeredDevices)) {
+//       user.registeredDevices = [];
+//     }
+
+//     const before = user.registeredDevices.length;
+
+//     user.registeredDevices = user.registeredDevices.filter(
+//       d => d.deviceId !== deviceId
+//     );
+
+//     if (user.registeredDevices.length === before) {
+//       return res.status(404).json({
+//         message: 'Device not found'
+//       });
+//     }
+
+//     await user.save();
+
+//     return res.json({
+//       message: 'Device deleted successfully'
+//     });
+//   } catch (err) {
+//     console.error('rejectDevice error:', err);
+//     return res.status(500).json({
+//       message: 'Error deleting device'
+//     });
+//   }
+// };
+
+
+// // exports.rejectDevice = async (req, res) => {
+// //   try {
+// //     const { userId, deviceFingerprint } = req.body;
+// //     const user = await User.findById(userId);
+// //     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+
+// //     user.registeredDevices = user.registeredDevices.filter(d => d.deviceFingerprint !== deviceFingerprint);
+// //     await user.save();
+
+// //     res.json({ success: true, message: 'Device rejected' });
+// //   } catch (err) {
+// //     res.status(500).json({ success: false, message: 'Error rejecting device' });
+// //   }
+// // };
+
+
+// exports.getPendingDevices = async (req, res) => {
+//   try {
+//     const {
+//       page = 1,
+//       limit = 10,
+//       search = '',
+//       branchId
+//     } = req.query;
+
+//     const pageNum = Math.max(Number(page), 1);
+//     const limitNum = Math.min(Number(limit), 50); // حماية
+//     const skip = (pageNum - 1) * limitNum;
+
+//     /* =========================
+//        🔍 Build User Query
+//     ========================= */
+//     const userQuery = {
+//       'registeredDevices.approved': false
+//     };
+
+//     // 🔎 Search by name or email
+//     if (search) {
+//       const safeSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+//       userQuery.$or = [
+//         { name: { $regex: safeSearch, $options: 'i' } },
+//         { email: { $regex: safeSearch, $options: 'i' } }
+//       ];
+//     }
+
+//     // 🏢 Filter by branch
+//     if (branchId) {
+//       userQuery.branches = branchId;
+//     }
+
+//     /* =========================
+//        📥 Fetch Users
+//     ========================= */
+//     const users = await User.find(userQuery)
+//       .select('name email branches registeredDevices')
+//       .populate('branches', 'name');
+
+//     /* =========================
+//        🔄 Extract Pending Devices
+//     ========================= */
+//     const pendingDevices = users.flatMap(user =>
+//       user.registeredDevices
+//         .filter(d => !d.approved)
+//         .map(d => ({
+//           userId: user._id,
+//           userName: user.name,
+//           userEmail: user.email,
+//           branches: user.branches,
+//           deviceId: d.deviceId,
+//           userAgent: d.userAgent,
+//           platform: d.platform,
+//           registeredAt: d.registeredAt
+//         }))
+//     );
+
+//     const total = pendingDevices.length;
+
+//     /* =========================
+//        📄 Pagination (in-memory)
+//     ========================= */
+//     const paginatedDevices = pendingDevices.slice(
+//       skip,
+//       skip + limitNum
+//     );
+
+//     /* =========================
+//        ✅ Response
+//     ========================= */
+//     res.json({
+//       data: paginatedDevices,
+//       pagination: {
+//         total,
+//         page: pageNum,
+//         limit: limitNum,
+//         totalPages: Math.ceil(total / limitNum)
+//       }
+//     });
+
+//   } catch (err) {
+//     console.error('getPendingDevices error:', err);
+//     res.status(500).json({
+//       message: 'Error fetching pending devices'
+//     });
+//   }
+// };
+
+//22222222222222222222222222
+// ===============================
+// ✅ Approve device (Admin)
+// ===============================
+exports.approveUserDevice = async (req, res) => {
+  try {
+    const { userId, deviceId } = req.params;
+
+    const user = await User.findById(userId);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    const device = user.registeredDevices.find(
+      d => d.deviceId === deviceId
+    );
+
+    if (!device) {
+      return res.status(404).json({ message: 'Device not found' });
+    }
+
+    if (device.approved) {
+      return res.status(400).json({
+        message: 'Device already approved'
+      });
+    }
 
     device.approved = true;
+    device.isActive = true;
+    device.approvedAt = new Date();
+
     await user.save();
 
-    res.json({ success: true, message: 'Device approved' });
+    return res.json({
+      message: 'Device approved successfully',
+      device: {
+        deviceId: device.deviceId,
+        approved: device.approved,
+        isActive: device.isActive
+      }
+    });
+
   } catch (err) {
-    res.status(500).json({ success: false, message: 'Error approving device' });
+    console.error('approveUserDevice error:', err);
+    res.status(500).json({ message: 'Error approving device' });
   }
 };
 
-exports.rejectDevice = async (req, res) => {
+// ===============================
+// ❌ Remove registered device (Admin)
+// Rejecting a pending device = removing it completely
+// ===============================
+exports.removeUserDevice = async (req, res) => {
   try {
-    const { userId, deviceFingerprint } = req.body;
-    const user = await User.findById(userId);
-    if (!user) return res.status(404).json({ success: false, message: 'User not found' });
+    const { userId, deviceId } = req.params;
 
-    user.registeredDevices = user.registeredDevices.filter(d => d.deviceFingerprint !== deviceFingerprint);
+    if (!userId || !deviceId) {
+      return res.status(400).json({
+        message: 'userId and deviceId are required'
+      });
+    }
+
+    const user = await User.findById(userId);
+    if (!user) {
+      return res.status(404).json({
+        message: 'User not found'
+      });
+    }
+
+    const deviceIndex = user.registeredDevices.findIndex(
+      d => d.deviceId === deviceId
+    );
+
+    if (deviceIndex === -1) {
+      return res.status(404).json({
+        message: 'Device not found'
+      });
+    }
+
+    const removedDevice = user.registeredDevices[deviceIndex];
+
+    user.registeredDevices.splice(deviceIndex, 1);
     await user.save();
 
-    res.json({ success: true, message: 'Device rejected' });
+    return res.json({
+      message: 'Device removed successfully',
+      removedDevice: {
+        deviceId: removedDevice.deviceId,
+        userAgent: removedDevice.userAgent,
+        platform: removedDevice.platform
+      }
+    });
+
   } catch (err) {
-    res.status(500).json({ success: false, message: 'Error rejecting device' });
+    console.error('removeUserDevice error:', err);
+    return res.status(500).json({
+      message: 'Error removing device'
+    });
+  }
+};
+// ===============================
+// 🔄 Toggle device active status (Admin)
+// ===============================
+
+
+exports.toggleUserDeviceStatus = async (req, res) => {
+  try {
+    const { userId, deviceId } = req.params;
+    const { isActive } = req.body;
+
+    const user = await User.findById(userId);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    const device = user.registeredDevices.find(
+      d => d.deviceId === deviceId
+    );
+
+    if (!device) {
+      return res.status(404).json({ message: 'Device not found' });
+    }
+
+    if (!device.approved) {
+      return res.status(400).json({
+        message: 'Cannot change status of unapproved device'
+      });
+    }
+
+    device.isActive = Boolean(isActive);
+    await user.save();
+
+    res.json({
+      message: 'Device status updated',
+      device
+    });
+
+  } catch (err) {
+    console.error('toggleUserDeviceStatus error:', err);
+    res.status(500).json({ message: 'Server error' });
+  }
+};
+
+// ===============================
+// 📱 Get user devices (Admin)
+// ===============================
+exports.getUserDevices = async (req, res) => {
+  try {
+    const { userId } = req.params;
+
+    const user = await User.findById(userId)
+      .select('name email registeredDevices');
+
+    if (!user) {
+      return res.status(404).json({
+        message: 'User not found'
+      });
+    }
+
+    return res.json({
+      user: {
+        id: user._id,
+        name: user.name,
+        email: user.email
+      },
+      devices: user.registeredDevices
+    });
+
+  } catch (err) {
+    console.error('getUserDevices error:', err);
+    return res.status(500).json({
+      message: 'Error fetching user devices'
+    });
   }
 };
 exports.getPendingDevices = async (req, res) => {
   try {
-    const { page = 1, limit = 10, search} = req.query;
-    const query = { 'registeredDevices.approved': false };
+    const { page = 1, limit = 10 } = req.query;
 
-  // Add name or email filter
- if (search) {
-      // Escape special regex characters in the search term
-      const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      query.$or = [
-        { name: { $regex: escapedSearch, $options: 'i' } }, // Case-insensitive name search
-        { email: { $regex: escapedSearch, $options: 'i' } } // Case-insensitive email search
-      ];
-    }
+    const skip = (Number(page) - 1) * Number(limit);
 
-    const users = await User.find(query).select('name email registeredDevices branches').populate('branches');
-    const pending = users.flatMap(u => u.registeredDevices.filter(d => !d.approved).map(d => ({
-      userId: u._id,
-      userName: u.name,
-      userEmail: u.email,
-      deviceFingerprint: d.deviceFingerprint,
-      branches: u.branches // Include branches for display
-    })));
+    const users = await User.find({
+      'registeredDevices.approved': false
+    })
+      .select('name email registeredDevices')
+      .lean();
 
-    const total = pending.length;
-    const paginated = pending.slice((page - 1) * limit, page * limit);
+    const pendingDevices = [];
+
+    users.forEach(user => {
+      user.registeredDevices.forEach(device => {
+        if (!device.approved) {
+          pendingDevices.push({
+            userId: user._id,
+            userName: user.name,
+            userEmail: user.email,
+            deviceId: device.deviceId,
+            userAgent: device.userAgent,
+            platform: device.platform,
+            registeredAt: device.registeredAt,
+            lastUsed: device.lastUsed,
+             status: !device.approved
+    ? 'pending'
+    : device.isActive
+    ? 'approved'
+    : 'disabled'
+          });
+        }
+      });
+    });
+
+    const total = pendingDevices.length;
+    const paginated = pendingDevices.slice(skip, skip + Number(limit));
 
     res.json({
-      pendingDevices: paginated,
-      pagination: { total, page: Number(page), pages: Math.ceil(total / limit) }
+      data: paginated,
+      pagination: {
+        total,
+        page: Number(page),
+        pages: Math.ceil(total / limit)
+      }
     });
+
   } catch (err) {
-    res.status(500).json({ success: false, message: 'Error fetching pending devices' });
+    console.error('getPendingDevices error:', err);
+    res.status(500).json({
+      message: 'Failed to fetch pending devices'
+    });
   }
 };
 
-// New: Create employee and send activation email
+// exports.getPendingDevices = async (req, res) => {
+//   try {
+//     const { page = 1, limit = 10, search} = req.query;
+//     const query = { 'registeredDevices.approved': false };
+
+//   // Add name or email filter
+//  if (search) {
+//       // Escape special regex characters in the search term
+//       const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+//       query.$or = [
+//         { name: { $regex: escapedSearch, $options: 'i' } }, // Case-insensitive name search
+//         { email: { $regex: escapedSearch, $options: 'i' } } // Case-insensitive email search
+//       ];
+//     }
+
+//     const users = await User.find(query).select('name email registeredDevices branches').populate('branches');
+//     const pending = users.flatMap(u => u.registeredDevices.filter(d => !d.approved).map(d => ({
+//       userId: u._id,
+//       userName: u.name,
+//       userEmail: u.email,
+//       deviceFingerprint: d.deviceFingerprint,
+//       branches: u.branches // Include branches for display
+//     })));
+
+//     const total = pending.length;
+//     const paginated = pending.slice((page - 1) * limit, page * limit);
+
+//     res.json({
+//       pendingDevices: paginated,
+//       pagination: { total, page: Number(page), pages: Math.ceil(total / limit) }
+//     });
+//   } catch (err) {
+//     res.status(500).json({ success: false, message: 'Error fetching pending devices' });
+//   }
+// };
+
 // New: Create employee and send activation email
 exports.addUser = async (req, res) => {
   try {
@@ -513,6 +1298,8 @@ exports.addUser = async (req, res) => {
       lateDeductionRate,
       earlyLeaveDeductionRate,
       allowRemoteAbsence,
+      allowedTransitMinutes,
+       requireBiometrics,
     } = req.body;
 
     // Check if email already exists
@@ -520,7 +1307,9 @@ exports.addUser = async (req, res) => {
     if (existingUser) {
       return res.status(400).json({ success: false, message: 'Email already in use' });
     }
-
+  // if (typeof requireBiometrics === 'boolean') {
+  //     user.securitySettings.requireBiometrics = requireBiometrics;
+  //   }
     // Generate activation token valid for 24h
     const activationToken = jwt.sign({ email }, process.env.JWT_SECRET, { expiresIn: '1d' });
 
@@ -542,17 +1331,75 @@ exports.addUser = async (req, res) => {
       lateDeductionRate,
       earlyLeaveDeductionRate,
       allowRemoteAbsence,
+      allowedTransitMinutes: Number (allowedTransitMinutes) || 0, 
       activationToken,
       isActive: false,
     });
+  //  ضبط شرط البصمة لو مبعوت من الفورم
+    if (typeof requireBiometrics === 'boolean') {
+      user.securitySettings.requireBiometrics = requireBiometrics;
+    }
+    user.employmentHistory = [
+  {
+    startDate: new Date(),
+    endDate: null,
+    status: 'active'
+  }
+];
 
     await user.save();
+    // إنشاء سجل سنة إجازات افتراضي
+const year = new Date().getFullYear();
+
+// جيبي سياسة الإجازات
+const leaveSettings = await getEffectiveLeaveSettings({
+  userId: user._id,
+  role: user.role,
+  branchId: user.branches?.[0] || null,
+  date: new Date()
+});
+
+await UserLeaveYear.create({
+  user: user._id,
+  year,
+
+  annual: {
+    total: leaveSettings.annualDays,
+    usedPaid: 0
+  },
+
+  sick: {
+    total: leaveSettings.sickDays,
+    usedPaid: 0
+  },
+
+  unpaid: {
+    absentDays: 0,
+    unpaidLeaveDays: 0
+  },
+
+  effectiveFrom: new Date(year, 0, 1),
+
+  policySnapshot: {
+    scope: leaveSettings._scope,
+    scopeId: leaveSettings._scopeId,
+    annualDays: leaveSettings.annualDays,
+    sickDays: leaveSettings.sickDays,
+    accrualPerYear: leaveSettings.accrualPerYear,
+    carryoverLimit: leaveSettings.carryoverLimit,
+    unpaidAllowed: leaveSettings.unpaidAllowed,
+    effectiveDate: new Date(),
+    source: 'UserCreation'
+  },
+
+  generatedFrom: 'system'
+});
 
     // Send activation email
     const activationUrl = `${process.env.FRONTEND_URL}/activate/${activationToken}`;
     await sendAlert(
       email,
-      'Activate Your RAN Clinic Account',
+      'Activate Your WorkGuard Account',
       `Hello ${name},\n\nPlease activate your account by clicking the following link:\n${activationUrl}\n\nThe link is valid for 24 hours.`
     );
 
@@ -583,7 +1430,7 @@ exports.resendActivation = async (req, res) => {
     const activationUrl = `${process.env.FRONTEND_URL}/activate/${activationToken}`;
     await sendAlert(
       user.email,
-      'Activate Your RAN Clinic Account',
+      'Activate Your WorkGuard Account',
       `Hello ${user.name},\n\nPlease activate your account by clicking the following link:\n${activationUrl}\n\nThe link is valid for 24 hours.`
     );
 
@@ -595,8 +1442,7 @@ exports.resendActivation = async (req, res) => {
 };
 
 // Activate account with hashing
-// Activate account with hashing
-// userController.js - exports.activateAccount المحدث
+
 exports.activateAccount = async (req, res) => {
   try {
     const { token, password } = req.body;
@@ -648,5 +1494,344 @@ exports.validateToken = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Activation link expired' });
     }
     res.status(500).json({ success: false, message: 'Failed to validate token' });
+  }
+};
+// exports.toggleUserBiometricsRequirement = async (req, res) => {
+//   try {
+// const { id: userId } = req.params;
+//     const { requireBiometrics } = req.body; // boolean
+
+//     if (typeof requireBiometrics !== 'boolean') {
+//       return res.status(400).json({ message: 'requireBiometrics (boolean) مطلوب' });
+//     }
+
+//     const user = await User.findById(userId);
+//     if (!user) {
+//       return res.status(404).json({ message: 'المستخدم غير موجود' });
+//     }
+
+//     user.securitySettings = user.securitySettings || {};
+//     user.securitySettings.requireBiometrics = requireBiometrics;
+//     await user.save();
+
+//     await Log.create({
+//       userId: req.user.userId || req.user.id,
+//       action: 'adminAction',
+//       status: 'success',
+//       reason: `Set requireBiometrics=${requireBiometrics} for user ${user._id}`,
+//       metadata: { targetUserId: user._id, requireBiometrics }
+//     }).catch(() => {});
+
+//     res.json({
+//       message: requireBiometrics
+//         ? 'تم تفعيل شرط البصمة لهذا الموظف'
+//         : 'تم إلغاء شرط البصمة لهذا الموظف',
+//       userId: user._id,
+//       requireBiometrics: user.securitySettings.requireBiometrics
+//     });
+//   } catch (err) {
+//     console.error('toggleUserBiometricsRequirement error:', err);
+//     res.status(500).json({ message: 'فشل تحديث إعدادات البصمة', error: err.message });
+//   }
+// };
+
+exports.toggleUserBiometricsRequirement = async (req, res) => {
+  try {
+    const { id: userId } = req.params;
+    const { requireBiometrics } = req.body;
+
+    if (typeof requireBiometrics !== 'boolean') {
+      return res.status(400).json({ message: 'requireBiometrics (boolean) is required' });
+    }
+
+    const user = await User.findById(userId);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    user.securitySettings = user.securitySettings || {};
+    user.securitySettings.requireBiometrics = requireBiometrics;
+    await user.save();
+
+    res.json({
+      message: requireBiometrics
+        ? 'Biometrics requirement enabled'
+        : 'Biometrics requirement disabled',
+      userId: user._id,
+      requireBiometrics
+    });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: 'Failed to update biometrics settings' });
+  }
+};
+
+exports.resetUserBiometrics = async (req, res) => {
+  try {
+    const { userId } = req.params;
+
+    const user = await User.findById(userId);
+    if (!user) return res.status(404).json({ message: 'User not found' });
+
+    user.biometricsTemplate = null;
+    user.biometricsEnabled = false;
+    user.biometricsRegisteredAt = null;
+    await user.save();
+
+    await Log.create({
+      userId: req.user.userId || req.user.id,
+      action: 'biometricsRegistration',
+      status: 'success',
+      reason: `Reset biometrics for user ${user._id}`,
+      metadata: { targetUserId: user._id, reset: true }
+    }).catch(() => {});
+
+    res.json({ message: 'Biometrics data has been cleared and will be requested to register again on first use' });
+  } catch (err) {
+    console.error('resetUserBiometrics error:', err);
+    res.status(500).json({ message: 'Failed to reset biometrics', error: err.message });
+  }
+};
+
+exports.getMyAttendanceSummary = async (req, res) => {
+  try {
+    const userId = req.user.id; // الموظف نفسه
+
+    let {
+      page = 1,
+      limit = 10,
+      year,
+      month
+    } = req.query;
+
+    page = Number(page) || 1;
+    limit = Number(limit) || 10;
+    const skip = (page - 1) * limit;
+
+    const query = { user: userId };
+
+    // فلترة بالشهر
+    if (year && month) {
+      const y = Number(year);
+      const m = Number(month) - 1;
+
+      const start = new Date(y, m, 1, 0, 0, 0, 0);
+      const end = new Date(y, m + 1, 0, 23, 59, 59, 999);
+
+      query.date = { $gte: start, $lte: end };
+    }
+
+    const [rows, total] = await Promise.all([
+      DailyAttendanceSummary.find(query)
+        .sort({ date: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+
+      DailyAttendanceSummary.countDocuments(query)
+    ]);
+
+    res.json({
+      data: rows,
+      page,
+      pages: Math.ceil(total / limit),
+      total
+    });
+
+  } catch (err) {
+    console.error('getMyAttendanceSummary error:', err);
+    res.status(500).json({
+      message: 'Failed to fetch attendance summary',
+      error: err.message
+    });
+  }
+};
+
+
+/**
+ * 👤 User Weekly Attendance
+ *
+ * Rules:
+ * - current user only (from token)
+ * - no future days
+ * - no days outside employment periods
+ * - dayStatus comes ONLY from recalculateDayForUser
+ */
+exports.getUserWeeklyAttendance = async (req, res) => {
+  try {
+    /* ===============================
+       1️⃣ Identity & Validation
+    =============================== */
+    const userId = req.user.id;
+    const { year, month, week } = req.query;
+
+    if (!year || !month || !week) {
+      return res.status(400).json({
+        message: 'year, month and week are required'
+      });
+    }
+
+    /* ===============================
+       2️⃣ Load User
+    =============================== */
+    const user = await User.findById(userId).lean();
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    /* ===============================
+       3️⃣ Resolve Week Range
+    =============================== */
+    let range;
+    try {
+      range = getWeekRange(+year, +month, +week);
+    } catch (err) {
+      return res.status(400).json({ message: err.message });
+    }
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const startDate = new Date(range.start);
+    const endDate = new Date(range.end > today ? today : range.end);
+
+    // 🔒 Entire week in the future → empty
+    if (startDate > today) {
+      return res.json({
+        period: { year, month, week, from: startDate, to: startDate },
+        days: []
+      });
+    }
+
+    /* ===============================
+       4️⃣ Employment Periods
+    =============================== */
+    const employmentPeriods = Array.isArray(user.employmentHistory) &&
+      user.employmentHistory.length
+      ? user.employmentHistory.map(p => ({
+          start: new Date(p.startDate),
+          end: p.endDate ? new Date(p.endDate) : null
+        }))
+      : [{
+          start: new Date(user.createdAt),
+          end: user.employmentEndedAt
+            ? new Date(user.employmentEndedAt)
+            : null
+        }];
+
+    const isInsideEmployment = (date) =>
+      employmentPeriods.some(p =>
+        date >= p.start && (!p.end || date <= p.end)
+      );
+
+    /* ===============================
+       5️⃣ Load Existing Summaries
+    =============================== */
+    const summaries = await DailyAttendanceSummary.find({
+      user: userId,
+      date: { $gte: startDate, $lte: endDate }
+    }).lean();
+
+    const summaryMap = new Map(
+      summaries.map(s => [s.date.toISOString().slice(0, 10), s])
+    );
+
+    /* ===============================
+       6️⃣ Build Days (SOURCE OF TRUTH)
+    =============================== */
+    const days = [];
+
+    for (let d = new Date(startDate); d <= endDate; d.setDate(d.getDate() + 1)) {
+      const day = new Date(d);
+      day.setHours(0, 0, 0, 0);
+
+      // ❌ Outside employment
+      if (!isInsideEmployment(day)) continue;
+
+      const key = day.toISOString().slice(0, 10);
+      let summary = summaryMap.get(key);
+
+      // 🧠 Not calculated yet → calculate from core logic
+      if (!summary) {
+        summary = await recalculateDayForUser(userId, day);
+      }
+
+      if (summary) {
+        // 🧹 remove admin-only flags
+        delete summary.adminNote;
+        delete summary.allInvalid;
+
+        days.push(summary);
+      }
+    }
+
+    /* ===============================
+       7️⃣ Sort (Today First)
+    =============================== */
+    days.sort((a, b) => new Date(b.date) - new Date(a.date));
+
+    /* ===============================
+       8️⃣ Response
+    =============================== */
+    return res.json({
+      period: {
+        year: Number(year),
+        month: Number(month),
+        week: Number(week),
+        from: startDate,
+        to: endDate
+      },
+      days
+    });
+
+  } catch (err) {
+    console.error('getUserWeeklyAttendance error:', err);
+    return res.status(500).json({
+      message: 'Failed to load weekly attendance',
+      error: err.message
+    });
+  }
+};
+
+exports.updateEmploymentStatus = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status, reason } = req.body;
+
+    const user = await User.findById(id);
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    const now = new Date();
+
+    // اقفل آخر فترة active
+    if (user.employmentHistory?.length) {
+      const last = user.employmentHistory[user.employmentHistory.length - 1];
+      if (!last.endDate) {
+        last.endDate = now;
+      }
+    }
+
+    // أضف سجل جديد
+    user.employmentHistory.push({
+      status,
+      startDate: now,
+      reason: reason || null
+    });
+
+    user.employmentStatus = status;
+    user.employmentEndReason = status !== 'active' ? reason : null;
+
+    await user.save();
+
+    return res.json({
+      message: 'Employment status updated',
+      user
+    });
+
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: 'Server error' });
   }
 };

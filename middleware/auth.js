@@ -11,6 +11,9 @@ exports.protect = async (req, res, next) => {
     }
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     req.user = decoded;
+    
+    if (!req.user.userId && req.user.id) req.user.userId = req.user.id;
+if (!req.user.id && req.user.userId) req.user.id = req.user.userId;
     next();
   } catch (err) {
     console.error('Auth middleware error:', err);

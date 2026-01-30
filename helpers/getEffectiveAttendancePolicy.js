@@ -1,0 +1,466 @@
+
+// //old code:
+// // // IF user is multi-branch
+// // // → ignore branch policy completely
+
+// // // ELSE
+// // // → branch policy allowed
+
+// const AttendancePolicy = require('../models/AttendancePolicy');
+// const normalizeDay = require('./normalizeDay');
+// async function getEffectiveAttendancePolicy({
+//   userId,
+//   role,
+//   branchId,
+//   date = new Date()
+// }) {
+// // date = new Date(date);
+// // date.setUTCHours(0, 0, 0, 0);
+
+// date = normalizeDay(date);
+
+
+//   const scopeConditions = [
+//     { scope: 'global' }
+//   ];
+
+//   if (branchId) {
+//     scopeConditions.push({
+//       scope: 'branch',
+//       scopeId: branchId
+//     });
+//   }
+
+//   if (role) {
+//     scopeConditions.push({
+//       scope: 'role',
+//       role
+//     });
+//   }
+
+//   if (userId) {
+//     scopeConditions.push({
+//       scope: 'user',
+//       scopeId: userId
+//     });
+//   }
+
+//   const policies = await AttendancePolicy.find({
+//     active: true,
+//     $and: [
+//       { $or: scopeConditions },
+//       { effectiveFrom: { $lte: date } },
+//       {
+//         $or: [
+//           { effectiveTo: null },
+//           { effectiveTo: { $gte: date } }
+//         ]
+//       }
+//     ]
+//   }).lean();
+
+//   // أولوية
+//   const priority = {
+//     global: 1,
+//     branch: 2,
+//     role: 3,
+//     user: 4
+//   };
+
+//   // policies.sort(
+//   //   (a, b) => priority[a.scope] - priority[b.scope]
+//   // );
+// policies.sort(
+//   (a, b) => (priority[a.scope] || 0) - (priority[b.scope] || 0)
+// );
+
+// const winningPolicy = policies[policies.length - 1]; // أعلى أولوية
+
+//   // القاعدة الافتراضية
+//   const result = {
+//     grace: {
+//       lateMinutes: 0,
+//       earlyLeaveMinutes: 0
+//     },
+//     rates: {
+//       latePerMinute: 0,
+//       earlyLeavePerMinute: 0,
+//       transitPerMinute: 0
+//     },
+//     absence: {
+      
+//       // markDayAbsent: true,
+//       // dayRate: 1,
+//        deductSalary: true,
+//     // deductionType: 'percentage',
+//     //  percentage: 100,
+//     dayRate: 1,
+//     paid: false,
+//     }
+//   };
+
+//   // override تدريجي
+//   // for (const p of policies) {
+//   //   if (p.grace) Object.assign(result.grace, p.grace);
+//   //   if (p.rates) Object.assign(result.rates, p.rates);
+//   //   if (p.absence) Object.assign(result.absence, p.absence);
+//   // }
+// if (winningPolicy?.grace)
+//   Object.assign(result.grace, winningPolicy.grace);
+
+// if (winningPolicy?.rates)
+//   Object.assign(result.rates, winningPolicy.rates);
+
+// if (winningPolicy?.absence) {
+//   Object.assign(result.absence, winningPolicy.absence);
+// }
+
+
+// result.policyId = winningPolicy?._id || null;
+// result.scope = winningPolicy?.scope || 'default';
+
+// result.version = winningPolicy?.version || 1;
+
+//   // result.version = policies
+//   // .map(p => p.version || 1)
+//   // .sort((a, b) => b - a)[0] || 1;
+
+  
+// result.dailySalarySnapshot = null; // payroll يحسبها
+// result.capturedAt = new Date();
+
+//   return result;
+// }
+
+
+// module.exports = getEffectiveAttendancePolicy;
+//-------------------------------------------
+
+
+//IF user is multi-branch
+// → ignore branch policy completely
+
+// ELSE
+// → branch policy allowed
+
+// const AttendancePolicy = require('../models/AttendancePolicy');
+// const normalizeDay = require('./normalizeDay');
+// const User = require('../models/User');
+
+// async function getEffectiveAttendancePolicy({
+//   userId,
+//   role,
+//   branchId,
+//   date = new Date()
+// }) {
+//   date = normalizeDay(date);
+
+//   const user = await User.findById(userId).lean();
+
+//   // const isMultiBranch =
+//   //   Array.isArray(user?.branches) && user.branches.length > 1;
+
+// const isMultiBranch = 
+//   (Array.isArray(user.branches) && user.branches.length > 1) ||
+//   (user.branch && Array.isArray(user.branches) && user.branches.length > 1);
+
+
+//   const scopeConditions = [{ scope: 'global' }];
+
+//   // ✅ branch policy ONLY if single-branch
+//   if (!isMultiBranch && branchId) {
+
+
+
+//     // scopeConditions.push({
+//     //   scope: 'branch',
+//     //   scopeId: branchId
+//     // });
+
+// scopeConditions.push({
+//   scope: 'branch',
+//   scopeBranch: branchId  // Matches your schema
+// });
+//   }
+
+//   if (role) {
+//     scopeConditions.push({ scope: 'role', role });
+//   }
+
+//   if (userId) {
+//     scopeConditions.push({
+//       scope: 'user',
+//       scopeId: userId
+//     });
+//   }
+
+//   const policies = await AttendancePolicy.find({
+//     active: true,
+//     $and: [
+//       { $or: scopeConditions },
+//       { effectiveFrom: { $lte: date } },
+//       {
+//         $or: [
+//           { effectiveTo: null },
+//           { effectiveTo: { $gte: date } }
+//         ]
+//       }
+//     ]
+//   }).lean();
+
+//   //📊 Log found policies for debugging
+//   console.log('🔍 Policy Resolution:', {
+//     userId,
+//     branchId,
+//     isMultiBranch,
+//     foundPolicies: policies.map(p => ({
+//       scope: p.scope,
+//       id: p._id,
+//       version: p.version
+//     }))
+//   });
+
+
+//   const priority = { global: 1, branch: 2, role: 3, user: 4 };
+//   policies.sort((a, b) => (priority[a.scope] || 0) - (priority[b.scope] || 0));
+
+//   const winningPolicy = policies.at(-1);
+
+//   // defaults
+//   const result = {
+//     grace: { lateMinutes: 0, earlyLeaveMinutes: 0 },
+//     rates: { latePerMinute: 0, earlyLeavePerMinute: 0, transitPerMinute: 0 },
+//     absence: { deductSalary: true, dayRate: 1, paid: false }
+//   };
+
+//   if (winningPolicy?.grace) Object.assign(result.grace, winningPolicy.grace);
+//   if (winningPolicy?.rates) Object.assign(result.rates, winningPolicy.rates);
+//   if (winningPolicy?.absence) Object.assign(result.absence, winningPolicy.absence);
+
+//   result.policyId = winningPolicy?._id || null;
+//   result.scope = winningPolicy?.scope || 'default';
+//   result.version = winningPolicy?.version || 1;
+//   result.dailySalarySnapshot = null;
+//   result.capturedAt = new Date();
+
+//   return result;
+// }
+// module.exports = getEffectiveAttendancePolicy;
+
+
+//new
+const AttendancePolicy = require('../models/AttendancePolicy');
+const normalizeDay = require('./normalizeDay');
+const User = require('../models/User');
+
+/**
+ * 🎯 Get Effective Attendance Policy
+ * 
+ * Priority (Highest to Lowest):
+ * 1. User-specific (scope: 'user', scopeId: userId)
+ * 2. Role-specific (scope: 'role', role: 'admin'|'staff')
+ * 3. Branch-specific (scope: 'branch', scopeId: branchId) - ONLY for single-branch employees
+ * 4. Global (scope: 'global')
+ * 
+ * Multi-branch employees: Branch policies are IGNORED
+ */
+
+
+// Cache for performance
+const policyCache = new Map();
+const POLICY_TTL = 30 * 60 * 1000; // 30 min
+
+function makePolicyKey({ userId, role, branchId, date }) {
+  return [
+    userId || 'ALL',
+    role || 'NO_ROLE',
+    branchId || 'NO_BRANCH',
+    normalizeDay(date).toISOString().slice(0, 10)
+  ].join('|');
+}
+async function getEffectiveAttendancePolicy({
+  userId,
+  role,
+  branchId,
+  date = new Date()
+}) {
+  date = normalizeDay(date);
+
+
+  // ================================
+  // 🔐 Cache Check
+  const cacheKey = makePolicyKey({ userId, role, branchId, date });
+const cached = policyCache.get(cacheKey);
+
+if (cached && Date.now() < cached.expiresAt) {
+  return cached.data;
+}
+  // ================================
+  // 🔍 Check if Multi-Branch Employee
+  // ================================
+  const user = await User.findById(userId).lean();
+  if (!user) {
+    throw new Error(`User ${userId} not found for policy resolution`);
+  }
+
+  const isMultiBranch = 
+    Array.isArray(user.branches) && user.branches.length > 1;
+
+  // ================================
+  // 📋 Build Scope Conditions
+  // ================================
+  const scopeConditions = [
+    { scope: 'global' } // Always include global as fallback
+  ];
+
+  // ✅ Branch policy ONLY for single-branch employees
+  if (!isMultiBranch && branchId) {
+    scopeConditions.push({
+      scope: 'branch',
+      scopeId: branchId // ✅ Uses scopeId (matches schema)
+    });
+  }
+
+  // Role policy
+  if (role) {
+    scopeConditions.push({
+      scope: 'role',
+      role // ✅ Uses role field directly (matches schema)
+    });
+  }
+
+  // User-specific policy (highest priority)
+  if (userId) {
+    scopeConditions.push({
+      scope: 'user',
+      scopeId: userId // ✅ Uses scopeId (matches schema)
+    });
+  }
+
+
+
+  // ================================
+  // 🔍 Query Active Policies
+  // ================================
+  const policies = await AttendancePolicy.find({
+    active: true,
+    $and: [
+      { $or: scopeConditions },
+      { effectiveFrom: { $lte: date } },
+      {
+        $or: [
+          { effectiveTo: null },
+          { effectiveTo: { $gte: date } }
+        ]
+      }
+    ]
+  }).lean();
+
+  // ================================
+  // 🎯 Sort by Priority
+  // ================================
+  const priority = {
+    global: 1,
+    branch: 2,
+    role: 3,
+    user: 4
+  };
+
+  policies.sort((a, b) => {
+    const priorityDiff = (priority[a.scope] || 0) - (priority[b.scope] || 0);
+    
+    // If same priority level, prefer newer version (if versions exist)
+    if (priorityDiff === 0 && a.version && b.version) {
+      return a.version - b.version;
+    }
+    
+    return priorityDiff;
+  });
+
+  // Highest priority = last element
+  const winningPolicy = policies[policies.length - 1];
+
+  // ================================
+  // 📊 Log Selection (Debugging)
+  // ================================
+  console.log('🔍 Policy Resolution:', {
+    userId: userId?.toString().slice(-6),
+    role,
+    branchId: branchId?.toString().slice(-6),
+    isMultiBranch,
+    foundPolicies: policies.length,
+    scopes: policies.map(p => p.scope),
+    selected: winningPolicy?.scope || 'none'
+  });
+
+  if (winningPolicy) {
+    console.log('✅ Selected Policy:', {
+      scope: winningPolicy.scope,
+      id: winningPolicy._id.toString().slice(-6),
+      grace: winningPolicy.grace,
+      rates: winningPolicy.rates
+    });
+  } else {
+    console.warn('⚠️ No policy found - using hard defaults');
+  }
+
+  // ================================
+  // 🏗️ Build Result with Defaults
+  // ================================
+  const result = {
+    grace: {
+      lateMinutes: 0,
+      earlyLeaveMinutes: 0
+    },
+    rates: {
+      latePerMinute: 0,
+      earlyLeavePerMinute: 0,
+      transitPerMinute: 0
+    },
+    absence: {
+      deductSalary: true,
+      dayRate: 1,
+      paid: false
+    }
+  };
+
+  // ✅ Merge winning policy values
+  if (winningPolicy?.grace) {
+    Object.assign(result.grace, winningPolicy.grace);
+  }
+  if (winningPolicy?.rates) {
+    Object.assign(result.rates, winningPolicy.rates);
+  }
+  if (winningPolicy?.absence) {
+    Object.assign(result.absence, winningPolicy.absence);
+  }
+
+  // Metadata
+  result.policyId = winningPolicy?._id || null;
+  result.scope = winningPolicy?.scope || 'default';
+
+result.scopeId = winningPolicy?.scopeId || null; 
+result.role = winningPolicy?.role || null;  
+  result.version = winningPolicy?.version || 1;
+  result.dailySalarySnapshot = null;
+  result.capturedAt = new Date();
+
+
+// ================================
+  policyCache.set(cacheKey, {
+  data: result,
+  expiresAt: Date.now() + POLICY_TTL
+});
+
+  return result;
+}
+
+
+
+
+module.exports = {
+  getEffectiveAttendancePolicy,
+  clearPolicyCache: () => policyCache.clear()
+};
+
+

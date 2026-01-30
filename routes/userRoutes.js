@@ -1,46 +1,211 @@
+// const express = require('express');
+// const router = express.Router();
+// const { getAllUsers, getUserById, updateUser, deleteUser, addFeedback,updateFeedback,getUserFeedbacks,deleteFeedback ,getMonthlyReport ,registerDevice,getPendingDevices,rejectDevice, approveDevice,addUser,
+//   activateAccount,validateToken} = require('../controllers/userController');
+//   const reportController = require('../controllers/reportController');
+// const { protect, adminOnly } = require('../middleware/auth');
+// router.get('/me', protect, getUserById);
+
+// router.get('/pending-devices', protect, adminOnly, getPendingDevices);
+// router.get('/:id', protect, getUserById);
+// router.put('/:id', protect, adminOnly, updateUser);
+// router.delete('/:id', protect, adminOnly, deleteUser);
+// router.post('/:id/feedback', protect, adminOnly, addFeedback);
+// router.get('/:userId/feedback', protect, adminOnly, getUserFeedbacks);
+// router.put('/:userId/feedback/:feedbackId', protect, adminOnly, updateFeedback);
+// router.delete('/:userId/feedback/:feedbackId', protect, adminOnly, deleteFeedback);
+
+// // router.get('/:userId/report/:year/:month', protect, adminOnly, getMonthlyReport);
+// router.post('/register-device', protect, registerDevice);
+// router.post('/approve-device', protect, adminOnly, approveDevice);
+// router.post('/reject-device', protect, adminOnly, rejectDevice);
+// router.post('/', protect, adminOnly, addUser); // إنشاء موظف جديد (للأدمن فقط)
+// router.post('/activate', activateAccount); // تفعيل الحساب
+// router.post('/validate-token', validateToken);
+// router.get('/', protect, adminOnly, getAllUsers);
+// router.get('/:userId/monthly-report', protect, adminOnly, async (req, res) => {
+//   try {
+//     const { userId } = req.params;
+//     const { year, month } = req.query;
+    
+//     // Validate parameters
+//     if (!year || !month) {
+//       return res.status(400).json({ message: 'السنة والشهر مطلوبان' });
+//     }
+    
+//     // Call the monthly report function with proper parameters
+//     req.params.year = year;
+//     req.params.month = month;
+//     req.params.userId = userId;
+    
+//     await getMonthlyReport(req, res);
+//   } catch (error) {
+//     console.error('خطأ في تحديد مسار التقرير الشهري:', error);
+//     res.status(500).json({ message: 'خطأ في إنشاء التقرير الشهري' });
+//   }
+// });
+// router.get('/:userId/report/:year/:month', protect, adminOnly, getMonthlyReport);
+// router.get('/:id/report', reportController.getMonthlyReport);
+// module.exports = router;
+
 const express = require('express');
 const router = express.Router();
-const { getAllUsers, getUserById, updateUser, deleteUser, addFeedback, getMonthlyReport ,registerDevice,getPendingDevices,rejectDevice, approveDevice,addUser,
-  activateAccount,validateToken} = require('../controllers/userController');
-  const reportController = require('../controllers/reportController');
+const {
+  getAllUsers,
+  getUserById,
+  updateUser,
+  deleteUser,
+//   deactivateUser,
+//   rehireUser,
+  addFeedback,
+  updateFeedback,
+  getUserFeedbacks,
+  deleteFeedback,
+  getMonthlyReport,
+  registerDevice,
+  getPendingDevices,
+//   rejectDevice,
+//   approveDevice,
+//   disableDevice,
+  addUser,
+  activateAccount,
+  validateToken,
+  getMyAttendanceSummary,
+  getUserWeeklyAttendance,
+  updateEmploymentStatus,
+  toggleUserBiometricsRequirement,
+   removeUserDevice,
+  toggleUserDeviceStatus,
+   approveUserDevice,
+  getUserDevices,
+  searchUsers,
+} = require('../controllers/userController');
+
 const { protect, adminOnly } = require('../middleware/auth');
-router.get('/me', protect, getUserById);
+
+/* =====================
+   Auth / Activation
+===================== */
+router.post('/activate', activateAccount);
+router.post('/validate-token', validateToken);
+
+
+//===========biometrics requirement toggle
+router.put('/:id/biometrics/require', protect, adminOnly, toggleUserBiometricsRequirement);
+/* =====================
+   Devices
+===================== */
+router.post('/register-device', protect, registerDevice);
+// ✅ approve device
+router.patch(
+  '/:userId/devices/:deviceId/approve',
+  protect,
+  adminOnly,
+  approveUserDevice
+);
+
+// 📱 get all devices for user
+router.get(
+  '/:userId/devices',
+  protect,
+  adminOnly,
+  getUserDevices
+);
+
+// ❌ remove device
+router.delete(
+  '/:userId/devices/:deviceId',
+  protect,
+  adminOnly,
+  removeUserDevice
+);
+
+// 🔄 enable / disable device
+// router.patch(
+//   '/:userId/devices/:deviceId',
+//   protect,
+//   adminOnly,
+//   toggleUserDeviceStatus
+// );
+router.put(
+  '/:userId/devices/:deviceId',
+  protect,
+  adminOnly,
+  toggleUserDeviceStatus
+);
+
 
 router.get('/pending-devices', protect, adminOnly, getPendingDevices);
+// router.put('/approve-device', protect, adminOnly, approveDevice);
+
+// router.put('/disable-device', protect, adminOnly, disableDevice);
+// router.delete('/reject-device', protect, adminOnly, rejectDevice);
+
+// router.post('/reject-device', protect, adminOnly, rejectDevice);
+
+
+/* =====================
+   Users collection
+===================== */
+// 🔍 lightweight search for selects (HR safe)
+router.get('/lookup',protect,adminOnly,searchUsers);
+router.get('/', protect, adminOnly, getAllUsers);
+router.post('/', protect, adminOnly, addUser);
+
+/* =====================
+   Current user
+===================== */
+router.get('/me', protect, getUserById);
+router.get(
+  '/attendance-summary',
+  protect,
+  getMyAttendanceSummary
+);
+// Weekly attendance for current user
+// - No future days
+// - No days outside employment
+// - dayStatus comes only from recalculateDayForUser
+
+router.get(
+  '/me/attendance-week',
+  protect,
+   getUserWeeklyAttendance
+);
+
+/* =====================
+   User lifecycle
+===================== */
+// router.patch('/:id/deactivate', protect, adminOnly, deactivateUser);
+// router.patch('/:id/rehire', protect, adminOnly, rehireUser);
+router.put(
+  '/:id/employment-status',
+  protect,
+  adminOnly,
+  updateEmploymentStatus
+);
+
+
+router.delete('/:id', protect, adminOnly, deleteUser);
+
+/* =====================
+   User data
+===================== */
+
 router.get('/:id', protect, getUserById);
 router.put('/:id', protect, adminOnly, updateUser);
-router.delete('/:id', protect, adminOnly, deleteUser);
+
+/* =====================
+   Feedback
+===================== */
 router.post('/:id/feedback', protect, adminOnly, addFeedback);
-// router.get('/:userId/report/:year/:month', protect, adminOnly, getMonthlyReport);
-router.post('/register-device', protect, registerDevice);
-router.post('/approve-device', protect, adminOnly, approveDevice);
-router.post('/reject-device', protect, adminOnly, rejectDevice);
-router.post('/approve-device', protect, adminOnly, approveDevice);
-router.post('/', protect, adminOnly, addUser); // إنشاء موظف جديد (للأدمن فقط)
-router.post('/activate', activateAccount); // تفعيل الحساب
-router.post('/validate-token', validateToken);
-router.get('/', protect, adminOnly, getAllUsers);
-router.get('/:userId/monthly-report', protect, adminOnly, async (req, res) => {
-  try {
-    const { userId } = req.params;
-    const { year, month } = req.query;
-    
-    // Validate parameters
-    if (!year || !month) {
-      return res.status(400).json({ message: 'السنة والشهر مطلوبان' });
-    }
-    
-    // Call the monthly report function with proper parameters
-    req.params.year = year;
-    req.params.month = month;
-    req.params.userId = userId;
-    
-    await getMonthlyReport(req, res);
-  } catch (error) {
-    console.error('خطأ في تحديد مسار التقرير الشهري:', error);
-    res.status(500).json({ message: 'خطأ في إنشاء التقرير الشهري' });
-  }
-});
-router.get('/:userId/report/:year/:month', protect, adminOnly, getMonthlyReport);
-router.get('/:id/report', reportController.getMonthlyReport);
+router.get('/:userId/feedback', protect, getUserFeedbacks);
+router.put('/:userId/feedback/:feedbackId', protect, adminOnly, updateFeedback);
+router.delete('/:userId/feedback/:feedbackId', protect, adminOnly, deleteFeedback);
+
+/* =====================
+   Reports
+===================== */
+router.get('/:userId/reports/monthly', protect, adminOnly, getMonthlyReport);
+// ?year=2024&month=8
+
 module.exports = router;

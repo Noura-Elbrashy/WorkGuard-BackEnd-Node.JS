@@ -1,0 +1,807 @@
+//Add Holiday (Admin)
+const mongoose = require('mongoose');
+
+const Holiday = require('../models/Holiday');
+const Branch = require('../models/Branch');  
+const User = require('../models/User');
+const { checkHolidayOverlap } = require('../helpers/holidayOverlap');
+const HolidayPlan = require('../models/HolidayPlan');
+const normalizeDay = require('../helpers/normalizeDay');
+
+
+exports.createHolidayPlan = async (req, res) => {
+  const session = await mongoose.startSession();
+  session.startTransaction();
+
+  try {
+    const { planName, year, holidays } = req.body;
+
+    if (!planName || !Array.isArray(holidays) || !holidays.length) {
+      throw new Error('Plan name and holidays are required');
+    }
+
+    // 1️⃣ Create plan
+    const [plan] = await HolidayPlan.create([{
+      name: planName,
+      year,
+      createdBy: req.user.id
+    }], { session });
+
+    // 2️⃣ Validate & prepare holidays
+    const docs = [];
+
+    for (const h of holidays) {
+    const start = normalizeDay(h.startDate);
+const end = normalizeDay(h.endDate || h.startDate);
+
+
+      if (end < start) {
+        throw new Error(`Invalid date range: ${h.name}`);
+      }
+
+      const overlap = await checkHolidayOverlap({
+        startDate: start,
+        endDate: end,
+        scope: h.scope,
+        branch: h.branch,
+        user: h.user,
+          context: 'plan',
+  mode: 'create'
+      });
+
+      if (overlap) {
+        throw new Error(`Overlap detected: ${h.name}`);
+  
+
+      }
+
+      docs.push({
+        name: h.name,
+        startDate: start,
+        endDate: end,
+        totalDays: calcDays(start, end),
+        scope: h.scope || 'global',
+        branch: h.scope !== 'global' ? h.branch : null,
+        user: h.scope === 'user' ? h.user : null,
+        status: 'draft',
+        plan: plan._id,
+        createdBy: req.user.id
+      });
+    }
+
+    // 3️⃣ Insert all holidays
+    await Holiday.insertMany(docs, { session });
+
+    await session.commitTransaction();
+    session.endSession();
+
+    res.json({
+      success: true,
+      planId: plan._id,
+      count: docs.length
+    });
+
+  } catch (err) {
+    await session.abortTransaction();
+    session.endSession();
+
+    res.status(400).json({
+      message: err.message
+    });
+  }
+};
+
+exports.updateHolidayPlan = async (req, res) => {
+  const { id } = req.params;
+  const { name, year } = req.body;
+
+  const plan = await HolidayPlan.findById(id);
+  if (!plan) {
+    return res.status(404).json({ message: 'Plan not found' });
+  }
+
+  if (plan.status !== 'draft') {
+    return res.status(400).json({
+      message: 'Only draft plans can be edited'
+    });
+  }
+
+  if (name) plan.name = name;
+  if (year) plan.year = year;
+
+  await plan.save();
+
+  res.json({ message: 'Plan updated', plan });
+};
+
+exports.addHolidayToPlan = async (req, res) => {
+  const { planId } = req.params;
+  const { name, startDate, endDate, scope, branch, user } = req.body;
+
+  const plan = await HolidayPlan.findById(planId);
+  if (!plan) return res.status(404).json({ message: 'Plan not found' });
+
+  if (plan.status !== 'draft') {
+    return res.status(400).json({
+      message: 'Cannot add holidays to active plan'
+    });
+  }
+if (scope === 'branch' && !branch) {
+  return res.status(400).json({ message: 'Branch is required' });
+}
+
+if (scope === 'user' && !user) {
+  return res.status(400).json({ message: 'User is required' });
+}
+
+ 
+const start = normalizeDay(startDate);
+const end   = normalizeDay(endDate || startDate);
+
+  if (end < start) {
+    return res.status(400).json({ message: 'Invalid date range' });
+  }
+
+  const overlap = await checkHolidayOverlap({
+    startDate: start,
+    endDate: end,
+    scope,
+    branch,
+    user,
+      context: 'plan',
+  mode: 'create'
+  });
+
+  if (overlap) {
+    return res.status(409).json({
+       code: 'HOLIDAY_OVERLAP',
+      message: 'Holiday overlaps with existing ones'
+    });
+  }
+
+  const holiday = await Holiday.create({
+    name,
+    startDate: start,
+    endDate: end,
+    totalDays: calcDays(start, end),
+    scope,
+    branch: scope !== 'global' ? branch : null,
+    user: scope === 'user' ? user : null,
+    plan: plan._id,
+    status: 'draft',
+    createdBy: req.user.id
+  });
+
+  res.status(201).json({ holiday });
+};
+
+exports.activateHolidayPlan = async (req, res) => {
+  const plan = await HolidayPlan.findById(req.params.id);
+  if (!plan) return res.status(404).json({ message: 'Plan not found' });
+
+  if (plan.status !== 'draft') {
+    return res.status(400).json({ message: 'Plan already active or archived' });
+  }
+const count = await Holiday.countDocuments({
+  plan: plan._id,
+  status: 'draft',
+  endDate: { $gte: new Date() }
+});
+
+
+if (count === 0) {
+  return res.status(400).json({
+    message: 'Cannot activate empty plan'
+  });
+}
+
+  plan.status = 'active';
+
+
+  await plan.save();
+
+  await Holiday.updateMany(
+    { plan: plan._id, status: 'draft' },
+    {
+      status: 'active',
+      activatedBy: req.user.id,
+      activatedAt: new Date()
+    }
+  );
+
+  require('../helpers/holidaysCache').clear();
+
+  res.json({ message: 'Plan activated', plan });
+};
+
+exports.deleteHolidayPlan = async (req, res) => {
+  const session = await mongoose.startSession();
+  session.startTransaction();
+
+  try {
+    const { id } = req.params;
+
+    const plan = await HolidayPlan.findById(id).session(session);
+    if (!plan) {
+      return res.status(404).json({ message: 'Plan not found' });
+    }
+
+    if (plan.status !== 'draft') {
+      return res.status(400).json({
+        message: 'Only draft plans can be deleted'
+      });
+    }
+
+    // 🔎 تأكد إن كل الإجازات Draft
+    const nonDraftCount = await Holiday.countDocuments({
+      plan: id,
+      status: { $ne: 'draft' }
+    }).session(session);
+
+    if (nonDraftCount > 0) {
+      return res.status(400).json({
+        message: 'Plan contains active or archived holidays'
+      });
+    }
+
+    // 🗑️ Delete holidays first
+    await Holiday.deleteMany({ plan: id }).session(session);
+
+    // 🗑️ Delete plan
+    await plan.deleteOne({ session });
+
+    await session.commitTransaction();
+    session.endSession();
+
+    res.json({
+      message: 'Holiday plan deleted successfully',
+      planId: id
+    });
+
+  } catch (err) {
+    await session.abortTransaction();
+    session.endSession();
+
+    res.status(500).json({
+      message: 'Failed to delete holiday plan',
+      error: err.message
+    });
+  }
+};
+
+
+const syncHolidayPlanStatus = async (planId, session = null) => {
+  const baseQuery = { plan: planId };
+
+  const [activeCount, futureCount] = await Promise.all([
+    Holiday.countDocuments({ ...baseQuery, status: 'active' }).session(session),
+    Holiday.countDocuments({
+      ...baseQuery,
+      endDate: { $gte: new Date() }
+    }).session(session)
+  ]);
+
+  let status = 'archived';
+
+  if (activeCount > 0) {
+    status = 'active';
+  }
+
+  await HolidayPlan.findByIdAndUpdate(
+    planId,
+    { status },
+    { session }
+  );
+};
+
+
+exports.cancelHolidayPlan = async (req, res) => {
+  const session = await mongoose.startSession();
+  session.startTransaction();
+
+  try {
+    const { id } = req.params;
+    const { cancelFrom } = req.body;
+
+    const plan = await HolidayPlan.findById(id).session(session);
+    if (!plan) {
+      return res.status(404).json({ message: 'Plan not found' });
+    }
+
+    if (plan.status !== 'active') {
+      return res.status(400).json({
+        message: 'Only active plans can be cancelled'
+      });
+    }
+
+   const from = normalizeDay(cancelFrom || new Date());
+
+    // كل الإجازات النشطة في الخطة
+    const holidays = await Holiday.find({
+      plan: plan._id,
+      status: 'active'
+    }).session(session);
+
+    for (const h of holidays) {
+      // قبل الإجازة → سيبها
+      if (from > h.endDate) continue;
+
+      // بعد الإجازة → archive
+      if (from <= h.startDate) {
+        h.status = 'archived';
+        await h.save({ session });
+        continue;
+      }
+
+      // في نص الإجازة
+      h.status = 'cancelled';
+      h.cancelFrom = from;
+      h.cancelledAt = new Date();
+      h.cancelledBy = req.user.id;
+      await h.save({ session });
+    }
+
+    await syncHolidayPlanStatus(plan._id, session);
+
+
+    await session.commitTransaction();
+    session.endSession();
+
+    require('../helpers/holidaysCache').clear();
+
+    res.json({
+      message: 'Holiday plan cancelled successfully',
+      planId: id
+    });
+
+  } catch (err) {
+    await session.abortTransaction();
+    session.endSession();
+
+    res.status(500).json({
+      message: 'Failed to cancel holiday plan',
+      error: err.message
+    });
+  }
+};
+
+exports.getHolidayPlans = async (req, res) => {
+  try {
+    const {
+      year,
+      status,
+      page = 1,
+      limit = 10
+    } = req.query;
+
+    const pageNum = Math.max(Number(page), 1);
+    const limitNum = Math.min(Number(limit), 50);
+
+    const query = {};
+
+    if (year) query.year = Number(year);
+    if (status) query.status = status;
+
+    const [plans, total] = await Promise.all([
+      HolidayPlan.find(query)
+        .populate('createdBy', 'name')
+        .sort({ year: -1, createdAt: -1 })
+        .skip((pageNum - 1) * limitNum)
+        .limit(limitNum)
+        .lean(),
+      HolidayPlan.countDocuments(query)
+    ]);
+
+    res.json({
+      plans,
+      pagination: {
+        page: pageNum,
+        limit: limitNum,
+        total,
+        pages: Math.ceil(total / limitNum)
+      }
+    });
+  } catch (err) {
+    res.status(500).json({
+      message: 'Failed to fetch holiday plans',
+      error: err.message
+    });
+  }
+};
+
+exports.getPlanHolidays = async (req, res) => {
+  try {
+    const { planId } = req.params;
+    const { page = 1, limit = 20 } = req.query;
+
+    const pageNum = Math.max(Number(page), 1);
+    const limitNum = Math.min(Number(limit), 100);
+
+    const [holidays, total] = await Promise.all([
+      Holiday.find({ plan: planId })
+        .populate('branch', 'name')
+        .populate('user', 'name email')
+        .sort({ startDate: 1 })
+        .skip((pageNum - 1) * limitNum)
+        .limit(limitNum)
+        .lean(),
+      Holiday.countDocuments({ plan: planId })
+    ]);
+
+    res.json({
+      holidays,
+      pagination: {
+        page: pageNum,
+        limit: limitNum,
+        total,
+        pages: Math.ceil(total / limitNum)
+      }
+    });
+  } catch (err) {
+    res.status(500).json({
+      message: 'Failed to fetch plan holidays',
+      error: err.message
+    });
+  }
+};
+
+exports.createHoliday = async (req, res) => {
+  const { name, startDate, endDate, scope = 'global', branch, user } = req.body;
+
+  if (!name || !startDate) {
+    return res.status(400).json({ message: 'Name and startDate are required' });
+  }
+
+  const start = normalizeDay(startDate);
+const end   = normalizeDay(endDate || startDate);
+
+
+  if (end < start) {
+    return res.status(400).json({ message: 'Invalid date range' });
+  }
+ const hasOverlap = await checkHolidayOverlap({
+    startDate: start,
+    endDate: end,
+    scope,
+    branch,
+    user,
+      context: 'single',
+  mode: 'create'
+  });
+
+  if (hasOverlap) {
+    return res.status(409).json({
+       code: 'HOLIDAY_OVERLAP',
+      message: 'Holiday overlaps with an existing one'
+    });
+  }
+
+  if (scope === 'branch' && !branch) {
+    return res.status(400).json({ message: 'Branch is required' });
+  }
+
+  if (scope === 'user' && !user) {
+    return res.status(400).json({ message: 'User is required' });
+  }
+
+  const totalDays = calcDays(start, end);
+
+  const holiday = await Holiday.create({
+    name,
+    startDate: start,
+    endDate: end,
+    totalDays,
+    scope,
+    branch: scope === 'branch' ? branch : null,
+    user: scope === 'user' ? user : null,
+    status: 'draft',          // ⭐ مهم جدًا
+    createdBy: req.user.id
+  });
+
+  res.status(201).json({ holiday });
+};
+
+
+//Get Holidays (للإدارة + الفرونت)
+
+/* =========================
+   📋 Get Holidays with Pagination
+========================= */
+exports.getHolidays = async (req, res) => {
+  try {
+    const { 
+      year, 
+      branch,
+      user,
+      scope,
+      status,     
+      page = 1, 
+      limit = 20 
+    } = req.query;
+
+    const pageNum = Math.max(Number(page), 1);
+    const limitNum = Math.min(Number(limit), 100);
+
+    const query = {};
+
+    if (year) {
+      const start = new Date(year, 0, 1, 0, 0, 0);
+      const end = new Date(year, 11, 31, 23, 59, 59, 999);
+      query.startDate = { $lte: end };
+      query.endDate = { $gte: start };
+    }
+
+    if (scope) {
+      query.scope = scope;
+    }
+
+    if (status) {
+      query.status = status;   
+    }
+
+    if (user) {
+      query.$or = [
+        { scope: 'global' },
+        { scope: 'branch', branch },
+        { scope: 'user', user }
+      ];
+    } else if (branch) {
+      query.$or = [
+        { scope: 'global' },
+        { scope: 'branch', branch }
+      ];
+    }
+
+    const [holidays, total] = await Promise.all([
+      Holiday.find(query)
+        .populate('branch', 'name')
+        .populate('user', 'name email')
+        .populate('createdBy', 'name')
+.sort({ startDate: 1, _id: 1 })
+        .skip((pageNum - 1) * limitNum)
+        .limit(limitNum)
+        .lean(),
+      Holiday.countDocuments(query)
+    ]);
+
+    res.json({
+      holidays,
+      pagination: {
+        page: pageNum,
+        limit: limitNum,
+        total,
+        pages: Math.ceil(total / limitNum)
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ 
+      message: 'Failed to fetch holidays', 
+      error: err.message 
+    });
+  }
+};
+
+
+
+/* =========================
+   ✏️ Update Holiday
+========================= */
+
+exports.updateHoliday = async (req, res) => {
+
+  // 🔒 منع تعديل الـ scope نهائيًا
+  if (
+    'scope' in req.body ||
+    'branch' in req.body ||
+    'user' in req.body
+  ) {
+    return res.status(400).json({
+      message: 'Scope / branch / user cannot be changed after creation'
+    });
+  }
+
+  const { id } = req.params;
+  const { name, startDate, endDate } = req.body;
+
+  const holiday = await Holiday.findById(id);
+  if (!holiday) {
+    return res.status(404).json({ message: 'Holiday not found' });
+  }
+
+  const newStart = normalizeDay(startDate ?? holiday.startDate);
+const newEnd   = normalizeDay(endDate   ?? holiday.endDate);
+
+
+  if (newEnd < newStart) {
+    return res.status(400).json({
+      message: 'End date must be after or equal start date'
+    });
+  }
+
+  const hasOverlap = await checkHolidayOverlap({
+    startDate: newStart,
+    endDate: newEnd,
+    scope: holiday.scope,
+    branch: holiday.branch,
+    user: holiday.user,
+    excludeId: holiday._id,
+    context: holiday.plan ? 'plan' : 'single',
+    mode: 'update'
+  });
+
+  if (hasOverlap) {
+    return res.status(409).json({
+       code: 'HOLIDAY_OVERLAP',
+      message: 'Updated dates overlap with another holiday'
+    });
+  }
+
+  holiday.name = name ?? holiday.name;
+  holiday.startDate = newStart;
+  holiday.endDate = newEnd;
+  holiday.totalDays = calcDays(newStart, newEnd);
+
+  await holiday.save();
+
+  res.json({ message: 'Holiday updated', holiday });
+};
+
+
+
+/* =========================
+   🗑️ Delete Holiday (Improved)
+========================= */
+
+
+// exports.deleteHoliday = async (req, res) => {
+//   try {
+//     const { id } = req.params;
+
+//     // ✅ Check if holiday exists
+//     const holiday = await Holiday.findById(id);
+
+//     if (!holiday) {
+//       return res.status(404).json({ 
+//         message: 'Holiday not found' 
+//       });
+//     }
+
+//     // ✅ Optional: Check if holiday is in the past
+//     const today = new Date();
+//     today.setHours(0, 0, 0, 0);
+
+//    if (holiday.endDate < today) {
+//   return res.status(400).json({
+//     message: 'Cannot delete past holidays. Please archive instead.'
+//   });
+// }
+
+
+//     // ✅ Delete the holiday
+//     await holiday.deleteOne();
+
+//     res.json({ 
+//       success: true,
+//       message: 'Holiday deleted successfully',
+//       deletedId: id
+//     });
+//   } catch (err) {
+//     console.error('deleteHoliday error:', err);
+//     res.status(500).json({ 
+//       success: false,
+//       message: 'Failed to delete holiday', 
+//       error: err.message 
+//     });
+//   }
+// };
+
+
+// ✅ للـ holidays المتكررة (عيد الفطر كل سنة)
+
+
+exports.deleteHoliday = async (req, res) => {
+  const holiday = await Holiday.findById(req.params.id);
+
+  if (!holiday) return res.status(404).json({ message: 'Not found' });
+
+  if (holiday.status !== 'draft') {
+    return res.status(400).json({ message: 'Only draft can be deleted' });
+  }
+
+  await holiday.deleteOne();
+  res.json({ message: 'Draft deleted' });
+};
+
+exports.cancelHoliday = async (req, res) => {
+  const { cancelFrom } = req.body;
+  const holiday = await Holiday.findById(req.params.id);
+
+  if (!holiday) {
+    return res.status(404).json({ message: 'Not found' });
+  }
+
+  if (holiday.status !== 'active') {
+    return res.status(400).json({ message: 'Only active holidays can be cancelled' });
+  }
+
+ const from = normalizeDay(cancelFrom || new Date());
+
+
+  // ❌ مينفعش نلغي قبل بداية الإجازة
+  if (from < holiday.startDate) {
+    return res.status(400).json({ message: 'Cancel date before holiday start' });
+  }
+
+  // لو cancelFrom بعد النهاية → archive مباشر
+  if (from > holiday.endDate) {
+    holiday.status = 'archived';
+  } else {
+    holiday.cancelFrom = from;
+    holiday.status = 'cancelled';
+  }
+
+  holiday.cancelledBy = req.user.id;
+  holiday.cancelledAt = new Date();
+
+  await holiday.save();
+
+  
+  if (holiday.plan) {
+  await syncHolidayPlanStatus(holiday.plan);
+}
+
+  require('../helpers/holidaysCache').clear();
+
+  res.json({ message: 'Holiday cancelled', holiday });
+};
+
+
+exports.activateHoliday = async (req, res) => {
+  const holiday = await Holiday.findById(req.params.id);
+
+  if (!holiday) return res.status(404).json({ message: 'Not found' });
+
+  if (holiday.status !== 'draft') {
+    return res.status(400).json({ message: 'Only draft can be activated' });
+  }
+
+  holiday.status = 'active';
+  holiday.activatedBy = req.user.id;
+  holiday.activatedAt = new Date();
+
+  await holiday.save();
+  require('../helpers/holidaysCache').clear();
+
+  res.json({ message: 'Holiday activated', holiday });
+};
+
+exports.bulkCreateHolidays = async (req, res) => {
+  try {
+    const { holidays } = req.body; // array of holiday objects
+    
+    const created = await Holiday.insertMany(
+      holidays.map(h => ({
+        ...h,
+        createdBy: req.user.id
+      })),
+      { ordered: false } // continue on duplicate errors
+    );
+
+    res.status(201).json({ 
+      message: `${created.length} holidays created`,
+      holidays: created 
+    });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+};
+
+
+const calcDays = (start, end) => {
+  const s = new Date(start);
+  const e = new Date(end);
+  s.setHours(0,0,0,0);
+  e.setHours(0,0,0,0);
+
+  return Math.floor((e - s) / (1000 * 60 * 60 * 24)) + 1;
+};

@@ -1,0 +1,63 @@
+const mongoose = require('mongoose');
+
+const UserLeaveYearSchema = new mongoose.Schema({
+  user: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    required: true,
+    index: true
+  },
+
+  year: {
+    type: Number,
+    required: true,
+    index: true
+  },
+
+  annual: {
+    total: { type: Number, required: true },
+    usedPaid: { type: Number, default: 0 },
+    // usedUnpaid: { type: Number, default: 0 }
+  },
+
+  sick: {
+    total: { type: Number, required: true },
+    usedPaid: { type: Number, default: 0 }
+  },
+
+  unpaid: {
+    absentDays: { type: Number, default: 0 },
+    unpaidLeaveDays: { type: Number, default: 0 }
+  },
+effectiveFrom: { type: Date, required: true },
+effectiveTo: { type: Date, default: null }
+,
+policySnapshot: {
+  scope: { type: String }, // global | branch | role | user
+  scopeId: mongoose.Schema.Types.ObjectId,
+
+  annualDays: Number,
+  sickDays: Number,
+  carryoverLimit: Number,
+
+  effectiveDate: Date,
+  source: { type: String, default: 'YearlyReset' }
+
+
+}
+,
+  generatedFrom: {
+    type: String,
+    enum: ['system', 'admin'],
+    default: 'system'
+  },
+
+  lastCalculatedAt: {
+    type: Date,
+    default: Date.now
+  }
+}, { timestamps: true });
+
+UserLeaveYearSchema.index({ user: 1, year: 1 }, { unique: true });
+
+module.exports = mongoose.model('UserLeaveYear', UserLeaveYearSchema);

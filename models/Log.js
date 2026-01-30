@@ -1,73 +1,144 @@
- 
+
 const mongoose = require('mongoose');
 
+const LOG_ACTIONS = [
+'adminYearlyLeaveReset',
+
+  // Attendance actions
+  'checkIn',
+  'checkOut',
+  'systemNotification',
+  'transitRecorded',
+  'transitExceededThreshold',
+  'autoInvalidate_missingCheckout',
+  'checkoutReminder',
+  'checkoutReminderSent',
+  'adminEditAttendance',
+'adminUpdateAttendance',
+'ensure_daily_attendance_summary',
+'yearlyLeaveReset',
+'yearlySickReset',
+'auto_invalidate_open_attendances',
+'ensure_daily_attendance_summary',
+'auto_recalculate_day_after_invalidate',
+  // Absence / Leave
+  'recordAbsence',
+  'recordAbsenceAutoLeave_paid',
+  'recordAbsenceAutoLeave_mixed',
+  'recordAbsence_noBalance',
+  'auto_absent_no_attendance',
+  'auto_absent_after_recalculate',
+'cancelPendingLeave',
+'cancelApprovedLeave',
+'rejected',
+  'submitLeave',
+  'approveLeave',
+  'rejectLeave',
+  'cancelLeave'
+,  'notifyAdminsOnLeaveSubmit',
+  'notifyUserLeaveApproved',
+  'notifyUserLeaveRejected',
+    // Leave balance admin
+  'admin_adjust_leave_balance',
+  'admin_adjust_leave_balance_undo',
+
+  'notifyUserOnApprove',
+  'notifyUserOnReject',
+'notifyAdminsLeave' ,
+  // Daily recalculation
+  'daily_recalculate_user_day',
+  'daily_recalculate_error',
+
+  // Device / Biometrics / Security
+  'newDeviceRegistration',
+  'newDeviceRegistrationEmailFailed',
+  'deviceApproval',
+  'deviceRejection',
+  'deviceRemoval',
+  'deviceToggle',
+  'biometricsRegistration',
+  'biometricsVerification',
+  
+  'multipleDeviceAttempt',
+  'suspiciousActivity',
+  'locationViolation',
+  'wifiViolation',
+'newDevicePendingApproval',
+  // Permissions / Remote
+  'remotePermissionGranted',
+  'remotePermissionRevoked',
+  'grantRemotePermission',
+  'bulkGrantRemotePermission',
+
+  // System / Admin
+  'systemAlert',
+  'emergencyModeToggle',
+  'systemNotification',
+  'handlePrevAttendanceFailed',
+  'recordAbsenceError',
+  'adminAction',
+  'forgotPassword',
+  'resetPassword',
+  'auto_invalidate_open_attendances',
+'yearlyLeaveYearReset',
+];
+
 const logSchema = new mongoose.Schema({
-  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
-  action: { 
-    type: String, 
+  // userId optional because some logs are system-generated
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: false },
+
+  action: {
+    type: String,
     required: true,
-    enum: [
-      'checkIn', 
-      'checkOut', 
-      'recordAbsence',
-      'success', 
-      'failed',
-      'newDeviceRegistration',
-      'deviceApproval',
-      'deviceRejection',
-      'deviceRemoval',
-      'emergencyModeToggle',
-      'remotePermissionGranted',
-      'remotePermissionRevoked',
-      'biometricsRegistration',
-      'biometricsVerification',
-      'suspiciousActivity',
-      'locationViolation',
-      'wifiViolation',
-      'multipleDeviceAttempt',
-      'adminAction',
-      'systemAlert',
-      'forgotPassword',
-      'resetPassword',
-       'grantRemotePermission',
-    ],
+    enum: LOG_ACTIONS
   },
+
   timestamp: { type: Date, default: Date.now },
   ip: { type: String },
   lat: { type: Number },
   lng: { type: Number },
-  status: { 
-    type: String, 
-    enum: ['success', 'failed', 'pending', 'warning', 'error'], 
-    required: true 
+
+  // status separate from action
+  status: {
+    type: String,
+    enum: ['success', 'failed', 'pending', 'warning', 'error', 'info'],
+    required: true,
+    default: 'info'
   },
+
   reason: { type: String },
   deviceFingerprint: String,
   deviceId: String,
   userAgent: String,
   branchId: { type: mongoose.Schema.Types.ObjectId, ref: 'Branch' },
+
   securityLevel: {
     type: String,
     enum: ['low', 'medium', 'high', 'critical'],
     default: 'medium',
   },
+
   priority: {
     type: String,
     enum: ['low', 'normal', 'high', 'urgent'],
     default: 'normal',
   },
+
   requiresAttention: { type: Boolean, default: false },
   metadata: { type: mongoose.Schema.Types.Mixed },
+
   errorDetails: {
     code: String,
     message: String,
     stack: String,
   },
+
   sessionId: String,
   readBy: [{
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     readAt: { type: Date, default: Date.now },
   }],
+
   followUpStatus: {
     type: String,
     enum: ['pending', 'in_progress', 'resolved', 'dismissed'],
@@ -91,10 +162,11 @@ logSchema.index({ followUpStatus: 1 });
 
 logSchema.pre('save', function(next) {
   const highSecurityActions = [
-    'newDeviceRegistration', 
-    'suspiciousActivity', 
-    'locationViolation', 
+    'newDeviceRegistration',
     'multipleDeviceAttempt',
+    'suspiciousActivity',
+    'locationViolation',
+    'wifiViolation',
     'forgotPassword',
     'resetPassword',
   ];
@@ -118,3 +190,4 @@ logSchema.pre('save', function(next) {
 });
 
 module.exports = mongoose.model('Log', logSchema);
+module.exports.LOG_ACTIONS = LOG_ACTIONS;

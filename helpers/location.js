@@ -1,3 +1,4 @@
+//helpers/location.js
 const getDistance = (from, to) => {
   const R = 6371e3; // Earth's radius in meters
   const φ1 = (from.lat * Math.PI) / 180;
@@ -12,11 +13,22 @@ const getDistance = (from, to) => {
   return R * c; // Distance in meters
 };
 
-exports.isWithinRadius = (userLocation, branchLocation, radius) => {
+exports.isWithinRadius = (userLocation, branchLocation, radius , accuracy = 0) => {
+
+
   if (!userLocation || !branchLocation || !radius) {
-    console.error("Invalid location data:", { userLocation, branchLocation, radius });
+    console.error("Invalid location data:", { userLocation, branchLocation, radius,accuracy });
     return false;
   }
   const distance = getDistance(userLocation, branchLocation);
-  return distance <= radius;
+
+  //  هامش أمان بناءً على دقة الجهاز
+  // أقصىاه 100 متر
+   const tolerance = Math.min(accuracy || 0, 100);
+
+  const effectiveRadius = radius + tolerance;
+
+  // return distance <= radius;
+    return distance <= effectiveRadius;
+
 };

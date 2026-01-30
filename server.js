@@ -1,8 +1,133 @@
 
+// const express = require("express");
+// const mongoose = require("mongoose");
+// const cors = require("cors");
+// require("dotenv").config();
+
+// const { startAgenda, stopAgenda } = require('./jobs/agenda');
+// // const closeOpenAttendancesAgenda = require('./jobs/closeOpenAttendances'); // الـ Job الجديد
+
+// const userRoutes = require("./routes/userRoutes");
+// const attendanceRoutes = require("./routes/attendanceRoutes");
+// const authRoutes = require("./routes/authRoutes");
+// const adminRoutes = require("./routes/adminRoutes");
+// const branchRoutes = require("./routes/branchRoutes");
+// const reportRoutes = require("./routes/reportRoutes");
+// const leaveRoutes = require('./routes/leave.routes');
+// const testAgendaRoutes = require('./routes/testAgenda');
+// const holidayRoutes = require('./routes/holiday');
+// const app = express();
+
+// // CORS
+// app.use(cors({
+//   origin: [
+//     "http://localhost:5173",
+//     "https://deluxe-crumble-cab6eb.netlify.app"
+//   ],
+//   methods: ["GET", "POST", "PUT", "DELETE"],
+//   allowedHeaders: ["Content-Type", "Authorization"],
+//   credentials: true
+// }));
+
+// app.use(express.json());
+
+// // Routes
+// app.use('/api/users', userRoutes);
+// app.use("/api/attendance", attendanceRoutes);
+// app.use("/api/auth", authRoutes);
+// app.use("/api/admin", adminRoutes);
+// app.use("/api/branches", branchRoutes);
+// app.use("/api/report", reportRoutes);
+// app.use('/api/leaves', leaveRoutes);
+// app.use('/api/test', testAgendaRoutes);
+// app.use('/api/holidays', holidayRoutes);
+
+// const PORT = process.env.PORT || 5000;
+// app.get("/", (req, res) => {
+//   res.send("Backend is running");
+// });
+
+// let server = null;
+
+// // دالة الإغلاق الآمن (Graceful Shutdown)
+// async function gracefulShutdown(signal) {
+//   console.log(`\nReceived ${signal}. Shutting down gracefully...`);
+//   try {
+//     if (server) {
+//       console.log('Closing HTTP server...');
+//       await new Promise((resolve) => server.close(resolve));
+//     }
+
+//     console.log('Stopping main Agenda...');
+//     await stopAgenda();
+
+//     console.log('Stopping closeOpenAttendances Agenda...');
+//     await closeOpenAttendancesAgenda.stop();
+
+//     console.log('Closing MongoDB connection...');
+//     await mongoose.connection.close(false);
+
+//     console.log('Shutdown complete. Goodbye!');
+//     process.exit(0);
+//   } catch (err) {
+//     console.error('Error during graceful shutdown:', err);
+//     process.exit(1);
+//   }
+// }
+
+// // بدء التشغيل
+// mongoose.connect(process.env.MONGO_URI, {
+//   useNewUrlParser: true,
+//   useUnifiedTopology: true
+// })
+// .then(async () => {
+//   console.log("MongoDB connected");
+
+//   // تشغيل الـ Agenda الأساسي (للـ reminders)
+//   try {
+//     await startAgenda();
+//     console.log('Main Agenda started (checkout reminders)');
+//   } catch (e) {
+//     console.error('Failed to start main Agenda:', e.message);
+//   }
+
+//   // تشغيل الـ Job الجديد: إبطال السجلات المفتوحة تلقائيًا
+//   // try {
+//   //   await closeOpenAttendancesAgenda.start();
+//   //   console.log('closeOpenAttendances Agenda started (auto-invalidate open records)');
+//   // } catch (e) {
+//   //   console.error('Failed to start closeOpenAttendances Agenda:', e.message);
+//   // }
+
+//   // تشغيل السيرفر بعد تشغيل كل الـ Jobs
+//   server = app.listen(PORT, () => {
+//     console.log(`🚀Server running on port ${PORT}`);
+//   });
+// })
+// .catch((err) => {
+//   console.error("❌MongoDB connection error:", err);
+//   process.exit(1);
+// });
+
+// // إشارات الإغلاق
+// process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+// process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+// process.on('unhandledRejection', (reason) => {
+//   console.error('Unhandled Rejection:', reason);
+//   gracefulShutdown('unhandledRejection');
+// });
+// process.on('uncaughtException', (err) => {
+//   console.error('Uncaught Exception:', err);
+//   gracefulShutdown('uncaughtException');
+// });
+
+
 const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
 require("dotenv").config();
+
+const { startAgenda, stopAgenda } = require('./jobs/agenda');
 
 const userRoutes = require("./routes/userRoutes");
 const attendanceRoutes = require("./routes/attendanceRoutes");
@@ -11,53 +136,113 @@ const adminRoutes = require("./routes/adminRoutes");
 const branchRoutes = require("./routes/branchRoutes");
 const reportRoutes = require("./routes/reportRoutes");
 const leaveRoutes = require('./routes/leave.routes');
+const testAgendaRoutes = require('./routes/testAgenda');
+const holidayRoutes = require('./routes/holiday');
 
+const leavePolicyRoutes = require('./routes/leavePolicy.routes');
+const payrollRoutes = require('./routes/payroll.routes');
+const attendancePolicyRoutes = require('./routes/attendancePolicy.routes')
+const remotePermissionRouter = require('./routes/remotePermission.routes')
 
 const app = express();
 
-// Middlewares
-// app.use(cors({
-//   origin: "http://localhost:5173",
-//   methods: ["GET", "POST", "PUT", "DELETE"],
-//   allowedHeaders: ["Content-Type", "Authorization"],
-// }));
-
+/* =====================
+   CORS
+===================== */
 app.use(cors({
-  // origin: [
-  //   "http://localhost:5173",
-  //   "https://deluxe-crumble-cab6eb.netlify.app"
-  // ]
-    origin: [
+  origin: [
     "http://localhost:5173",
     "https://deluxe-crumble-cab6eb.netlify.app"
   ],
-  methods: ["GET", "POST", "PUT", "DELETE"],
+  methods: ["GET", "POST", "PUT", "DELETE",'PATCH', 'OPTIONS'],
   allowedHeaders: ["Content-Type", "Authorization"],
   credentials: true
 }));
 
 app.use(express.json());
 
-// Routes
+/* =====================
+   Routes
+===================== */
 app.use('/api/users', userRoutes);
 app.use("/api/attendance", attendanceRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/branches", branchRoutes);
-app.use("/api/report",reportRoutes);
+app.use("/api/report", reportRoutes);
 app.use('/api/leaves', leaveRoutes);
-// DB Connection
+app.use('/api/test', testAgendaRoutes);
+app.use('/api/holidays', holidayRoutes);
 
-const PORT = process.env.PORT || 5000;
+app.use('/api/admin/leave-policies',
+leavePolicyRoutes
+);
+app.use('/api/payroll', payrollRoutes);
+app.use('/api/attendance-policies', attendancePolicyRoutes);
+app.use('/api/permission',remotePermissionRouter)
+
+
 app.get("/", (req, res) => {
-  res.send("Backend is running ✅");
+  res.send("Backend is running");
 });
 
-mongoose
-  .connect(process.env.MONGO_URI)
-  .then(() => {
-    console.log("✅ MongoDB connected");
-        
+const PORT = process.env.PORT || 5000;
+let server = null;
 
-app.listen(PORT, () => console.log(`🚀 Server running on port ${PORT}`));  })
-  .catch((err) => console.error("❌ MongoDB connection error:", err));
+/* =====================
+   Graceful Shutdown
+===================== */
+async function gracefulShutdown(signal) {
+  console.log(`\nReceived ${signal}. Shutting down gracefully...`);
+  try {
+    if (server) {
+      console.log('Closing HTTP server...');
+      await new Promise((resolve) => server.close(resolve));
+    }
+
+    console.log('Stopping Agenda...');
+    await stopAgenda();
+
+    console.log('Closing MongoDB connection...');
+    await mongoose.connection.close(false);
+
+    console.log('Shutdown complete.');
+    process.exit(0);
+  } catch (err) {
+    console.error('Graceful shutdown failed:', err);
+    process.exit(1);
+  }
+}
+
+/* =====================
+   Start App
+===================== */
+mongoose.connect(process.env.MONGO_URI)
+  .then(async () => {
+    console.log("MongoDB connected");
+
+    await startAgenda();
+    console.log("Agenda started");
+
+    server = app.listen(PORT, () => {
+      console.log(`🚀 Server running on port ${PORT}`);
+    });
+  })
+  .catch((err) => {
+    console.error("MongoDB connection error:", err);
+    process.exit(1);
+  });
+
+/* =====================
+   Process Signals
+===================== */
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled Rejection:', reason);
+  gracefulShutdown('unhandledRejection');
+});
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught Exception:', err);
+  gracefulShutdown('uncaughtException');
+});
