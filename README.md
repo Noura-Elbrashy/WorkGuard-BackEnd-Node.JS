@@ -11,12 +11,20 @@ The system focuses on real-world operational challenges such as employee validat
 ## Screenshots
 
 ### Admin Dashboard
-<img width="1904" height="1079" alt="Screenshot 2026-02-03 125546" src="https://github.com/user-attachments/assets/29fabb8c-769a-41f5-aaf4-03e21250f517" />
+<img width="1919" height="1079" alt="Screenshot 2026-02-11 143321" src="https://github.com/user-attachments/assets/11401715-e740-48c3-8282-f2a62f9dcd6f" />
 
-<img width="1903" height="1079" alt="Screenshot 2026-02-03 125644" src="https://github.com/user-attachments/assets/ba44a469-713a-4659-83c4-8e47868d08ae" />
+### Attendance & Deduction Policies
+<img width="1854" height="1079" alt="Screenshot 2026-02-11 143140" src="https://github.com/user-attachments/assets/44578841-2f4a-4bf4-bbf9-c5e189e07362" />
 
-### Attendance and departure registration.
+### Employee Check-In / Check-Out
 <img width="1919" height="1076" alt="Screenshot 2026-02-11 121101" src="https://github.com/user-attachments/assets/44833688-e263-4789-85d6-62fb7f40f6d1" />
+
+## Device Authorization & Control
+<img width="1912" height="1079" alt="Screenshot 2026-02-11 145105" src="https://github.com/user-attachments/assets/81982b1a-68d3-4682-b178-cb277c5b1851" />
+
+### Leave Policies
+<img width="1919" height="1079" alt="Screenshot 2026-02-11 132630" src="https://github.com/user-attachments/assets/a1047d73-924f-4c92-8fe5-aa201590ce13" />
+
 
 ---
 ## Key Features
@@ -124,3 +132,7 @@ EMAIL_USER=
 EMAIL_PASS=
 
 FRONTEND_URL=
+
+---
+## Client Application
+👉 https://github.com/Noura-Elbrashy/WorkGuard-frontend.git
