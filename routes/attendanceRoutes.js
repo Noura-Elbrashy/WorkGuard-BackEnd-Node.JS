@@ -264,9 +264,10 @@ const express = require('express');
 const router = express.Router();
 
 const attendanceController = require('../controllers/attendanceController');
-const auth = require('../middleware/auth'); // { protect, adminOnly }
+// const auth = require('../middleware/auth'); // { protect, adminOnly }
 
-const { protect, adminOnly } = auth || {};
+// const { protect, adminOnly } = auth || {};
+const { protect, adminOnly } = require('../middleware/auth');
 
 // helper: يتأكد أن الهاندلر دالة وإلا يرمى خطأ واضح وقت بدء السيرفر
 function ensureHandler(fn, name) {
@@ -298,6 +299,7 @@ const {
 const {
   getAttendanceDayDetails
 } = require('../controllers/adminController');
+const adminScopeMiddleware = require('../middleware/adminScope.middleware');
 
 // فحص الـ middlewares الأساسية
 if (typeof protect !== 'function') {
@@ -320,12 +322,14 @@ router.post('/record-absence', protect, ensureHandler(recordUnpaidAbsence, 'reco
 /* ============================
    Admin routes (require adminOnly)
    ============================ */
-router.post('/toggle-emergency', protect, adminOnly, ensureHandler(toggleEmergency, 'toggleEmergency'));
+router.post('/toggle-emergency', protect, adminOnly,  adminScopeMiddleware,
+ ensureHandler(toggleEmergency, 'toggleEmergency'));
 // router.post('/grant-remote-permission', protect, adminOnly, ensureHandler(grantRemotePermission, 'grantRemotePermission'));
 // router.post('/remote-permissions', protect, adminOnly, ensureHandler(bulkGrantRemotePermission, 'bulkGrantRemotePermission'));
 
 // تحديث سجل حضور يدوياً (Admin)
-router.patch('/attendance/:id', protect, adminOnly, ensureHandler(adminUpdateAttendance, 'adminUpdateAttendance'));
+router.patch('/attendance/:id', protect, adminOnly,  adminScopeMiddleware,
+ ensureHandler(adminUpdateAttendance, 'adminUpdateAttendance'));
 
 
 /* ============================
@@ -341,10 +345,10 @@ router.get(
 );
 
 // تقارير الحضور (admin)
-router.get('/reports/:branchId', protect, adminOnly, ensureHandler(getAttendanceReports, 'getAttendanceReports'));
+router.get('/reports/:branchId', protect, adminOnly,  adminScopeMiddleware, ensureHandler(getAttendanceReports, 'getAttendanceReports'));
 
 // إحصائيات عامة (admin)
-router.get('/stats/:branchId', protect, adminOnly, async (req, res) => {
+router.get('/stats/:branchId', protect, adminOnly,  adminScopeMiddleware, async (req, res) => {
   try {
     const Attendance = require('../models/Attendance');
     const { branchId } = req.params;
@@ -392,7 +396,7 @@ router.get('/stats/:branchId', protect, adminOnly, async (req, res) => {
 /* ============================
    Security logs & alerts (admin)
    ============================ */
-router.get('/security-logs', protect, adminOnly, ensureHandler(getSecurityLogs, 'getSecurityLogs'));
+router.get('/security-logs', protect, adminOnly,adminScopeMiddleware, ensureHandler(getSecurityLogs, 'getSecurityLogs'));
 
 router.get('/security-alerts', protect, adminOnly, async (req, res) => {
   try {
@@ -454,14 +458,14 @@ router.use((req, res, next) => {
 router.get(
   '/absence/month',
   protect,
-  adminOnly,
+  adminOnly,adminScopeMiddleware,
   ensureHandler(getMonthlyAbsence, 'getMonthlyAbsence')
 );
 
 router.get(
   '/absence/year',
   protect,
-  adminOnly,
+  adminOnly,adminScopeMiddleware,
   ensureHandler(getYearlyAbsence, 'getYearlyAbsence')
 );
 
@@ -469,14 +473,14 @@ router.get(
 router.post(
   '/attendance-summary/:summaryId/override',
   protect,
-  adminOnly,
+  adminOnly,adminScopeMiddleware,
   overrideDayDecision
 );
 
 router.get(
   '/branches/:branchId/current-attendance',
   protect,
-  adminOnly,
+  adminOnly,  adminScopeMiddleware,
   ensureHandler(getCurrentAttendanceByBranch, 'getCurrentAttendanceByBranch')
 );
 

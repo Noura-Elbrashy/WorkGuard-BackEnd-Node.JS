@@ -1,6 +1,10 @@
 const AttendancePolicy = require('../models/AttendancePolicy');
 const User = require('../models/User');
 const Attendance = require('../models/Attendance');
+const scopeGuard =require('../security/scopeGuard');
+const buildPolicyScopeFilter =
+ require('../security/Attendance-policyScopeFilter');
+const canManagePolicy = require('../security/Attendance-policyGuard')
 
 // const getEffectiveAttendancePolicy = require('../helpers/getEffectiveAttendancePolicy');
 // const { clear: clearPolicyCache } =
@@ -60,7 +64,11 @@ exports.getPolicies = async (req, res) => {
   const pageNum = Math.max(Number(page), 1);
     const limitNum = Math.min(Number(limit), 50);
 
-    const query = {};
+    // const query = {};
+    
+const query = {
+   ...buildPolicyScopeFilter(req.user)
+};
     if (scope) query.scope = scope;
     if (active !== undefined) query.active = active === 'true';
  if (role) query.role = role;
@@ -69,7 +77,7 @@ exports.getPolicies = async (req, res) => {
     const [policies, total] = await Promise.all([
       AttendancePolicy.find(query)
         .populate('scopeId', 'name')
-        .sort({ active: -1, createdAt: -1, createdAt: -1  }) // active first
+        .sort({ active: -1, createdAt: -1  }) // active first
         .skip((pageNum - 1) * limitNum)
         .limit(limitNum)
         .lean(),
@@ -107,8 +115,37 @@ exports.createPolicy = async (req, res) => {
       payload.scopeModel = 'User';
       delete payload.userId;
     }
+if (payload.scope === 'branch'){
 
-  
+   const allowed =
+     await scopeGuard.canAccessBranch(
+        req.user,
+        payload.scopeId
+     );
+
+   if (!allowed){
+      return res.status(403).json({
+         message:'Branch outside your scope'
+      });
+   }
+}
+
+if (
+   req.user.adminScope?.type !== 'GLOBAL' &&
+   ['global','role'].includes(payload.scope)
+){
+   return res.status(403).json({
+      message:'Only global admin can create global or role policies'
+   });
+}
+
+//   if (req.scopeFilter?.branch && payload.scope === 'branch') {
+//   if (!req.scopeFilter.branch.$in.includes(String(payload.scopeId))) {
+//     return res.status(403).json({
+//       message: 'Branch outside your scope'
+//     });
+//   }
+// }
    //  overlap ONLY if active
 
     if (payload.active === true) {
@@ -138,6 +175,8 @@ exports.createPolicy = async (req, res) => {
       );
 
     }
+
+
 
         // 💾 3. create
     const policy = await AttendancePolicy.create(payload);
@@ -210,11 +249,27 @@ exports.updatePolicy = async (req, res) => {
         delete payload.userId;
       }
     }
+    
+// if (req.scopeFilter?.branch && policy.scope === 'branch') {
+//   if (!req.scopeFilter.branch.$in.includes(String(policy.scopeId))) {
+//     return res.status(403).json({
+//       message: 'Branch outside your scope'
+//     });
+//   }
+// }
+if (!canManagePolicy(req.user, policy)){
+  //  return res.sendStatus(404);
+  return res.status(403).json({
+   message: 'You are not allowed to manage this policy'
+});
+
+}
 
     /* =========================
        🚫 Overlap validation
     ========================= */
 if (payload.active === true) {
+
   await checkPolicyOverlap({
     scope: policy.scope,
     scopeId: payload.scopeId ?? policy.scopeId,
@@ -261,6 +316,7 @@ if (wasActive !== willBeActive) {
 }
 
 
+
     /* =========================
        💾 Save
     ========================= */
@@ -288,9 +344,25 @@ exports.setActive = async (req, res) => {
   try {
     const policy = await AttendancePolicy.findById(req.params.id);
 
+    
     if (!policy) {
       return res.status(404).json({ message: 'Policy not found' });
     }
+// if (req.scopeFilter?.branch && policy.scope === 'branch') {
+//   if (!req.scopeFilter.branch.$in.includes(String(policy.scopeId))) {
+//     return res.status(403).json({
+//       message: 'Branch outside your scope'
+//     });
+//   }
+// }
+
+if (!canManagePolicy(req.user, policy)){
+  //  return res.sendStatus(404);
+  return res.status(403).json({
+   message: 'You are not allowed to manage this policy'
+});
+
+}
 
     const activate = !!req.body.active;
 
@@ -316,6 +388,7 @@ exports.setActive = async (req, res) => {
       if (policy.scope === 'user') {
         deactivateQuery.scopeId = policy.scopeId;
       }
+
 
       // 🔒 اقفل أي policy تانية
       await AttendancePolicy.updateMany(
@@ -349,8 +422,28 @@ exports.setActive = async (req, res) => {
  */
 exports.deletePolicy = async (req, res) => {
   try {
-    await AttendancePolicy.findByIdAndDelete(req.params.id);
-// ================================
+    const policy = await AttendancePolicy.findById(req.params.id);
+
+    if (!policy) {
+      return res.status(404).json({ message: 'Policy not found' });
+    }
+
+    // if (req.scopeFilter?.branch && policy.scope === 'branch') {
+    //   if (!req.scopeFilter.branch.$in.includes(String(policy.scopeId))) {
+    //     return res.status(403).json({
+    //       message: 'Branch outside your scope'
+    //     });
+    //   }
+    // }
+if (!canManagePolicy(req.user, policy)){
+  //  return res.sendStatus(404);
+  return res.status(403).json({
+   message: 'You are not allowed to manage this policy'
+});
+
+}
+
+    await AttendancePolicy.findByIdAndDelete(policy._id);
     clearPolicyCache();
 
     res.json({ success: true });
@@ -360,12 +453,24 @@ exports.deletePolicy = async (req, res) => {
 };
 
 
+
 exports.getUserEffectivePolicy = async (req, res) => {
   try {
     const user = await User.findById(req.params.id);
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
+
+if (!await scopeGuard.canAccessUser(
+      req.user,
+      req.params.id
+)){
+  //  return res.sendStatus(404);
+  return res.status(403).json({
+   message: 'You are not allowed to manage this policy'
+});
+
+}
 
     const startOfDay = new Date();
     startOfDay.setHours(0, 0, 0, 0);
@@ -412,6 +517,17 @@ exports.getUserBranchPolicies = async (req, res) => {
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
+    
+if (!await scopeGuard.canAccessUser(
+      req.user,
+      req.params.id
+)){
+  //  return res.sendStatus(404);
+  return res.status(403).json({
+   message: 'You are not allowed to manage this policy'
+});
+
+}
 
     const branchIds = user.branches?.map(b => b._id) || [];
 
@@ -469,6 +585,16 @@ exports.getUserAssignedAttendancePolicies = async (req, res) => {
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
+if (!await scopeGuard.canAccessUser(
+      req.user,
+      req.params.id
+)){
+  //  return res.sendStatus(404);
+  return res.status(403).json({
+   message: 'You are not allowed to manage this policy'
+});
+
+}
 
     const now = new Date();
 

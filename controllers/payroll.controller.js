@@ -1,6 +1,7 @@
 const PayrollRun = require('../models/PayrollRun');
 const calcPayrollForUser = require('../helpers/calcPayrollForUser');
 const Branch = require('../models/Branch');
+const User = require('../models/User');
 
 /**
  * 👀 Preview Payroll (NO SAVE)
@@ -12,7 +13,24 @@ exports.previewPayroll = async (req, res) => {
     if (!userId || !year || !month) {
       return res.status(400).json({ message: 'Missing parameters' });
     }
+if (req.user.adminScope?.type === 'BRANCH') {
+  const allowedBranches = req.user.adminScope.branches.map(String);
 
+  const user = await User.findById(userId)
+    .select('branches')
+    .lean();
+
+  const allowed = user?.branches?.some(b =>
+    allowedBranches.includes(String(b))
+  );
+
+  if (!allowed) {
+    return res.status(403).json({
+      code: 'ADMIN_SCOPE_FORBIDDEN',
+      message: 'You are not allowed to preview payroll for this user'
+    });
+  }
+}
     const payroll = await calcPayrollForUser(userId, year, month);
 
 
@@ -74,6 +92,24 @@ if (existing && existing.status === 'approved') {
   });
 }
 
+if (req.user.adminScope?.type === 'BRANCH') {
+  const allowedBranches = req.user.adminScope.branches.map(String);
+
+  const user = await User.findById(userId)
+    .select('branches')
+    .lean();
+
+  const allowed = user?.branches?.some(b =>
+    allowedBranches.includes(String(b))
+  );
+
+  if (!allowed) {
+    return res.status(403).json({
+      code: 'ADMIN_SCOPE_FORBIDDEN',
+      message: 'You are not allowed to generate payroll for this user'
+    });
+  }
+}
     const payroll = await calcPayrollForUser(userId, year, month);
 
 
@@ -179,10 +215,27 @@ deductions: payroll.deductions,
 exports.approvePayroll = async (req, res) => {
   try {
     const run = await PayrollRun.findById(req.params.id);
+
+
     if (!run) {
       return res.status(404).json({ message: 'Payroll not found' });
     }
+if (req.user.adminScope?.type === 'BRANCH') {
+  const allowedBranches = req.user.adminScope.branches.map(String);
 
+  await run.populate('user', 'branches');
+
+  const allowed = run.user?.branches?.some(b =>
+    allowedBranches.includes(String(b))
+  );
+
+  if (!allowed) {
+    return res.status(403).json({
+      code: 'ADMIN_SCOPE_FORBIDDEN',
+      message: 'You are not allowed to approve payroll for this user'
+    });
+  }
+}
     if (run.status === 'approved') {
       return res.status(400).json({
         message: 'Payroll already approved'
@@ -214,7 +267,15 @@ exports.listPayrollRuns = async (req, res) => {
     if (status) query.status = status;
     if (year) query['period.year'] = Number(year);
     if (month) query['period.month'] = Number(month);
+if (req.user.adminScope?.type === 'BRANCH') {
+  const allowedBranches = req.user.adminScope.branches.map(String);
 
+  const users = await User.find({
+    branches: { $in: allowedBranches }
+  }).select('_id').lean();
+
+  query.user = { $in: users.map(u => u._id) };
+}
     const runs = await PayrollRun.find(query)
       .populate('user', 'name email')
       .sort({ createdAt: -1 })
@@ -251,6 +312,22 @@ exports.getPayrollRunById = async (req, res) => {
     if (!run) {
       return res.status(404).json({ message: 'Payroll run not found' });
     }
+if (req.user.adminScope?.type === 'BRANCH') {
+  const allowedBranches = req.user.adminScope.branches.map(String);
+
+  await run.populate('user', 'branches');
+
+  const allowed = run.user?.branches?.some(b =>
+    allowedBranches.includes(String(b))
+  );
+
+  if (!allowed) {
+    return res.status(403).json({
+      code: 'ADMIN_SCOPE_FORBIDDEN',
+      message: 'You are not allowed to access this payroll'
+    });
+  }
+}
 
     res.json({ payrollRun: run });
   } catch (err) {

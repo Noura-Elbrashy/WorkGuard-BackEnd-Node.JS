@@ -1,6 +1,7 @@
 const Branch = require("../models/Branch");
 const User = require("../models/User");
-
+const buildBranchScopeQuery = require('../security/buildBranchScopeQuery');
+const authorizeScopedResource = require('../security/authorizeScopedResource')
 
 //  create new branch
 exports.createBranch = async (req, res) => {
@@ -27,8 +28,11 @@ exports.createBranch = async (req, res) => {
 // Fetch all branches
 exports.getBranches = async (req, res) => {
   try {
-    const branches = await Branch.find();
+     const query = buildBranchScopeQuery(req.user);
+
+ const branches = await Branch.find(query);
     res.json(branches);
+
   } catch (err) {
     res.status(500).json({ message: "Error loading branches" });
   }
@@ -57,27 +61,100 @@ exports.updateBranch = async (req, res) => {
       }
       updates.transitThresholdMinutes = v;
     }
+const branch = await Branch.findById(id);
 
-    const updated = await Branch.findByIdAndUpdate(id, updates, { new: true });
-    if (!updated) {
-      return res.status(404).json({ message: 'Branch not found' });
-    }
+if (!branch) {
+  return res.status(404).json({ message: 'Branch not found' });
+}
 
-    res.json(updated);
+if (!await authorizeScopedResource(req.user, branch)) {
+  return res.status(403).json({
+    message: 'Not allowed to manage this branch'
+  });
+}
+    Object.assign(branch, updates);
+    await branch.save();
+
+    res.json(branch);
+
   } catch (err) {
-    res.status(500).json({ message: "Update failed", error: err.message });
+    res.status(500).json({
+      message: "Update failed",
+      error: err.message
+    });
   }
+    // const updated = await Branch.findByIdAndUpdate(id, updates, { new: true });
+    
+
+// Object.assign(branch, updates);
+// await branch.save();
+
+//     if (!updated) {
+//       return res.status(404).json({ message: 'Branch not found' });
+//     }
+
+//     res.json(updated);
+//   } catch (err) {
+//     res.status(500).json({ message: "Update failed", error: err.message });
+//   }
 };
 
 // Delete branch
+// exports.deleteBranch = async (req, res) => {
+//   try {
+//     await Branch.findByIdAndDelete(req.params.id);
+//     if (req.user.adminScope?.type !== 'GLOBAL') {
+//   const allowed = req.user.adminScope.branches.map(String);
+
+//   const targetUser = await User.findById(userId).select('branches');
+
+//   const isInsideScope = targetUser.branches.some(b =>
+//     allowed.includes(String(b))
+//   );
+
+//   if (!isInsideScope) {
+//     return res.status(403).json({
+//       message: 'Not allowed to view this user branches'
+//     });
+//   }
+// }
+
+//     res.json({ message: "branch was successfully deleted" });
+//   } catch (err) {
+//     res.status(500).json({ message: "Deletion failed" });
+//   }
+// };
+
+
+
 exports.deleteBranch = async (req, res) => {
   try {
-    await Branch.findByIdAndDelete(req.params.id);
-    res.json({ message: "branch was successfully deleted" });
+
+    const branch = await Branch.findById(req.params.id);
+
+    if (!branch) {
+      return res.status(404).json({ message: 'Branch not found' });
+    }
+
+    if (!await authorizeScopedResource(req.user, branch)) {
+      return res.status(403).json({
+        message: 'Not allowed to delete this branch'
+      });
+    }
+
+    await branch.deleteOne();
+
+    res.json({
+      message: "Branch deleted successfully"
+    });
+
   } catch (err) {
-    res.status(500).json({ message: "Deletion failed" });
+    res.status(500).json({
+      message: "Deletion failed"
+    });
   }
 };
+
 //  جلب الفروع المخصصة للموظف
 // exports.mybranches= async (req, res) => {
 //   try {
@@ -127,13 +204,67 @@ exports.mybranches = async (req, res) => {
 };
 
 // GET /branches/user/:userId
+// exports.getUserBranches = async (req, res) => {
+//   try {
+//     const { userId } = req.params;
+
+//     if (req.user.adminScope?.type !== 'GLOBAL') {
+//   const allowed = req.user.adminScope.branches.map(String);
+
+//   const targetUser = await User.findById(userId).select('branches');
+
+//   const isInsideScope = targetUser.branches.some(b =>
+//     allowed.includes(String(b))
+//   );
+
+//   if (!isInsideScope) {
+//     return res.status(403).json({
+//       message: 'Not allowed to view this user branches'
+//     });
+//   }
+// }
+
+//     const user = await User.findById(userId).select('branches');
+//     if (!user) {
+//       return res.status(404).json({ message: 'User not found' });
+//     }
+
+//     const branches = await Branch.find({
+//       _id: { $in: user.branches }
+//     });
+
+//     res.json({ data: branches });
+//   } catch (err) {
+//     res.status(500).json({ message: err.message });
+//   }
+// };
 exports.getUserBranches = async (req, res) => {
   try {
+
     const { userId } = req.params;
 
-    const user = await User.findById(userId).select('branches');
+    const user = await User.findById(userId)
+      .select('branches')
+      .lean();
+
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
+    }
+
+    // 🔥 Authorization
+    if (req.user.adminScope?.type !== 'GLOBAL') {
+
+      const allowed = req.user.adminScope.branches.map(String);
+
+      const isInsideScope = user.branches.some(b =>
+        allowed.includes(String(b))
+      );
+
+      if (!isInsideScope) {
+        return res.status(403).json({
+          message: 'Not allowed to view this user branches'
+        });
+      }
     }
 
     const branches = await Branch.find({
@@ -141,21 +272,18 @@ exports.getUserBranches = async (req, res) => {
     });
 
     res.json({ data: branches });
+
   } catch (err) {
     res.status(500).json({ message: err.message });
   }
 };
 
 
-exports.getBranchLookup = async (req, res) => {
-  console.log('[BranchLookup]', req.user?.id);
-
-  const branches = await Branch.find()
-    .select('_id name')
-    .sort({ name: 1 })
-    .lean();
-
-  res.json({ data: branches });
-};
+exports.getBranchLookup = async (req, res) => { const query = buildBranchScopeQuery(req.user); const branches = 
+  await Branch.find(query)
+   .select('_id name') 
+   .sort({ name: 1 }) 
+   .lean();
+    res.json({ data: branches }); };
 
 

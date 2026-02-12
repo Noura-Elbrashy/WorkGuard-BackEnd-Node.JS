@@ -667,14 +667,14 @@ exports.loginUser = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Email or password is incorrect' });
     }
 
-    const token = jwt.sign({ userId: user._id, role: user.role }, process.env.JWT_SECRET, { expiresIn: '1d' });
+    const token = jwt.sign({ userId: user._id, role: user.role, adminScope: user.adminScope || { type: 'GLOBAL', branches: [] } }, process.env.JWT_SECRET, { expiresIn: '1d' });
 
     console.log('Login successful for user:', email);
     res.json({
       success: true,
       message: 'Login successful',
       token,
-      user: { id: user._id, name: user.name, email: user.email, role: user.role },
+      user: { id: user._id, name: user.name, email: user.email, role: user.role ,adminScope: user.adminScope || null},
     });
   } catch (err) {
     console.error('Login error:', err);

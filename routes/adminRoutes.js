@@ -36,39 +36,45 @@ const {
 
 const { adminUpdateAttendance } = require("../controllers/attendanceController");
 const { protect, adminOnly } = require("../middleware/auth");
+const adminScopeMiddleware= require("../middleware/adminScope.middleware")
+const canCreateUser =require('../middleware/createUserPermission.middleware')
+const  enforceScopedAccess =require('../middleware/enforceScopedAccess')
 
 // ===== Attendance =====
-router.get("/attendance", protect, adminOnly, getAllAttendance);
-router.get("/attendance/:id", protect, adminOnly, getAttendanceByUser);
-router.put("/attendance/:id", protect, adminOnly, adminUpdateAttendance);
+router.get("/attendance", protect, adminOnly, adminScopeMiddleware, getAllAttendance);
+router.get("/attendance/:id", protect, adminOnly, adminScopeMiddleware,
+    // enforceScopedAccess,
+     getAttendanceByUser);
+router.put("/attendance/:id", protect, adminOnly, adminScopeMiddleware, adminUpdateAttendance);
 // ✅ الجدول الرئيسي (Pagination مظبوط)
 router.get(
   "/attendance-summary",
   protect,
   adminOnly,
+  //  adminScopeMiddleware,
   getAttendanceSummary
 );
 router.get(
   '/users/:userId/attendance-week',
   protect,
-  adminOnly,
+  adminOnly, adminScopeMiddleware,
   getAdminWeeklyAttendance
 );
 
-router.post('/attendance/manual', protect,adminOnly, createManualAttendance)
+router.post('/attendance/manual', protect,adminOnly, adminScopeMiddleware, createManualAttendance)
 // ✅ تفاصيل يوم واحد (لما نفتح الصف)
 // router.get("/attendance/day-details", protect, getAttendanceDayDetails);
-router.put("/attendance/:id",protect,adminOnly,adminUpdateAttendance );
+router.put("/attendance/:id",protect,adminOnly, adminScopeMiddleware,adminUpdateAttendance );
 // ===== Payroll =====
-router.get("/total-salaries", protect, adminOnly, getTotalSalaries);
-router.get("/yearly-salaries", protect, adminOnly, getYearlySalaries);
+router.get("/total-salaries", protect, adminOnly, adminScopeMiddleware, getTotalSalaries);
+router.get("/yearly-salaries", protect, adminOnly, adminScopeMiddleware, getYearlySalaries);
 
 
 //===== Devices =====
 router.get(
   '/devices',
   protect,
-  adminOnly,
+  adminOnly, adminScopeMiddleware,
   getAdminDevices
 );
 // ===== Reports =====

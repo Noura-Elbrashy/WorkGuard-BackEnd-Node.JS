@@ -28,6 +28,20 @@ const userSchema = new mongoose.Schema({
     enum: ['staff', 'admin'],
     default: 'staff',
   },
+  adminScope: {
+  type: {
+    type: String,
+    enum: ['GLOBAL', 'BRANCH'],
+    default: 'GLOBAL'
+  },
+  branches: [
+    {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Branch'
+    }
+  ]
+},
+
   employmentStatus: {
   type: String,
   enum: ['active', 'resigned', 'terminated', 'suspended'],

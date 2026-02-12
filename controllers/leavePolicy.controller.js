@@ -21,42 +21,6 @@ function normalizeValues(values = {}) {
   return out;
 }
 
-// function validatePolicyInput(body) {
-//   const errors = [];
-
-//   const { scope, scopeId, role, values,effectiveFrom } = body;
-
-//   if (!scope) errors.push('scope is required');
-//   if (!['global', 'branch', 'role', 'user'].includes(scope)) {
-//     errors.push('invalid scope');
-//   }
-
-//   if (scope === 'branch' || scope === 'user') {
-//     if (!scopeId || !isValidObjectId(scopeId)) {
-//       errors.push('valid scopeId is required');
-//     }
-//   }
-
-//   if (scope === 'role') {
-//     if (!role || !['admin', 'staff'].includes(role)) {
-//       errors.push('valid role is required for role scope');
-//     }
-//   }
-// if (!effectiveFrom) {
-//     errors.push('effectiveFrom is required');
-//   }
-//   if (!values || typeof values !== 'object') {
-//     errors.push('values object is required');
-//   } else {
-//     ['annualDays', 'sickDays', 'accrualPerYear', 'carryoverLimit'].forEach(k => {
-//       if (values[k] != null && Number(values[k]) < 0) {
-//         errors.push(`${k} cannot be negative`);
-//       }
-//     });
-//   }
-
-//   return errors;
-// }
 function validatePolicyInput(body) {
   const errors = [];
   const { scope, scopeId, role, values, effectiveFrom } = body;
@@ -206,36 +170,6 @@ const policy = await LeaveSetting.create({
 /* ======================================================
    ✏️ PUT – update policy
 ====================================================== */
-// exports.updatePolicy = async (req, res) => {
-//   try {
-//     const { id } = req.params;
-//     if (!isValidObjectId(id)) {
-//       return res.status(400).json({ message: 'Invalid policy id' });
-//     }
-
-//     const policy = await LeaveSetting.findById(id);
-//     if (!policy) {
-//       return res.status(404).json({ message: 'Policy not found' });
-//     }
-
-//     if (req.body.values) {
-//       policy.values = {
-//         ...policy.values,
-//         ...normalizeValues(req.body.values)
-//       };
-//     }
-
-//     if (typeof req.body.note === 'string') {
-//       policy.note = req.body.note;
-//     }
-
-//     await policy.save();
-
-//     return res.json(policy);
-//   } catch (err) {
-//     return res.status(500).json({ message: err.message });
-//   }
-// };
 exports.updatePolicy = async (req, res) => {
   try {
     const { id } = req.params;

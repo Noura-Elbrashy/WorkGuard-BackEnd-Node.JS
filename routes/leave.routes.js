@@ -90,6 +90,7 @@ const mongoose = require('mongoose');
 const { protect, adminOnly } = require('../middleware/auth');
 const leaveController = require('../controllers/leaveController');
 const Leave = require('../models/leave.model');
+const adminScopeMiddleware = require('../middleware/adminScope.middleware');
 
 // =========================
 // Helpers
@@ -150,7 +151,7 @@ router.get(
 );
 
 // All leaves (admin)
-router.get('/all', protect, adminOnly, leaveController.getLeaves);
+router.get('/all', protect, adminOnly, adminScopeMiddleware,leaveController.getLeaves);
 
 
 router.get('/leaves/availability', protect, leaveController.getLeaveAvailability);

@@ -15,7 +15,9 @@ const { handleBiometricsOnCheck } = require('../helpers/biometricsHelper');
 const { applyAdminOverrideEffects } =
   require('../helpers/adminDayOverrideEffects');
 // const { validateRemotePermissionInput } = require('../helpers/RemotePermissionvalidationHelper');
-
+// const { verifyUserBranchAccess } = 
+// require('../security/attendanceSecurity.guard');
+const scopeGuard =require('../security/scopeGuard');
 const normalizeDay = require('../helpers/normalizeDay');
 
   // التحقق وتسجيل الجهاز المستخدم للحضور
@@ -117,689 +119,7 @@ const verifyAndRegisterDevice = async (user, deviceInfo, req) => {
   };
 };
 
-//  تسجيل الحضور (Check-In)
-// exports.checkIn = async (req, res) => {
-//   const session = await mongoose.startSession();
-//   const ip = req.ip;
-//   const now = new Date();
 
-//   const userId = req.user && (req.user.userId || req.user.id);
-
-//   const notifications = [];
-//   let createdAttendance = null;
-
-//   let notifyUser_missingCheckout = false;
-
-//   try {
-//     const { lat, lng, branchId, deviceInfo, biometricVerified } = req.body;
-
-//     // 1) تحقق أساسي على الهوية والجهاز
-//     if (!userId) {
-//       return res.status(401).json({ message: 'المستخدم غير مسجل' });
-//     }
-    
-//     if (!deviceInfo || !deviceInfo.deviceId) {
-//       return res.status(400).json({ message: 'معلومات الجهاز مطلوبة' });
-//     }
-//     if (!branchId || !mongoose.Types.ObjectId.isValid(branchId)) {
-//       return res.status(400).json({ message: 'branchId غير صالح' });
-//     }
-
-//     // 2) جلب المستخدم مع الفروع
-//     const user = await User.findById(userId).populate('branches');
-//     if (!user || !user.branches || user.branches.length === 0) {
-//       return res.status(400).json({ message: 'المستخدم غير موجود أو غير مرتبط بأي فرع' });
-//     }
-//    if (user.employmentStatus !== 'active') {
-//   return res.status(403).json({
-//     message: 'Employee is no longer active'
-//   });
-// }
-// if (!user.isActive) {
-//   return res.status(403).json({
-//     message: 'الحساب غير مفعل بعد'
-//   });}
-
-
-//     // 3) جلب الفرع والتأكد إن الموظف ينتمي له
-//     const branch = await Branch.findById(branchId);
-//     if (!branch || !user.branches.some(b => String(b._id) === String(branchId))) {
-//       return res.status(400).json({ message: 'فرع غير صالح أو الموظف غير معين لهذا الفرع' });
-//     }
-
-//     // 4) التحقق من الجهاز (وتسجيله لو أول مرة)
-//     const deviceCheck = await verifyAndRegisterDevice(user, deviceInfo, req);
-//     if (!deviceCheck.approved) {
-//       return res.status(403).json({
-//         message: 'الجهاز غير موافق عليه',
-//         deviceStatus: deviceCheck});
-//         // return res.status(403).json({
-//       //   message: 'الجهاز غير موافق عليه. تم إرسال طلب موافقة للإدارة.',
-//       //   isNewDevice: deviceCheck.isNewDevice
-//       // });
-//     }
-
-//     // 5) التحقق من البصمة (إجباري ما لم يكن biometricsRequired = false في اليوزر)
-//    await handleBiometricsOnCheck({
-//   user,
-//   biometricVerified,
-//       type: 'checkIn',
-//       req
-//     });
-
-//     // 6) تجهيز حدود اليوم
-//     const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
-//     const todayEnd = new Date(); todayEnd.setHours(23, 59, 59, 999);
-
-//     // 7) إذن عمل من البيت (Remote Permission) لليوم ده
-//     const hasRemotePermission = (user.remotePermissions || []).some(p => {
-//       try {
-//         const pDate = new Date(p.date); pDate.setHours(0, 0, 0, 0);
-//         const branchMatches = !p.branchId || String(p.branchId) === String(branchId);
-//         return branchMatches && pDate.getTime() === todayStart.getTime();
-//       } catch (e) {
-//         return false;
-//       }
-//     });
-
-//     const isEmergencyMode = !!branch.allowRemoteCheckin;
-
-//     // 8) التحقق من الموقع (GPS)
-//     //    - لو عنده إذن Remote → مش بنلزمه يكون جوه الفرع
-//     //    - غير كده → لازم lat/lng + داخل الـ radius
-//     let isWithin = false;
-
-//     if (hasRemotePermission) {
-//       isWithin = true; // شغل من البيت/خارج الفرع، مسموح
-//     } else {
-//       if (typeof lat === 'number' && typeof lng === 'number') {
-//         isWithin = isWithinRadius({ lat, lng }, branch.location, branch.radius);
-//       } else {
-//         await Log.create({
-//           userId,
-//           action: 'checkIn',
-//           ip,
-//           lat,
-//           lng,
-//           deviceId: deviceInfo.deviceId,
-//           deviceFingerprint: deviceInfo.browserFingerprint,
-//           branchId,
-//           status: 'failed',
-//           reason: 'لا يمكن التحقق من الموقع ولا يوجد إذن عن بُعد'
-//         }).catch(() => {});
-//         return res.status(400).json({
-//           message: 'مطلوب تفعيل الموقع (GPS) أو الحصول على إذن عمل عن بُعد.'
-//         });
-//       }
-//     }
-
-//     if (!isWithin && !hasRemotePermission) {
-//       await Log.create({
-//         userId,
-//         action: 'checkIn',
-//         ip,
-//         lat,
-//         lng,
-//         deviceId: deviceInfo.deviceId,
-//         deviceFingerprint: deviceInfo.browserFingerprint,
-//         branchId,
-//         status: 'failed',
-//         reason: 'خارج نطاق الفرع'
-//       }).catch(() => {});
-//       return res.status(400).json({ message: 'أنت خارج نطاق الفرع!' });
-//     }
-
-//     // 9) التحقق من واي فاي الفرع (IP)
-//     //    - لو Remote Permission → نتجاهل IP
-//     //    - لو Emergency Mode → نتجاهل IP
-//     //    - غير كده → لازم IP من allowedIPs
-//     if (!hasRemotePermission && !isEmergencyMode) {
-//       if (!branch.allowedIPs || !branch.allowedIPs.includes(ip)) {
-//         await Log.create({
-//           userId,
-//           action: 'checkIn',
-//           ip,
-//           lat,
-//           lng,
-//           deviceId: deviceInfo.deviceId,
-//           deviceFingerprint: deviceInfo.browserFingerprint,
-//           branchId,
-//           status: 'failed',
-//           reason: 'IP غير مسموح (واي فاي غير مسجّل)'
-//         }).catch(() => {});
-//         return res.status(403).json({
-//           message: 'يجب الاتصال بواي فاي الفرع المسجّل أو الحصول على إذن خاص.'
-//         });
-//       }
-//     }
-
-//     // 10) منع تسجيل حضور بعد انتهاء الشيفت (إلا لو سياستك عكس كده)
-//     if (user.workStartTime && user.workEndTime) {
-//       const [startHour, startMin] = user.workStartTime.split(':').map(Number);
-//       const [endHour, endMin] = user.workEndTime.split(':').map(Number);
-
-//       let workStart = new Date(now);
-//       workStart.setHours(startHour, startMin, 0, 0);
-
-//       let workEnd = new Date(now);
-//       workEnd.setHours(endHour, endMin, 0, 0);
-
-//       // دعم الشيفت الليلي
-//       if (endHour < startHour || user.isNightShift) {
-//         if (now.getHours() < startHour) {
-//           workStart.setDate(workStart.getDate() - 1);
-//         }
-//         workEnd = new Date(workStart);
-//         workEnd.setHours(endHour, endMin, 0, 0);
-//         if (endHour < startHour) {
-//           workEnd.setDate(workEnd.getDate() + 1);
-//         }
-//       }
-
-//       const GRACE_MINUTES_AFTER_SHIFT = 0; // تقدري تغيريه لو حابة
-//       const workEndWithGrace = new Date(workEnd.getTime() + GRACE_MINUTES_AFTER_SHIFT * 60000);
-
-//       if (now > workEndWithGrace) {
-//         return res.status(400).json({
-//           message: 'لا يمكن تسجيل حضور بعد انتهاء وقت الشيفت الرسمي. يُرجى الرجوع للإدارة.'
-//         });
-//       }
-//     }
-
-//     // 11) كل العمليات الحساسة جوه Transaction
-//     await session.withTransaction(async () => {
-
-//       // (أ) جلب أي تسجيل مفتوح اليوم بدون انصراف
-//       const openAttendance = await Attendance.findOne({
-//         user: userId,
-//         checkInTime: { $gte: todayStart, $lte: todayEnd },
-//         checkOutTime: { $exists: false },
-//         invalidated: { $ne: true }
-//       })
-//         .sort({ checkInTime: -1 })
-//         .session(session);
-
-//       const targetBranchId = branchId ? String(branchId) : null;
-//       let openBranchId = null;
-//       if (openAttendance && openAttendance.branch) {
-//         if (openAttendance.branch._id) {
-//           openBranchId = String(openAttendance.branch._id);
-//         } else {
-//           openBranchId = String(openAttendance.branch);
-//         }
-//       }
-
-//       // (ب) لو فيه سجل مفتوح لنفس الفرع → رفض (منع تكرار)
-//       if (openAttendance && openBranchId && targetBranchId && openBranchId === targetBranchId) {
-//         const err = new Error('لديك تسجيل حضور مفتوح لهذا الفرع بالفعل');
-//         err.isDuplicateOpen = true;
-//         throw err;
-//       }
-
-//       // (ج) لو فيه سجل مفتوح لفرع آخر → نبطله تلقائيًا قبل تسجيل الجديد
-//       if (openAttendance && openBranchId && targetBranchId && openBranchId !== targetBranchId) {
-//         const prev = openAttendance;
-
-//         prev.invalidated = true;
-//         prev.invalidatedAt = now;
-//         prev.invalidatedBy = 'system';
-//         prev.invalidatedReason = `auto_invalidate_before_new_checkin_in_branch_${branchId}`;
-//         prev.invalidated = true;
-//         prev.notes = (prev.notes || '') + ` | auto-invalidated at ${now.toISOString()}`;
-
-//         await prev.save({ session });
-
-//         notifyUser_missingCheckout = !!user.email;
-
-//         await Log.create([{
-//           userId,
-//           action: 'autoInvalidate_missingCheckout',
-//           status: 'success',
-//           reason: 'Previous open attendance invalidated before new check-in in another branch',
-//           metadata: { prevAttendanceId: prev._id, newBranchId: branchId }
-//         }], { session });
-//       }
-
-//       // (د) هل عنده حضور صالح قبل كده النهارده؟ (عشان نحسب التأخير مرة واحدة بس)
-//       const hasValidAttendanceToday = await Attendance.exists({
-//         user: userId,
-//         checkInTime: { $gte: todayStart, $lte: todayEnd },
-//         $or: [{ invalidated: { $exists: false } }, { invalidated: false }]
-//       }).session(session);
-
-//       // (هـ) حساب دقائق التأخير لأول حضور صالح فقط
-//       let lateMinutes = 0;
-//       if (user.workStartTime && user.workEndTime) {
-//         const [startHour, startMin] = user.workStartTime.split(':').map(Number);
-//         const [endHour, endMin] = user.workEndTime.split(':').map(Number);
-
-//         let workStart = new Date(now);
-//         workStart.setHours(startHour, startMin, 0, 0);
-
-//         let workEnd = new Date(now);
-//         workEnd.setHours(endHour, endMin, 0, 0);
-
-//         if (endHour < startHour || user.isNightShift) {
-//           if (now.getHours() < startHour) {
-//             workStart.setDate(workStart.getDate() - 1);
-//           }
-//           workEnd = new Date(workStart);
-//           workEnd.setHours(endHour, endMin, 0, 0);
-//           if (endHour < startHour) {
-//             workEnd.setDate(workEnd.getDate() + 1);
-//           }
-//         }
-
-//         const isAfterShift = now >= workEnd;
-
-//         // لو ده أول حضور صالح لليوم ولسه جوه وقت الشيفت → نحسب تأخير
-//         if (!hasValidAttendanceToday && !isAfterShift) {
-//           lateMinutes = now > workStart ? Math.floor((now - workStart) / 60000) : 0;
-//         } else {
-//           lateMinutes = 0;
-//         }
-//       }
-
-//       // (و) إنشاء سجل الحضور
-//       const attendance = new Attendance({
-//         user: userId,
-//         branch: branchId,
-//         checkInTime: now,
-//         locationIn: (typeof lat === 'number' && typeof lng === 'number')
-//           ? { lat, lng }
-//           : undefined,
-//         dayStatus: 'working',
-//         lateMinutes,
-//         outOfLocation: !isWithin && !hasRemotePermission,
-//         deviceFingerprint: deviceInfo.browserFingerprint,
-//         deviceId: deviceInfo.deviceId,
-//         deviceInfo: {
-//           userAgent: deviceInfo.userAgent,
-//           platform: deviceInfo.platform,
-//           browserFingerprint: deviceInfo.browserFingerprint
-//         },
-//         ipAddress: ip,
-//         isRemoteCheckin: Boolean(hasRemotePermission),
-//           workMode: hasRemotePermission ? 'REMOTE' : 'ONSITE'
-
-//       });
-
-//       await attendance.save({ session });
-//       createdAttendance = attendance;
-
-//       // (ز) تحديث إحصائيات المستخدم
-//       const userDoc = await User.findById(userId).session(session);
-//       if (userDoc) {
-//         userDoc.stats = userDoc.stats || {};
-//         userDoc.stats.totalCheckIns = (Number(userDoc.stats.totalCheckIns) || 0) + 1;
-//         userDoc.stats.lastCheckIn = now;
-//         userDoc.stats.totalLateMinutes =
-//           (Number(userDoc.stats.totalLateMinutes) || 0) + (lateMinutes || 0);
-//         await userDoc.save({ session });
-//       }
-
-//       // (ح) تسجيل لوج الحضور
-//       await Log.create([{
-//         userId,
-//         action: 'checkIn',
-//         ip,
-//         lat,
-//         lng,
-//         deviceId: deviceInfo.deviceId,
-//         deviceFingerprint: deviceInfo.browserFingerprint,
-//         branchId,
-//         status: 'success',
-//         metadata: {
-//           isWithin,
-//           hasRemotePermission,
-//           isEmergencyMode,
-//           createdAttendanceId: attendance._id
-//         }
-//       }], { session });
-
-//     }, {
-//       readPreference: 'primary',
-//       readConcern: { level: 'local' },
-//       writeConcern: { w: 'majority' }
-//     });
-// if (createdAttendance) {
-//   await recalculateDayForUser(
-//     userId,
-//     createdAttendance.checkInTime
-//   );
-// }
-
-//     // 12) جدولة تذكير الانصراف (لو الفانكشن موجودة)
-//     if (createdAttendance && typeof scheduleCheckoutReminder === 'function') {
-//       try {
-//         await scheduleCheckoutReminder(createdAttendance._id, userId);
-//       } catch (e) {
-//         console.warn('failed to enqueue reminder (after commit):', e.message);
-//         await Log.create({
-//           userId,
-//           action: 'checkoutReminder',
-//           status: 'warning',
-//           reason: `Failed to schedule agenda reminder after commit: ${e.message}`,
-//           metadata: { attendanceId: createdAttendance._id.toString() }
-//         }).catch(() => {});
-//       }
-//     }
-
-//     // 13) لو تم إبطال سجل سابق بسبب عدم الانصراف → نبعت تنبيه للمستخدم بالإيميل
-//     if (notifyUser_missingCheckout && createdAttendance) {
-//       notifications.push({
-//         to: user.email,
-//         subject: 'تنبيه: سجل حضور يحتاج مراجعة (لم يتم تسجيل انصراف)',
-//         body: `تم اكتشاف تسجيل حضور سابق بدون انصراف قبل تسجيل حضور جديد بتاريخ ${now.toLocaleString()}. تم إبطال السجل السابق تلقائيًا. الرجاء مراجعة الإدارة عند الحاجة.`
-//       });
-//     }
-
-//     // إرسال الإيميلات في الخلفية (بدون تعطيل الريسبونس)
-//     (async () => {
-//       for (const n of notifications) {
-//         try {
-//           if (n.to) await sendAlert(n.to, n.subject, n.body);
-//         } catch (e) {
-//           console.warn('notify failed:', e.message);
-//           await Log.create({
-//             userId,
-//             action: 'systemNotification',
-//             status: 'warning',
-//             reason: `Failed to send notification to ${n.to}: ${e.message}`,
-//             metadata: { notification: n }
-//           }).catch(() => {});
-//         }
-//       }
-//     })();
-
-//     return res.json({
-//       message: 'تم تسجيل الحضور بنجاح',
-//       attendance: createdAttendance,
-//       lateMinutes: createdAttendance ? createdAttendance.lateMinutes : null
-//     });
-
-//   } catch (err) {
-//     console.error('خطأ في تسجيل الحضور:', err);
-//     try { await session.abortTransaction(); } catch (e) {}
-
-//     if (err && err.isDuplicateOpen) {
-//       return res.status(409).json({ message: err.message });
-//     }
-
-//     if (err.status) {
-//       // أخطاء مقصودة بصيغة 4xx (مثلاً بصمة / صلاحيات)
-//       return res.status(err.status).json({ message: err.message });
-//     }
-
-//     await Log.create({
-//       userId: req.user ? (req.user.userId || req.user.id) : null,
-//       action: 'checkIn',
-//       ip: req.ip,
-//       status: 'error',
-//       reason: err.message
-//     }).catch(() => {});
-
-//     return res.status(500).json({ message: 'فشل تسجيل الحضور', error: err.message });
-//   } finally {
-//     try { await session.endSession(); } catch (e) {}
-//   }
-// };
-
-// //  تسجيل الانصراف (Check-Out)
-// exports.checkOut = async (req, res) => {
-//   const { lat, lng, branchId, deviceInfo, biometricVerified } = req.body;
-//   const userId = req.user.userId || req.user.id;
-//   const ip = req.ip;
-
-//   try {
-//     // 1) جلب المستخدم مع الفروع
-//     const user = await User.findById(userId).populate('branches');
-//     if (!user || !user.branches || user.branches.length === 0) {
-//       return res.status(400).json({ message: 'المستخدم أو الفروع غير موجودة' });
-//     }
-
-//     // 2) التحقق من صحة الفرع
-//     if (!branchId || !mongoose.Types.ObjectId.isValid(branchId)) {
-//       return res.status(400).json({ message: 'branchId غير صالح' });
-//     }
-
-//     const branch = await Branch.findById(branchId);
-//     if (!branch || !user.branches.some(b => b._id.toString() === branchId)) {
-//       return res.status(400).json({ message: 'فرع غير صالح أو المستخدم غير معين لهذا الفرع' });
-//     }
-
-//     // 3) التحقق من معلومات الجهاز
-//     if (!deviceInfo || !deviceInfo.deviceId) {
-//       return res.status(400).json({ message: 'معلومات الجهاز مطلوبة' });
-//     }
-
-//     // 4) التحقق من الجهاز
-//     const deviceCheck = await verifyAndRegisterDevice(user, deviceInfo, req);
-//     if (!deviceCheck.approved) {
-//        return res.status(403).json({
-//         message: 'الجهاز غير موافق عليه',
-//         deviceStatus: deviceCheck});
-//       // return res.status(403).json({
-//       //   message: 'الجهاز غير موافق عليه. تم إرسال طلب للإدارة للموافقة.',
-//       //   isNewDevice: deviceCheck.isNewDevice
-//       // });
-//     }
-
-//     // 5) التحقق من البصمة
-// await handleBiometricsOnCheck({
-//   user,
-//   biometricVerified,
-//       type: 'checkOut',
-//       req
-//     });
-
-//     // 6) حدود اليوم
-//     const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
-//     const todayEnd = new Date(); todayEnd.setHours(23, 59, 59, 999);
-
-//     // 7) جلب سجل الحضور المفتوح لليوم في هذا الفرع
-//     const attendance = await Attendance.findOne({
-//       user: userId,
-//       branch: branchId,
-//       checkInTime: { $gte: todayStart, $lte: todayEnd },
-//       checkOutTime: { $exists: false },
-//       invalidated: { $ne: true }
-//     });
-
-//     if (!attendance) {
-//       return res.status(400).json({ message: 'لا يوجد تسجيل حضور مفتوح اليوم لهذا الفرع' });
-//     }
-
-//     // 8) إذن عمل من البيت لليوم ده
-//     const hasRemotePermission = (user.remotePermissions || []).some(p => {
-//       try {
-//         const pDate = new Date(p.date); pDate.setHours(0, 0, 0, 0);
-//         const branchMatches = !p.branchId || p.branchId.toString() === branchId;
-//         return branchMatches && pDate.getTime() === todayStart.getTime();
-//       } catch (e) { return false; }
-//     });
-
-//     const isEmergencyMode = !!branch.allowRemoteCheckin;
-
-//     // 9) التحقق من الموقع (GPS)
-//     let isWithin = false;
-
-//     if (hasRemotePermission) {
-//       isWithin = true;
-//     } else {
-//       if (typeof lat === 'number' && typeof lng === 'number') {
-//         isWithin = isWithinRadius({ lat, lng }, branch.location, branch.radius);
-//       } else {
-//         await Log.create({
-//           userId,
-//           action: 'checkOut',
-//           ip,
-//           lat,
-//           lng,
-//           deviceId: deviceInfo.deviceId,
-//           deviceFingerprint: deviceInfo.browserFingerprint,
-//           branchId,
-//           status: 'failed',
-//           reason: 'لا يمكن التحقق من الموقع ولا يوجد إذن عن بُعد'
-//         }).catch(() => {});
-//         return res.status(400).json({
-//           message: 'مطلوب تفعيل الموقع (GPS) أو الحصول على إذن عمل عن بُعد.'
-//         });
-//       }
-//     }
-
-//     if (!isWithin && !hasRemotePermission) {
-//       await Log.create({
-//         userId,
-//         action: 'checkOut',
-//         ip,
-//         lat,
-//         lng,
-//         deviceId: deviceInfo.deviceId,
-//         deviceFingerprint: deviceInfo.browserFingerprint,
-//         branchId,
-//         status: 'failed',
-//         reason: 'خارج نطاق الفرع وغير مسموح بالتسجيل عن بُعد'
-//       }).catch(() => {});
-//       return res.status(400).json({
-//         message: 'أنت خارج نطاق الفرع ولا يُسمح بالتسجيل عن بُعد!'
-//       });
-//     }
-
-//     // 10) التحقق من واي فاي الفرع (IP)
-//     if (!hasRemotePermission && !isEmergencyMode) {
-//       if (!branch.allowedIPs || !branch.allowedIPs.includes(ip)) {
-//         await Log.create({
-//           userId,
-//           action: 'checkOut',
-//           ip,
-//           lat,
-//           lng,
-//           deviceId: deviceInfo.deviceId,
-//           deviceFingerprint: deviceInfo.browserFingerprint,
-//           branchId,
-//           status: 'failed',
-//           reason: 'IP غير مسموح (واي فاي غير مسجّل)'
-//         }).catch(() => {});
-//         return res.status(403).json({
-//           message: 'يجب الاتصال بواي فاي الفرع المسجّل أو الحصول على إذن خاص.'
-//         });
-//       }
-//     }
-
-//     // 11) حساب مدة العمل ودقائق الانصراف المبكر
-//     const now = new Date();
-//     const durationMs = now - new Date(attendance.checkInTime);
-//     const durationMinutes = Math.max(0, Math.floor(durationMs / 60000));
-
-//     let earlyLeaveMinutes = 0;
-
-//     if (user.workEndTime && user.workStartTime) {
-//       const checkInDate = new Date(attendance.checkInTime);
-//       const weekdayName = checkInDate.toLocaleDateString('en-US', { weekday: 'long' });
-
-//       const isWorkingDay = user.workingDaysNames?.includes(weekdayName);
-
-//       if (isWorkingDay) {
-//         const [startHour, startMin] = user.workStartTime.split(':').map(Number);
-//         const [endHour, endMin] = user.workEndTime.split(':').map(Number);
-
-//         let workStart = new Date(checkInDate);
-//         workStart.setHours(startHour, startMin, 0, 0);
-
-//         let workEnd = new Date(checkInDate);
-//         workEnd.setHours(endHour, endMin, 0, 0);
-
-//         // شيفت ليلي
-//         if (endHour < startHour || user.isNightShift) {
-//           workEnd.setDate(workEnd.getDate() + 1);
-//         }
-
-//         if (now <= workStart) {
-//           earlyLeaveMinutes = 0;
-//         } else if (now < workEnd) {
-//           earlyLeaveMinutes = Math.floor((workEnd - now) / 60000);
-//         } else {
-//           earlyLeaveMinutes = 0;
-//         }
-//       }
-//     }
-
-//     // 12) تحديث سجل الحضور
-//     attendance.checkOutTime = now;
-//     attendance.durationMinutes = durationMinutes;
-//     attendance.locationOut = (typeof lat === 'number' && typeof lng === 'number')
-//       ? { lat, lng }
-//       : attendance.locationOut || undefined;
-//     attendance.outOfLocation = !isWithin && !hasRemotePermission;
-//     attendance.earlyLeaveMinutes = earlyLeaveMinutes;
-//     attendance.isRemoteCheckout = Boolean(hasRemotePermission);
-// if (hasRemotePermission) {
-//   attendance.workMode = 'REMOTE';
-// }
-//     // إعادة حساب سكور الأمان (لو بتستخدمي الميثود)
-//     if (typeof attendance.calculateSecurityScore === 'function') {
-//       attendance.calculateSecurityScore();
-//     }
-
-//     await attendance.save();
-// await recalculateDayForUser(
-//   userId,
-//   attendance.checkInTime
-// );
-
-//     // 13) تسجيل العملية في اللوجات
-//     await Log.create({
-//       userId,
-//       action: 'checkOut',
-//       ip,
-//       lat,
-//       lng,
-//       deviceId: deviceInfo.deviceId,
-//       deviceFingerprint: deviceInfo.browserFingerprint,
-//       branchId,
-//       status: 'success',
-//       metadata: {
-//         isWithin,
-//         hasRemotePermission,
-//         isEmergencyMode,
-//         durationMinutes,
-//         earlyLeaveMinutes
-//       }
-//     }).catch(() => {});
-
-//     // 14) تحديث إحصائيات المستخدم
-//     user.stats = user.stats || {};
-//     user.stats.lastCheckOut = now;
-//     user.stats.totalEarlyLeaves =
-//       (Number(user.stats.totalEarlyLeaves) || 0) + (earlyLeaveMinutes || 0);
-//     await user.save();
-
-//     return res.json({
-//       message: 'تم تسجيل الانصراف بنجاح',
-//       attendance,
-//       durationMinutes,
-//       outOfLocation: attendance.outOfLocation,
-//       earlyLeaveMinutes: earlyLeaveMinutes > 0 ? earlyLeaveMinutes : null
-//     });
-
-//   } catch (err) {
-//     console.error('خطأ في تسجيل الانصراف:', err);
-//     await Log.create({
-//       userId,
-//       action: 'checkOut',
-//       ip: req.ip,
-//       status: 'error',
-//       reason: err.message
-//     }).catch(() => {});
-//     if (err.status) {
-//       return res.status(err.status).json({ message: err.message });
-//     }
-//     return res.status(500).json({ message: 'فشل تسجيل الانصراف', error: err.message });
-//   }
-// };
-
-//trans en
 exports.checkIn = async (req, res) => {
   const session = await mongoose.startSession();
   const ip = req.ip;
@@ -1650,44 +970,120 @@ exports.recordUnpaidAbsence = async (req, res) => {
 
 
 //  Enable/Disable Emergency Mode (wifi/IP bypass)
+// exports.toggleEmergency = async (req, res) => {
+//   const { branchId, allowRemote } = req.body;
+
+//   try {
+//     if (branchId) {
+//       // Enable/disable for specific branch
+//       const branch = await Branch.findById(branchId);
+//       if (!branch) {
+//         return res.status(404).json({ message: 'Branch not found' });
+//       }
+
+//       if (branchId){
+
+//    if (!scopeGuard.canAccessBranch(
+//          req.user,
+//          branchId
+//    )){
+//       return res.status(403).json({
+//          message:'Branch outside your scope'
+//       });
+//    }
+
+// }
+// else{
+
+//    // allow ONLY global admin
+//    if (!scopeGuard.isGlobalAdmin(req.user)){
+//       return res.status(403).json({
+//          message:'Only global admin can toggle all branches'
+//       });
+//    }
+
+// }
+
+//       branch.allowRemoteCheckin = allowRemote;
+//       await branch.save();
+      
+//       await Log.create({
+//         userId: req.user.userId,
+//         action: 'emergencyModeToggle',
+//         branchId,
+//         status: 'success',
+//         reason: `Emergency mode ${allowRemote ? 'enabled' : 'disabled'} for branch ${branch.name}`
+//       });
+      
+//       res.json({ message: `Emergency mode ${allowRemote ? 'enabled' : 'disabled'} for branch ${branch.name}` });
+//     } else {
+//       // Enable/disable for all branches
+//       await Branch.updateMany({}, { allowRemoteCheckin: allowRemote });
+      
+//       await Log.create({
+//         userId: req.user.userId,
+//         action: 'emergencyModeToggle',
+//         status: 'success',
+//         reason: `Emergency mode ${allowRemote ? 'enabled' : 'disabled'} for all branches`
+//       });
+      
+//       res.json({ message: `Emergency mode ${allowRemote ? 'enabled' : 'disabled'} for all branches` });
+//     }
+//   } catch (err) {
+//     console.error('Error toggling emergency mode:', err);
+//     res.status(500).json({ message: 'Failed to toggle emergency mode', error: err.message });
+//   }
+// };
 exports.toggleEmergency = async (req, res) => {
+
   const { branchId, allowRemote } = req.body;
 
   try {
-    if (branchId) {
-      // Enable/disable for specific branch
-      const branch = await Branch.findById(branchId);
-      if (!branch) {
-        return res.status(404).json({ message: 'Branch not found' });
+
+    /* 🔐 GLOBAL TOGGLE */
+    if (!branchId){
+
+      if (!scopeGuard.isGlobalAdmin(req.user)){
+        return res.status(403).json({
+          message:'Only global admin can toggle all branches'
+        });
       }
-      branch.allowRemoteCheckin = allowRemote;
-      await branch.save();
-      
-      await Log.create({
-        userId: req.user.userId,
-        action: 'emergencyModeToggle',
-        branchId,
-        status: 'success',
-        reason: `Emergency mode ${allowRemote ? 'enabled' : 'disabled'} for branch ${branch.name}`
-      });
-      
-      res.json({ message: `Emergency mode ${allowRemote ? 'enabled' : 'disabled'} for branch ${branch.name}` });
-    } else {
-      // Enable/disable for all branches
+
       await Branch.updateMany({}, { allowRemoteCheckin: allowRemote });
-      
-      await Log.create({
-        userId: req.user.userId,
-        action: 'emergencyModeToggle',
-        status: 'success',
-        reason: `Emergency mode ${allowRemote ? 'enabled' : 'disabled'} for all branches`
+
+      return res.json({
+        message:`Emergency mode ${allowRemote ? 'enabled':'disabled'} for ALL branches`
       });
-      
-      res.json({ message: `Emergency mode ${allowRemote ? 'enabled' : 'disabled'} for all branches` });
     }
-  } catch (err) {
-    console.error('Error toggling emergency mode:', err);
-    res.status(500).json({ message: 'Failed to toggle emergency mode', error: err.message });
+
+    /* 🔐 BRANCH TOGGLE */
+
+    if (!scopeGuard.canAccessBranch(req.user, branchId)){
+      return res.status(403).json({
+        message:'Branch outside your scope'
+      });
+    }
+
+    const branch = await Branch.findById(branchId);
+
+    if (!branch){
+      return res.status(404).json({
+        message:'Branch not found'
+      });
+    }
+
+    branch.allowRemoteCheckin = allowRemote;
+    await branch.save();
+
+    return res.json({
+      message:`Emergency mode ${allowRemote ? 'enabled':'disabled'} for branch ${branch.name}`
+    });
+
+  } catch(err){
+    console.error(err);
+    res.status(500).json({
+      message:'Failed to toggle emergency mode'
+    });
   }
 };
 
@@ -1822,7 +1218,16 @@ exports.getUserAttendance = async (req, res) => {
 
 exports.getCurrentAttendanceByBranch = async (req, res) => {
   try {
+
     const { branchId } = req.params;
+    
+        if (req.scopeFilter?.branch) {
+  if (!req.scopeFilter.branch.$in.includes(branchId)) {
+    return res.status(403).json({
+      message: 'Branch outside your scope'
+    });
+  }
+}
     let { page = 1, limit = 10 } = req.query;
 
     // Validate branchId
@@ -1891,6 +1296,15 @@ exports.getAttendanceReports = async (req, res) => {
     const { branchId } = req.params;
     const { startDate, endDate, userId } = req.query;
 
+
+    if (req.scopeFilter?.branch && branchId !== 'all') {
+  if (!req.scopeFilter.branch.$in.includes(branchId)) {
+    return res.status(403).json({
+      message: 'Branch outside your scope'
+    });
+  }
+}
+
     let query = {};
     
     if (branchId !== 'all') {
@@ -1957,267 +1371,7 @@ exports.getSecurityLogs = async (req, res) => {
     res.status(500).json({ message: error.message });
   }
 };
-// exports.adminUpdateAttendance = async (req, res) => {
-//   const session = await mongoose.startSession();
-//   try {
-//     const { id } = req.params;
-//     const rawUpdates = req.body || {};
 
-//     // ✅ الحقول المسموح للأدمن يعدلها
-//     const allowed = [
-//       'checkInTime',
-//       'checkOutTime',
-//       // 'dayStatus',
-//       'notes',
-//       'branch',
-//       'locationIn',
-//       'locationOut',
-//       'deviceInfo',
-//       'invalidated',
-//       'invalidatedReason'
-//     ];
-
-//     const updates = {};
-//     for (const k of allowed) {
-//       if (Object.prototype.hasOwnProperty.call(rawUpdates, k)) {
-//         updates[k] = rawUpdates[k];
-//       }
-//     }
-
-//     await session.withTransaction(async () => {
-//       // 1) نجيب السجل + اليوزر
-//       const attendance = await Attendance.findById(id)
-//         .populate('user')
-//         .session(session);
-
-//       if (!attendance) {
-//         const err = new Error('Attendance record not found');
-//         err.status = 404;
-//         throw err;
-//       }
-
-//       const user = attendance.user;
-//       if (!user) {
-//         throw new Error('Related user not found for attendance record');
-//       }
-// if (
-//   attendance.metadata?.overriddenByLeave &&
-//   updates.dayStatus &&
-//   updates.dayStatus !== attendance.dayStatus
-// ) {
-//   throw new Error(
-//     'Cannot change day status for an approved leave day'
-//   );
-// }
-
-//       // 2) Snapshot قبل التعديل (للوج والمراجعة)
-//       const before = {
-//         checkInTime: attendance.checkInTime ? new Date(attendance.checkInTime) : null,
-//         checkOutTime: attendance.checkOutTime ? new Date(attendance.checkOutTime) : null,
-//         dayStatus: attendance.dayStatus,
-//         lateMinutes: Number(attendance.lateMinutes) || 0,
-//         earlyLeaveMinutes: Number(attendance.earlyLeaveMinutes) || 0,
-//         transitFromBranch: attendance.transitFromBranch || null,
-//         transitGapMinutes: Number(attendance.transitGapMinutes) || 0,
-//         transitPaid: !!attendance.transitPaid,
-//         transitDeductionMinutes: Number(attendance.transitDeductionMinutes) || 0,
-//         invalidated: !!attendance.invalidated
-//       };
-
-//       // 3) تطبيق التعديلات الأساسية على السجل
-
-//       // checkInTime
-//       if (updates.checkInTime) {
-//         const d = new Date(updates.checkInTime);
-//         if (isNaN(d.getTime())) throw new Error('Invalid checkInTime');
-//         attendance.checkInTime = d;
-//       }
-
-//       // checkOutTime
-//       if (updates.checkOutTime) {
-//         const d = new Date(updates.checkOutTime);
-//         if (isNaN(d.getTime())) throw new Error('Invalid checkOutTime');
-//         attendance.checkOutTime = d;
-//       }
-
-//       // باقي الحقول المباشرة
-//       // if (updates.dayStatus) attendance.dayStatus = updates.dayStatus;
-//       if (updates.locationIn) attendance.locationIn = updates.locationIn;
-//       if (updates.locationOut) attendance.locationOut = updates.locationOut;
-//       if (updates.branch) {
-//   if (!user.branches.some(b => String(b._id) === String(updates.branch))) {
-//     throw new Error('User is not assigned to this branch');
-//   }
-//   attendance.branch = updates.branch;
-// }
-
-//       if (updates.deviceInfo) attendance.deviceInfo = updates.deviceInfo;
-//       if (updates.notes !== undefined) attendance.notes = updates.notes;
-// // const ALLOWED_DAY_STATUS = [
-// //   'working',
-// //   'absent',
-// //   'leave_paid',
-// //   'leave_unpaid',
-// //   'holiday'
-// // ];
-
-// // if (
-// //   updates.dayStatus &&
-// //   ALLOWED_DAY_STATUS.includes(updates.dayStatus)
-// // ) {
-// //   attendance.dayStatus = updates.dayStatus;
-// // }
-
-//       // toggle invalidated
-//       if (typeof updates.invalidated === 'boolean') {
-//         attendance.invalidated = updates.invalidated;
-
-//         if (!updates.invalidated) {
-//           // رجعناه valid → نمسح بيانات الإبطال
-//           attendance.invalidatedAt = null;
-//           attendance.invalidatedBy = null;
-//           attendance.invalidatedReason = null;
-//         } else {
-//           // خلّيناه invalid → نحط وقت وسبب لو موجود
-//           attendance.invalidatedAt = attendance.invalidatedAt || new Date();
-//           if (updates.invalidatedReason) {
-//             attendance.invalidatedReason = updates.invalidatedReason;
-//           }
-//         }
-//       }
-
-//       // 4) إعادة حساب مدة السجل نفسه (durationMinutes)
-//       if (attendance.checkInTime && attendance.checkOutTime) {
-//         const durationMs =
-//           new Date(attendance.checkOutTime) - new Date(attendance.checkInTime);
-//         attendance.durationMinutes = Number.isFinite(durationMs)
-//           ? Math.max(0, Math.floor(durationMs / 60000))
-//           : undefined;
-//       } else {
-//         attendance.durationMinutes = undefined;
-//       }
-
-//       // نحفظ السجل بعد التعديل
-//       await attendance.save({ session });
-
-//       // 5) المهم: إعادة حساب اليوم كله لليوزر ده
-//       // const baseDate = attendance.checkInTime || attendance.createdAt || new Date();
-
-// if (!attendance.checkInTime && !attendance.checkOutTime) {
-//   throw new Error('Cannot determine base date for recalculation');
-// }
-
-// const baseDate = normalizeDay(
-//   attendance.checkInTime || attendance.checkOutTime
-// );
-
-
-
-
-//       // const daySummary = await recalculateDayForUser(
-//       //   user._id,
-//       //   baseDate,
-//       //   session
-//       // );
-// let daySummary = null;
-// try {if (!attendance.metadata?.overriddenByLeave) {
-//   daySummary = await recalculateDayForUser(
-//     user._id,
-//     baseDate,
-//     session
-//   )};
-// } catch (e) {
-//   console.error('Recalculate day failed:', e.message);
-// }
-
-//       // 6) تحديث إحصائيات المستخدم (totalLate / totalEarly) من جديد
-//       try {
-//         const agg = await Attendance.aggregate([
-//           {
-//             $match: {
-//               user: user._id,
-//               $or: [{ invalidated: { $exists: false } }, { invalidated: false }]
-//             }
-//           },
-//           {
-//             $group: {
-//               _id: null,
-//               totalLate: { $sum: { $ifNull: ['$lateMinutes', 0] } },
-//               totalEarly: { $sum: { $ifNull: ['$earlyLeaveMinutes', 0] } },
-//               totalTransitDeduction: { $sum: { $ifNull: ['$transitDeductionMinutes', 0] } }
-//             }
-//           }
-//         ]).session(session);
-
-//         const totalLate = agg[0]?.totalLate || 0;
-//         const totalEarly = agg[0]?.totalEarly || 0;
-//         const totalTransitDeduction = agg[0]?.totalTransitDeduction || 0;
-
-//         const u = await User.findById(user._id).session(session);
-//         if (u) {
-//           if (!u.stats) u.stats = {};
-//           u.stats.totalLateMinutes = totalLate;
-//           u.stats.totalEarlyLeaves = totalEarly;
-//           u.stats.totalTransitDeductionMinutes = totalTransitDeduction;
-
-//           // نحدّث آخر حضور/انصراف من أحدث سجل
-//           const lastAtt = await Attendance.findOne({ user: user._id })
-//             .sort({ checkInTime: -1 })
-//             .session(session);
-
-//           if (lastAtt) {
-//             if (lastAtt.checkInTime) u.stats.lastCheckIn = lastAtt.checkInTime;
-//             if (lastAtt.checkOutTime) u.stats.lastCheckOut = lastAtt.checkOutTime;
-//           }
-
-//           await u.save({ session });
-//         }
-//       } catch (e) {
-//         console.warn(
-//           'Failed to recompute user stats after admin edit',
-//           e && e.message
-//         );
-//       }
-
-//       // 7) تسجيل لوج للتعديل + Summary لليوم بعد التعديل
-//       await Log.create(
-//         [
-//           {
-//             userId: req.user.userId || req.user.id,
-//             action: 'adminEditAttendance',
-//             timestamp: new Date(),
-//             status: 'success',
-//             reason: `Edited attendance ${id}`,
-//             metadata: {
-//               before,
-//               after: attendance,
-//               daySummary
-//             }
-//           }
-//         ],
-//         { session }
-//       );
-//     }); // end transaction
-
-//     // نجيب السجل بعد التعديل عشان نرجّعه
-//     const updated = await Attendance.findById(id).populate('user branch');
-//     return res.json({ message: 'Attendance updated', attendance: updated });
-//   } catch (err) {
-//     console.error('adminUpdateAttendance error:', err);
-//     if (err.status === 404) {
-//       return res.status(404).json({ message: err.message });
-//     }
-//     return res
-//       .status(500)
-//       .json({ message: 'Failed to update attendance', error: err.message });
-//   } finally {
-//     try {
-//       await session.endSession();
-//     } catch (e) {
-//       /** ignore */
-//     }
-//   }
-// };
 
 exports.adminUpdateAttendance = async (req, res) => {
   const session = await mongoose.startSession();
@@ -2266,6 +1420,21 @@ exports.adminUpdateAttendance = async (req, res) => {
       if (!user) {
         throw new Error('Related user not found');
       }
+
+//  SECURITY LAYER
+//       if (!await scopeGuard.canAccessScopedResource(
+//         req.user,
+//         attendance
+// )) {
+//    return res.status(403).json({
+//       message:'Not allowed to manage this attendance'
+//    });
+// }
+if (!await scopeGuard.canAccessScopedResource(req.user, attendance)){
+   const err = new Error('Not allowed to manage this attendance');
+   err.status = 403;
+   throw err;
+}
 
       /* =========================
          2️⃣ Snapshot BEFORE
@@ -2567,6 +1736,14 @@ exports.overrideDayDecision = async (req, res) => {
   if (!summary) {
     return res.status(404).json({ message: 'Day summary not found' });
   }
+if (!await scopeGuard.canAccessScopedResource(
+      req.user,
+      // summary.user
+       { user: summary.user }
+)){
+   return res.status(403).json({
+      message:'User outside your scope'
+   });}
 
   if (summary.payrollLocked) {
     return res.status(400).json({

@@ -1,14 +1,22 @@
 const router = require('express').Router();
 const controller = require('../controllers/attendancePolicy.controller');
 const { protect, adminOnly } = require('../middleware/auth');
-
-router.use(protect, adminOnly);
+const adminScopeMiddleware= require("../middleware/adminScope.middleware")
+router.use(protect, adminOnly,adminScopeMiddleware);
 
 router.get('/', controller.getPolicies);
-router.post('/', controller.createPolicy);
-router.put('/:id', controller.updatePolicy);
-router.put('/:id/active', controller.setActive);
-router.delete('/:id', controller.deletePolicy);
+router.post('/',
+  // adminScopeMiddleware,
+    controller.createPolicy);
+router.put('/:id',
+  // adminScopeMiddleware,
+   controller.updatePolicy);
+router.put('/:id/active',
+  // adminScopeMiddleware, 
+  controller.setActive);
+router.delete('/:id',
+  // adminScopeMiddleware,
+   controller.deletePolicy);
 
 router.get(
   '/users/:id/effective-policy',
@@ -19,7 +27,6 @@ router.get(
   '/users/:id/attendance-policies',
   controller.getUserBranchPolicies
 );
-// routes/attendancePolicy.routes.js
 router.get(
   '/users/:id/assigned',
   controller.getUserAssignedAttendancePolicies

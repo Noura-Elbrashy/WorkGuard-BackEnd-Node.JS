@@ -6,6 +6,7 @@ const Attendance = require('../models/Attendance');
 const Branch = require('../models/Branch');
 const UserLeaveYear= require('../models/UserLeaveYear')
 const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
+const getResponsibleAdmins = require('../helpers/getResponsibleAdmins');
 
 const Log = require('../models/Log');
 const getEffectiveLeaveSettings = require('../helpers/getEffectiveLeaveSettings');
@@ -13,6 +14,8 @@ const { sendAlert } = require('../config/nodemailer');
 const { APPLIED_STATUS } = require('../constants/appliedStatus');
 const getHolidaysMap = require('../helpers/getHolidaysMap');
 const recalculateDayForUser = require('../helpers/recalculateDayForUser');
+const assertCanManageLeave =
+  require('../helpers/assertCanManageLeave');
 
 // تنسيق HTML للإيميلات (قابل للتعديل لاحقًا)
 function adminNewLeaveHtml({ user, leave, branch }) {
@@ -70,6 +73,7 @@ function userLeaveResultHtml({ user, leave, action }) {
     <p>للاستفسار، يرجى التواصل مع الإدارة.</p>
   `;
 }
+
 
 
 // مساعدة: iterate أيام بين تاريخين (بما فيهم)
@@ -343,10 +347,12 @@ try {
   console.warn('Submit leave confirmation email failed:', e.message);
 }
 
-const admins = await User.find({
-  role: 'admin',
-  isActive: true
-}).select('email').lean();
+// const admins = await User.find({
+//   role: 'admin',
+//   isActive: true
+// }).select('email').lean();
+const admins = await getResponsibleAdmins(branchId);
+
 
 if (admins.length) {
   const adminEmails = admins.map(a => a.email).filter(Boolean);
@@ -531,24 +537,53 @@ exports.getLeaves = async (req, res) => {
 
     const query = {};
 
-    // 🔒 IMPORTANT: enforce ownership
+    /* =========================
+       Role-based visibility
+    ========================= */
+
+    // 👤 Employee → يشوف طلباته بس
     if (req.user.role !== 'admin') {
       query.user = req.user.id || req.user.userId;
-    } else if (userId) {
-      query.user = userId;
     }
 
-if (year) {
-  const y = Number(year);
-  const start = new Date(y, 0, 1);
-  const end = new Date(y, 11, 31, 23, 59, 59);
+    // 🟢 Admin
+    if (req.user.role === 'admin') {
 
-  query.startDate = { $lte: end };
-  query.endDate = { $gte: start };
-}
+      // ✅ Super Admin
+      if (req.user.adminScope?.type === 'GLOBAL') {
+        if (userId) {
+          query.user = userId;
+        }
+      }
 
+      // ✅ Branch Admin
+      if (req.user.adminScope?.type === 'BRANCH') {
+        query.branch = {
+          $in: req.user.adminScope.branches
+        };
+      }
+    }
 
-    if (status) query.status = status;
+    /* =========================
+       Filters
+    ========================= */
+
+    if (year) {
+      const y = Number(year);
+      const start = new Date(y, 0, 1);
+      const end = new Date(y, 11, 31, 23, 59, 59);
+
+      query.startDate = { $lte: end };
+      query.endDate = { $gte: start };
+    }
+
+    if (status) {
+      query.status = status;
+    }
+
+    /* =========================
+       Query
+    ========================= */
 
     const [leaves, total] = await Promise.all([
       Leave.find(query)
@@ -577,6 +612,7 @@ if (year) {
     });
   }
 };
+
 
 exports.getLeaveById = async (req, res) => {
   try {
@@ -863,6 +899,9 @@ exports.approveLeave = async (req, res) => {
     ========================= */
     const leave = await Leave.findById(leaveId).session(session);
     if (!leave) throw new Error('Leave not found');
+
+    assertCanManageLeave(req, leave);
+
     if (leave.status !== 'pending') {
       throw new Error(`Cannot approve leave with status: ${leave.status}`);
     }
@@ -1191,6 +1230,7 @@ exports.rejectLeave = async (req, res) => {
     if (!leave) {
       throw new Error('Leave not found');
     }
+assertCanManageLeave(req, leave);
 
     if (leave.status !== 'pending') {
       throw new Error(`Cannot reject leave with status: ${leave.status}`);
@@ -1323,6 +1363,8 @@ exports.cancelLeave = async (req, res) => {
     ========================= */
     const leave = await Leave.findById(leaveId).session(session);
     if (!leave) throw new Error('Leave not found');
+
+    assertCanManageLeave(req, leave);
 
   const actorUser = await User.findById(actorId)
   .select('name email')

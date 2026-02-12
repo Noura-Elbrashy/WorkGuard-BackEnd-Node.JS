@@ -45,10 +45,8 @@ transitAppliedAt: { type: Date, default: null },
   reviewedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   reviewedAt: { type: Date, default: null },
 
-  notes: [],
-  //{ type: String, default: '' }
-  adminNotes: [],
-  // { type: String, default: '' },
+notes: [{ type: String }],
+adminNotes: [{ type: String }],
 
   // أمان/جهاز
   deviceFingerprint: { type: String }, // لو محتاجة تخلّيها required فكري قبل كده
@@ -96,6 +94,13 @@ attendanceSchema.index({ checkInTime: -1 });
 attendanceSchema.index({ dayStatus: 1 });
 attendanceSchema.index({ deviceFingerprint: 1 });
 attendanceSchema.index({ deviceId: 1 });
+
+attendanceSchema.index({ user: 1, checkInTime: 1 });
+attendanceSchema.index({ branch: 1, checkInTime: 1 });
+attendanceSchema.index({ createdAt: 1 });
+
+
+
 // partial index للي لسه معملهمش checkout
 attendanceSchema.index({ user: 1 }, { partialFilterExpression: { checkOutTime: { $exists: false } } });
 

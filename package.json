@@ -1,5 +1,5 @@
 {
-  "name": "backend-ran",
+  "name": "workguard-backend",
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
@@ -10,7 +10,7 @@
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "description": "",
+  "description": "Policy-driven workforce management system backend",
   "dependencies": {
     "agenda": "^5.0.0",
     "bcryptjs": "^3.0.2",

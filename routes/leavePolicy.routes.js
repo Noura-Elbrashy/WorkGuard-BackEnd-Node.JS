@@ -4,6 +4,7 @@ const controller = require('../controllers/leavePolicy.controller');
 const { rebuildYearForUser } = require('../controllers/adminLeaveTools');
 const {runYearlyLeaveReset, previewYearlyLeaveReset, runYearlySickReset,previewYearlySickReset,runYearlyLeaveResetUnified,previewYearlyLeaveResetUnified, adjustLeaveBalance,previewLeaveAdjustment} = require("../controllers/adminLeave.controller")
 const { protect, adminOnly } = require('../middleware/auth');
+const superAdminOnly = require('../middleware/superAdminOnly.middleware');
 
 // 🔐 حماية كاملة
 router.use( protect, adminOnly );
@@ -18,26 +19,25 @@ router.use( protect, adminOnly );
  *  - limit
  */
 // 📋 List
-router.get('/', controller.getPolicies);
+router.get('/',superAdminOnly, controller.getPolicies);
 
 // ➕ Create
-router.post('/', controller.createPolicy);
+router.post('/',superAdminOnly, controller.createPolicy);
 // 🔍 Get single policy
-router.get('/:id', controller.getPolicyById);
+router.get('/:id', superAdminOnly,controller.getPolicyById);
 
 // ✏️ Update values / note
-router.put('/:id', controller.updatePolicy);
+router.put('/:id',superAdminOnly, controller.updatePolicy);
 
 // 🔄 Enable / Disable (PUT بدل PATCH)
-router.put('/:id/active', controller.setPolicyActive);
+router.put('/:id/active',superAdminOnly, controller.setPolicyActive);
 
 // 🗑️ Delete
-router.delete('/:id', controller.deletePolicy);
+router.delete('/:id',superAdminOnly, controller.deletePolicy);
 
 
 //rebuild leave
-router.post('/rebuild-leave-year',protect,
-adminOnly,rebuildYearForUser
+router.post('/rebuild-leave-year',rebuildYearForUser
 );
 
 //leave reset
@@ -59,25 +59,23 @@ adminOnly,rebuildYearForUser
 // );
 
 router.get(
-  '/leaves/yearly-reset/preview',protect,adminOnly,
+  '/leaves/yearly-reset/preview',
 previewYearlyLeaveResetUnified
 );
 
-router.post('/leaves/yearly-reset/run',protect,adminOnly,
+router.post('/leaves/yearly-reset/run',
 runYearlyLeaveResetUnified
 );
 
 router.post(
   '/leave-adjustments/:userId',
-  protect,
-  adminOnly,
+  
   adjustLeaveBalance
 );
 
 router.post(
   '/leave-adjustments/preview/:userId',
-  protect,
-  adminOnly,
+  
   previewLeaveAdjustment
 );
 

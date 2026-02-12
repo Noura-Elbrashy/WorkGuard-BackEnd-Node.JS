@@ -82,7 +82,9 @@ const {
 } = require('../controllers/userController');
 
 const { protect, adminOnly } = require('../middleware/auth');
-
+const adminScopeMiddleware = require("../middleware/adminScope.middleware")
+const canCreateUser =require('../middleware/createUserPermission.middleware')
+const enforceScopedAccess =require('../middleware/enforceScopedAccess')
 /* =====================
    Auth / Activation
 ===================== */
@@ -91,16 +93,20 @@ router.post('/validate-token', validateToken);
 
 
 //===========biometrics requirement toggle
-router.put('/:id/biometrics/require', protect, adminOnly, toggleUserBiometricsRequirement);
+router.put('/:id/biometrics/require', protect, adminOnly, adminScopeMiddleware,
+  // enforceScopedAccess,
+  toggleUserBiometricsRequirement);
 /* =====================
    Devices
 ===================== */
-router.post('/register-device', protect, registerDevice);
+router.post('/register-device', protect,registerDevice);
 // ✅ approve device
 router.patch(
   '/:userId/devices/:deviceId/approve',
   protect,
   adminOnly,
+   adminScopeMiddleware,
+  //  enforceScopedAccess,
   approveUserDevice
 );
 
@@ -109,6 +115,8 @@ router.get(
   '/:userId/devices',
   protect,
   adminOnly,
+  adminScopeMiddleware,
+  // enforceScopedAccess,
   getUserDevices
 );
 
@@ -117,6 +125,8 @@ router.delete(
   '/:userId/devices/:deviceId',
   protect,
   adminOnly,
+  adminScopeMiddleware,
+  // enforceScopedAccess,
   removeUserDevice
 );
 
@@ -131,11 +141,13 @@ router.put(
   '/:userId/devices/:deviceId',
   protect,
   adminOnly,
+  adminScopeMiddleware,
+  // enforceScopedAccess,
   toggleUserDeviceStatus
 );
 
 
-router.get('/pending-devices', protect, adminOnly, getPendingDevices);
+router.get('/pending-devices', protect, adminOnly, adminScopeMiddleware,getPendingDevices);
 // router.put('/approve-device', protect, adminOnly, approveDevice);
 
 // router.put('/disable-device', protect, adminOnly, disableDevice);
@@ -148,9 +160,9 @@ router.get('/pending-devices', protect, adminOnly, getPendingDevices);
    Users collection
 ===================== */
 // 🔍 lightweight search for selects (HR safe)
-router.get('/lookup',protect,adminOnly,searchUsers);
-router.get('/', protect, adminOnly, getAllUsers);
-router.post('/', protect, adminOnly, addUser);
+router.get('/lookup',protect,adminOnly,adminScopeMiddleware,searchUsers);
+router.get('/', protect, adminOnly,adminScopeMiddleware, getAllUsers);
+router.post('/', protect, adminOnly,adminScopeMiddleware,canCreateUser, addUser);
 
 /* =====================
    Current user
@@ -180,32 +192,50 @@ router.get(
 router.put(
   '/:id/employment-status',
   protect,
-  adminOnly,
+  adminOnly,adminScopeMiddleware,
+  // enforceScopedAccess,
   updateEmploymentStatus
 );
 
 
-router.delete('/:id', protect, adminOnly, deleteUser);
+router.delete('/:id', protect, adminOnly, adminScopeMiddleware,
+  // enforceScopedAccess,
+  deleteUser);
 
 /* =====================
    User data
 ===================== */
 
-router.get('/:id', protect, getUserById);
-router.put('/:id', protect, adminOnly, updateUser);
+router.get('/:id', protect, adminOnly,
+   adminScopeMiddleware,
+  //  enforceScopedAccess,
+    getUserById);
+router.put('/:id', protect, adminOnly, adminScopeMiddleware,
+  // enforceScopedAccess,
+  updateUser);
 
 /* =====================
    Feedback
 ===================== */
-router.post('/:id/feedback', protect, adminOnly, addFeedback);
-router.get('/:userId/feedback', protect, getUserFeedbacks);
-router.put('/:userId/feedback/:feedbackId', protect, adminOnly, updateFeedback);
-router.delete('/:userId/feedback/:feedbackId', protect, adminOnly, deleteFeedback);
+router.post('/:id/feedback', protect, adminOnly,adminScopeMiddleware,
+  // enforceScopedAccess,
+ addFeedback);
+router.get('/:userId/feedback', protect,
+  //  enforceScopedAccess,
+  getUserFeedbacks);
+router.put('/:userId/feedback/:feedbackId', protect, adminOnly,adminScopeMiddleware,
+  //  enforceScopedAccess,
+  updateFeedback);
+router.delete('/:userId/feedback/:feedbackId', protect, adminOnly,adminScopeMiddleware, 
+  // enforceScopedAccess,
+  deleteFeedback);
 
 /* =====================
    Reports
 ===================== */
-router.get('/:userId/reports/monthly', protect, adminOnly, getMonthlyReport);
+router.get('/:userId/reports/monthly', protect, adminOnly,adminScopeMiddleware,
+  // enforceScopedAccess,
+   getMonthlyReport);
 // ?year=2024&month=8
 
 module.exports = router;

@@ -1,21 +1,63 @@
 
+// const express = require("express");
+// const router = express.Router();
+// const { createBranch, getBranches, updateBranch, deleteBranch ,mybranches, getUserBranches,getBranchLookup} = require("../controllers/branchController");
+// const { protect, adminOnly } = require("../middleware/auth");
+
+
+// router.get('/lookup', protect, adminOnly, getBranchLookup);
+
+// router.get("/mybranches", protect, mybranches); 
+// router.get( '/user/:userId', protect, adminOnly, getUserBranches,
+// );
+
+
+// router.post("/", protect, adminOnly, createBranch);
+// router.get("/", protect, getBranches);
+
+// router.put("/:id", protect, adminOnly, updateBranch);
+// router.delete("/:id", protect, adminOnly, deleteBranch);
+
+// module.exports = router;
+
 const express = require("express");
 const router = express.Router();
-const { createBranch, getBranches, updateBranch, deleteBranch ,mybranches, getUserBranches,getBranchLookup} = require("../controllers/branchController");
+
+const {
+  createBranch,
+  getBranches,
+  updateBranch,
+  deleteBranch,
+  mybranches,
+  getUserBranches,
+  getBranchLookup
+} = require("../controllers/branchController");
+
 const { protect, adminOnly } = require("../middleware/auth");
+const superAdminOnly = require("../middleware/superAdminOnly.middleware");
 
+/* =========================
+   READ
+========================= */
 
-router.get('/lookup', protect, adminOnly, getBranchLookup);
+// 🔥 دي أهم واحدة — Attendance بتستخدمها
+router.get("/", protect,adminOnly, getBranches);
 
-router.get("/mybranches", protect, mybranches); 
-router.get( '/user/:userId', protect, adminOnly, getUserBranches,
-);
+// Dropdowns
+router.get("/lookup", protect, adminOnly, getBranchLookup);
 
+// User branches
+router.get("/mybranches", protect, mybranches);
 
-router.post("/", protect, adminOnly, createBranch);
-router.get("/", protect, getBranches);
+// Admin view user branches
+router.get("/user/:userId", protect, adminOnly, getUserBranches);
 
-router.put("/:id", protect, adminOnly, updateBranch);
-router.delete("/:id", protect, adminOnly, deleteBranch);
+/* =========================
+   WRITE (SUPER ADMIN)
+========================= */
+
+router.post("/", protect, adminOnly, superAdminOnly, createBranch);
+router.put("/:id", protect, adminOnly, superAdminOnly, updateBranch);
+router.delete("/:id", protect, adminOnly, superAdminOnly, deleteBranch);
 
 module.exports = router;

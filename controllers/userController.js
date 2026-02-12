@@ -21,7 +21,7 @@ const getEffectiveLeaveSettings =
   require('../helpers/getEffectiveLeaveSettings');
 const normalizeDay = require('../helpers/normalizeDay');
 const isPayrollLocked = require('../helpers/isPayrollLocked');
-
+const scopeGuard =require('../security/scopeGuard');
 
 exports.getAllUsers = async (req, res) => {
   try {
@@ -30,10 +30,13 @@ exports.getAllUsers = async (req, res) => {
     limit = parseInt(limit);
     const skip = (page - 1) * limit;
 
-    let query = {
-      // employmentStatus: 'active',
-      // isActive: true
-    };
+    // let query = {
+    //   // employmentStatus: 'active',
+    //   // isActive: true
+    // };
+let query = {
+  ...req.scopeFilter
+};
 
     // 🟡 status filter
    if (status) {
@@ -100,32 +103,80 @@ exports.getAllUsers = async (req, res) => {
 };
 
 
+// exports.getUserById = async (req, res) => {
+//   try {
+//     const requestedId = req.params.id === 'me' ? req.user.id : req.params.id;
+
+//     // لو مش أدمن ومش بيطلب بياناته
+//     if (req.user.role !== 'admin' && requestedId !== req.user.id) {
+//       return res.status(403).json({ message: 'You are not allowed to access this data' });
+//     }
+
+//     const user = await User.findById(requestedId)
+//       .select('-password')
+//       .populate('branches');
+
+//        if (!user) {
+//       return res.status(404).json({ message: 'User not found' });
+//     }
+
+// if (req.user.role === 'admin' && req.scopeFilter?.branch) {
+//   const allowed = user.branches?.some(b =>
+//     req.scopeFilter.branch.$in
+//       .map(String)
+//       .includes(String(b))
+//   );
+
+//   if (!allowed) {
+//     return res.status(403).json({
+//       message: 'User outside your admin scope'
+//     });
+//   }
+// }
+
+
+      
+   
+
+//     const attendance = await Attendance.find({ user: requestedId })
+//       .populate('branch')
+//       .sort({ checkInTime: -1 });
+// res.json({ user });
+
+//     // res.json({ user, attendance });
+//   } catch (err) {
+//     console.error('Error fetching user:', err);
+//     res.status(500).json({ message: 'Failed to fetch user', error: err.message });
+//   }
+// };
+
 exports.getUserById = async (req, res) => {
   try {
-    const requestedId = req.params.id === 'me' ? req.user.id : req.params.id;
 
-    // لو مش أدمن ومش بيطلب بياناته
-    if (req.user.role !== 'admin' && requestedId !== req.user.id) {
-      return res.status(403).json({ message: 'You are not allowed to access this data' });
-    }
+    const requestedId =
+      req.params.id === 'me'
+        ? req.user.id
+        : req.params.id;
 
     const user = await User.findById(requestedId)
       .select('-password')
       .populate('branches');
 
-    if (!user) {
-      return res.status(404).json({ message: 'User not found' });
+    if (!user) return res.sendStatus(404);
+
+    /* 🔥 THE SECURITY LINE */
+    if (!(await scopeGuard.canAccessUser(req.user, user._id))) {
+      return res.sendStatus(404); 
+      // مش 403 👈 عشان ماتكشفش وجود اليوزر
     }
 
-    const attendance = await Attendance.find({ user: requestedId })
-      .populate('branch')
-      .sort({ checkInTime: -1 });
-res.json({ user });
+    res.json({ user });
 
-    // res.json({ user, attendance });
   } catch (err) {
+
     console.error('Error fetching user:', err);
-    res.status(500).json({ message: 'Failed to fetch user', error: err.message });
+    res.sendStatus(500);
+
   }
 };
 
@@ -154,6 +205,7 @@ exports.searchUsers = async (req, res) => {
   const { q = '', branch } = req.query;
 
   const query = {
+    ...req.scopeFilter,
     $or: [
       { name: { $regex: q, $options: 'i' } },
       { email: { $regex: q, $options: 'i' } }
@@ -171,77 +223,6 @@ exports.searchUsers = async (req, res) => {
 
   res.json({ data: users });
 };
-
-//1
-// exports.updateUser = async (req, res) => {
-//   try {
-//     const {
-//       name, email, branches, role, password, phone, address, salary,
-//       requiredWorkingDays, workingDaysNames, workingHoursPerDay,
-//       workStartTime, workEndTime, absenceDeductionRate, lateDeductionRate,
-//       earlyLeaveDeductionRate, allowRemoteAbsence,allowedTransitMinutes,  requireBiometrics,
-
-//     } = req.body;
-
-//     const updateData = {};
-//     if (name) updateData.name = name;
-//     if (email) updateData.email = email;
-//     if (role) updateData.role = role;
-//     if (branches && Array.isArray(branches)) updateData.branches = branches;
-//     if (phone) updateData.phone = phone;
-//     if (address) updateData.address = address;
-//     if (salary !== undefined) updateData.salary = Number(salary);
-//     if (requiredWorkingDays !== undefined) updateData.requiredWorkingDays = Number(requiredWorkingDays);
-    
-//     if (workingDaysNames !== undefined) {
-//   if (Array.isArray(workingDaysNames)) {
-//     // الحالة الصح الجديدة: جاية Array من الفرونت
-//     updateData.workingDaysNames = workingDaysNames;
-//   } else if (typeof workingDaysNames === 'string') {
-//     // لو عندك داتا قديمة أو كول قديم بيبعت string
-//     updateData.workingDaysNames = workingDaysNames
-//       .split(',')
-//       .map(d => d.trim())
-//       .filter(Boolean);
-//   }
-// }
-
-//     if (workingHoursPerDay !== undefined) updateData.workingHoursPerDay = Number(workingHoursPerDay);
-//     if (workStartTime) updateData.workStartTime = workStartTime;
-//     if (workEndTime) updateData.workEndTime = workEndTime;
-//     if (absenceDeductionRate !== undefined) updateData.absenceDeductionRate = Number(absenceDeductionRate);
-//     if (lateDeductionRate !== undefined) updateData.lateDeductionRate = Number(lateDeductionRate);
-//     if (earlyLeaveDeductionRate !== undefined) updateData.earlyLeaveDeductionRate = Number(earlyLeaveDeductionRate);
-//     if (allowRemoteAbsence !== undefined) updateData.allowRemoteAbsence = allowRemoteAbsence;
-// if (allowedTransitMinutes !== undefined) {
-//   updateData.allowedTransitMinutes = Number(allowedTransitMinutes) || 0;
-// }
-// // if (typeof requireBiometrics === 'boolean') {
-// //   updateData.securitySettings.requireBiometrics = requireBiometrics;
-// // }
-// if (typeof requireBiometrics === 'boolean') {
-//   updateData.securitySettings = {
-//     ...(updateData.securitySettings || {}),
-//     requireBiometrics
-//   };
-// }
-
-//     if (password) {
-//       updateData.password = await bcrypt.hash(password, 10);
-//     }
-
-//     const user = await User.findByIdAndUpdate(req.params.id, updateData, { new: true, runValidators: true }).select('-password').populate('branches');
-    
-//     if (!user) {
-//       return res.status(404).json({ message: 'User not found' });
-//     }
-//     res.json({ message: 'User updated successfully', user });
-//   } catch (err) {
-//     console.error('Error updating user:', err);
-//     res.status(500).json({ message: 'Failed to update user', error: err.message });
-//   }
-// };
-
 
 
 exports.updateUser = async (req, res) => {
@@ -297,6 +278,30 @@ exports.updateUser = async (req, res) => {
     if (password) {
       updateData.password = await bcrypt.hash(password, 10);
     }
+const existingUser = await User.findById(req.params.id).select('branches');
+
+if (!existingUser) {
+  return res.status(404).json({ message: 'User not found' });
+}
+
+
+// if (req.scopeFilter?.branch) {
+//   const allowed = existingUser.branches?.some(b =>
+//     req.scopeFilter.branch.$in.map(String).includes(String(b))
+//   );
+const allowed = await scopeGuard.canAccessUser(
+   req.user,
+   existingUser._id
+);
+
+
+
+  if (!allowed) {
+    return res.status(403).json({
+      message: 'Cannot modify user outside your scope'
+    });
+  }
+
 
     const user = await User.findByIdAndUpdate(
       req.params.id,
@@ -309,6 +314,9 @@ exports.updateUser = async (req, res) => {
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
+
+
+
 
     // 🔁 Fire & Forget recalculation
    setImmediate(async () => {
@@ -352,108 +360,45 @@ exports.updateUser = async (req, res) => {
 
 
 
-
-//reused functions
-// exports.deactivateUser = async (req, res) => {
-//   try {
-//     const { reason, status } = req.body;
-
-//     const user = await User.findById(req.params.id);
-//     if (!user) {
-//       return res.status(404).json({ message: 'User not found' });
-//     }
-
-//     // 🔴 قفل آخر فترة عمل
-//     const lastPeriod = user.employmentHistory?.[user.employmentHistory.length - 1];
-
-//     if (lastPeriod && !lastPeriod.endDate) {
-//       lastPeriod.endDate = new Date();
-//       lastPeriod.status = status || 'terminated';
-//       lastPeriod.reason = reason || null;
-//     }
-
-//     // ⚠️ نخلي القديم شغال مؤقتًا
-//     user.employmentStatus = status || 'terminated';
-//     user.employmentEndedAt = new Date();
-//     user.employmentEndReason = reason || null;
-//     user.isActive = false;
-
-//     await user.save();
-
-//     res.json({
-//       message: 'Employee deactivated successfully',
-//       user
-//     });
-//   } catch (err) {
-//     console.error(err);
-//     res.status(500).json({ message: 'Failed to deactivate user' });
-//   }
-// };
-
-
-// exports.rehireUser = async (req, res) => {
-//   try {
-//     const user = await User.findById(req.params.id);
-//     if (!user) {
-//       return res.status(404).json({ message: 'User not found' });
-//     }
-
-//     // 🟢 فتح فترة عمل جديدة
-//     user.employmentHistory.push({
-//       startDate: new Date(),
-//       endDate: null,
-//       status: 'active'
-//     });
-
-//     // ⚠️ الحقول القديمة (مؤقتًا)
-//     user.employmentStatus = 'active';
-//     user.employmentEndedAt = null;
-//     user.employmentEndReason = null;
-//     user.isActive = true;
-
-//     await user.save();
-
-//     res.json({
-//       message: 'Employee rehired successfully',
-//       user
-//     });
-//   } catch (err) {
-//     console.error(err);
-//     res.status(500).json({ message: 'Failed to rehire user' });
-//   }
-// };
-
-
 exports.deleteUser = async (req, res) => {
   try {
-    const user = await User.findByIdAndDelete(req.params.id);
-    if (!user) {
+    const existingUser = await User.findById(req.params.id).select('branches');
+    if (!existingUser) {
       return res.status(404).json({ message: 'User not found' });
     }
+
+    // if (req.scopeFilter?.branch) {
+    //   const allowed = existingUser.branches?.some(b =>
+    //     req.scopeFilter.branch.$in.map(String).includes(String(b))
+    //   );
+
+    if (!await scopeGuard.canAccessUser(
+      req.user,
+      existingUser._id
+)){
+   return res.status(403).json({
+      message:'Cannot delete user outside your scope'
+   });
+}
+
+      // if (!allowed) {
+      //   return res.status(403).json({
+      //     message: 'Cannot delete user outside your scope'
+      //   });
+      // }
+    
+
+    await User.findByIdAndDelete(req.params.id);
     res.json({ message: 'User deleted' });
+
   } catch (err) {
     console.error('Error deleting user:', err);
-    res.status(500).json({ message: 'Failed to delete user', error: err.message });
+    res.status(500).json({ message: 'Failed to delete user' });
   }
 };
 
-// exports.addFeedback = async (req, res) => {
-//   try {
-//     const { message, isWarning } = req.body;
-//     const user = await User.findByIdAndUpdate(
-//       req.params.id,
-//       { $push: { feedback: { message, isWarning } } },
-//       { new: true }
-//     );
-//     if (!user) {
-//       return res.status(404).json({ message: 'User not found' });
-//     }
-//     res.json({ message: 'Feedback added', user });
-//   } catch (err) {
-//     console.error('Error adding feedback:', err);
-//     res.status(500).json({ message: 'Failed to add feedback', error: err.message });
-//   }
-// };
+
+
 exports.addFeedback = async (req, res) => {
   try {
     const { message, isWarning, visibleToEmployee } = req.body;
@@ -476,6 +421,14 @@ exports.addFeedback = async (req, res) => {
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
+if (!await scopeGuard.canAccessUser(
+      req.user,
+      req.params.id
+)){
+   return res.status(403).json({
+      message:'User outside your scope'
+   });
+}
 
     res.json({ message: 'Feedback added', feedback: user.feedback });
   } catch (err) {
@@ -484,11 +437,6 @@ exports.addFeedback = async (req, res) => {
   }
 };
 
-// exports.getUserFeedbacks = async (req, res) => {
-//   const user = await User.findById(req.params.userId).select('name feedback');
-//   if (!user) return res.status(404).json({ message: 'User not found' });
-//   res.json(user);
-// };
 exports.getUserFeedbacks = async (req, res) => {
   try {
     const page = Math.max(Number(req.query.page) || 1, 1);
@@ -539,26 +487,6 @@ exports.getUserFeedbacks = async (req, res) => {
 
 
 
-// exports.updateFeedback = async (req, res) => {
-//   const { userId, feedbackId } = req.params;
-//   const { message, isWarning } = req.body;
-
-//   const user = await User.findOneAndUpdate(
-//     { _id: userId, 'feedback._id': feedbackId },
-//     {
-//       $set: {
-//         'feedback.$.message': message,
-//         'feedback.$.isWarning': isWarning,
-//         'feedback.$.updatedAt': new Date()
-//       }
-//     },
-//     { new: true }
-//   );
-
-//   if (!user) return res.status(404).json({ message: 'Feedback not found' });
-
-//   res.json({ message: 'Feedback updated' });
-// };
 exports.updateFeedback = async (req, res) => {
   const { userId, feedbackId } = req.params;
   const { message, isWarning, visibleToEmployee } = req.body;
@@ -583,13 +511,50 @@ exports.updateFeedback = async (req, res) => {
   res.json({ message: 'Feedback updated' });
 };
 
+// exports.deleteFeedback = async (req, res) => {
+//   await User.findByIdAndUpdate(
+//     req.params.userId,
+//     { $pull: { feedback: { _id: req.params.feedbackId } } }
+//   );
+//   res.json({ message: 'Feedback deleted' });
+// };
 exports.deleteFeedback = async (req, res) => {
-  await User.findByIdAndUpdate(
-    req.params.userId,
-    { $pull: { feedback: { _id: req.params.feedbackId } } }
-  );
-  res.json({ message: 'Feedback deleted' });
+  try {
+
+    const { userId, feedbackId } = req.params;
+
+    /* 🔥 SECURITY FIRST */
+    const allowed =
+      await scopeGuard.canAccessUser(
+        req.user,
+        userId
+      );
+
+    if (!allowed) {
+      return res.sendStatus(404); 
+      // resource hiding 🔥
+    }
+
+    const user = await User.findByIdAndUpdate(
+      userId,
+      { $pull: { feedback: { _id: feedbackId } } },
+      { new: true }
+    );
+
+    if (!user) return res.sendStatus(404);
+
+    return res.json({
+      message: 'Feedback deleted'
+    });
+
+  } catch (err) {
+
+    console.error('deleteFeedback error:', err);
+    res.sendStatus(500);
+
+  }
 };
+
 exports.getMonthlyReport = async (req, res) => {
   try {
     const { userId, year, month } = req.params;
@@ -659,27 +624,6 @@ exports.registerUser = async (req, res) => {
 };
 
 
-// exports.registerDevice = async (req, res) => {
-//   try {
-//     const { deviceFingerprint } = req.body;
-//     if (!deviceFingerprint) return res.status(400).json({ success: false, message: 'Device fingerprint required' });
-
-//     const user = await User.findById(req.user.userId);
-//     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
-
-//     if (user.registeredDevices.some(d => d.deviceFingerprint === deviceFingerprint)) {
-//       return res.status(400).json({ success: false, message: 'Device already registered' });
-//     }
-
-//     user.registeredDevices.push({ deviceFingerprint, approved: false });
-//     await user.save();
-
-//     res.status(201).json({ success: true, message: 'Device registered, awaiting approval' });
-//   } catch (err) {
-//     res.status(500).json({ success: false, message: 'Error registering device' });
-//   }
-// };
-
 exports.registerDevice = async (req, res) => {
   try {
     const { userAgent, platform } = req.body;
@@ -721,308 +665,37 @@ exports.registerDevice = async (req, res) => {
   }
 };
 
-// ===============================
-// ✅ Approve / Enable Device
-// ===============================
-// exports.approveDevice = async (req, res) => {
-//   try {
-//     const { userId, deviceId } = req.body;
-
-//     if (!userId || !deviceId) {
-//       return res.status(400).json({ message: 'userId and deviceId are required' });
-//     }
-
-//     const user = await User.findById(userId);
-//     if (!user) {
-//       return res.status(404).json({ message: 'User not found' });
-//     }
-
-//     const device = user.registeredDevices.find(
-//       d => d.deviceId === deviceId
-//     );
-
-//     if (!device) {
-//       return res.status(404).json({ message: 'Device not found' });
-//     }
-
-//     // ✅ لو already approved & active
-//     if (device.approved && device.isActive) {
-//       return res.status(200).json({
-//         message: 'Device already approved and active'
-//       });
-//     }
-
-//     // ✅ Approve + Enable
-//     device.approved = true;
-//     device.isActive = true;
-//     device.approvedAt = new Date();
-//     device.approvedBy = req.user?.userId || req.user?.id || null;
-
-//     await user.save();
-
-//     return res.json({
-//       message: 'Device approved and enabled successfully',
-//       device: {
-//         deviceId: device.deviceId,
-//         approved: device.approved,
-//         isActive: device.isActive
-//       }
-//     });
-
-//   } catch (err) {
-//     console.error('approveDevice error:', err);
-//     return res.status(500).json({
-//       message: 'Error approving device'
-//     });
-//   }
-// };
-
-
-
-// // ===============================
-// // ❌ Disable Device
-// // ===============================
-// exports.disableDevice = async (req, res) => {
-//   try {
-//     const { userId, deviceId } = req.body;
-
-//     if (!userId || !deviceId) {
-//       return res.status(400).json({ message: 'userId and deviceId are required' });
-//     }
-
-//     const user = await User.findById(userId);
-//     if (!user) {
-//       return res.status(404).json({ message: 'User not found' });
-//     }
-
-//     const device = user.registeredDevices.find(
-//       d => d.deviceId === deviceId
-//     );
-
-//     if (!device) {
-//       return res.status(404).json({ message: 'Device not found' });
-//     }
-
-//     if (!device.isActive) {
-//       return res.status(200).json({
-//         message: 'Device already disabled'
-//       });
-//     }
-
-//     device.isActive = false;
-
-//     await user.save();
-
-//     return res.json({
-//       message: 'Device disabled successfully',
-//       device: {
-//         deviceId: device.deviceId,
-//         approved: device.approved,
-//         isActive: device.isActive
-//       }
-//     });
-
-//   } catch (err) {
-//     console.error('disableDevice error:', err);
-//     return res.status(500).json({
-//       message: 'Error disabling device'
-//     });
-//   }
-// };
-
-
-// // exports.rejectDevice = async (req, res) => {
-// //   try {
-// //     const { userId, deviceId } = req.body;
-
-// //     const user = await User.findById(userId);
-// //     if (!user) {
-// //       return res.status(404).json({ message: 'User not found' });
-// //     }
-
-// //     const before = user.registeredDevices.length;
-
-// //     user.registeredDevices = user.registeredDevices.filter(
-// //       d => d.deviceId !== deviceId
-// //     );
-
-// //     if (user.registeredDevices.length === before) {
-// //       return res.status(404).json({ message: 'Device not found' });
-// //     }
-
-// //     await user.save();
-
-// //     res.json({ message: 'Device rejected and removed' });
-// //   } catch (err) {
-// //     console.error('rejectDevice error:', err);
-// //     res.status(500).json({ message: 'Error rejecting device' });
-// //   }
-// // };
-
-
-// exports.rejectDevice = async (req, res) => {
-//   try {
-//     const { userId, deviceId } = req.body;
-
-//     if (!userId || !deviceId) {
-//       return res.status(400).json({
-//         message: 'userId and deviceId are required'
-//       });
-//     }
-
-//     const user = await User.findById(userId);
-//     if (!user) {
-//       return res.status(404).json({ message: 'User not found' });
-//     }
-
-//     if (!Array.isArray(user.registeredDevices)) {
-//       user.registeredDevices = [];
-//     }
-
-//     const before = user.registeredDevices.length;
-
-//     user.registeredDevices = user.registeredDevices.filter(
-//       d => d.deviceId !== deviceId
-//     );
-
-//     if (user.registeredDevices.length === before) {
-//       return res.status(404).json({
-//         message: 'Device not found'
-//       });
-//     }
-
-//     await user.save();
-
-//     return res.json({
-//       message: 'Device deleted successfully'
-//     });
-//   } catch (err) {
-//     console.error('rejectDevice error:', err);
-//     return res.status(500).json({
-//       message: 'Error deleting device'
-//     });
-//   }
-// };
-
-
-// // exports.rejectDevice = async (req, res) => {
-// //   try {
-// //     const { userId, deviceFingerprint } = req.body;
-// //     const user = await User.findById(userId);
-// //     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
-
-// //     user.registeredDevices = user.registeredDevices.filter(d => d.deviceFingerprint !== deviceFingerprint);
-// //     await user.save();
-
-// //     res.json({ success: true, message: 'Device rejected' });
-// //   } catch (err) {
-// //     res.status(500).json({ success: false, message: 'Error rejecting device' });
-// //   }
-// // };
-
-
-// exports.getPendingDevices = async (req, res) => {
-//   try {
-//     const {
-//       page = 1,
-//       limit = 10,
-//       search = '',
-//       branchId
-//     } = req.query;
-
-//     const pageNum = Math.max(Number(page), 1);
-//     const limitNum = Math.min(Number(limit), 50); // حماية
-//     const skip = (pageNum - 1) * limitNum;
-
-//     /* =========================
-//        🔍 Build User Query
-//     ========================= */
-//     const userQuery = {
-//       'registeredDevices.approved': false
-//     };
-
-//     // 🔎 Search by name or email
-//     if (search) {
-//       const safeSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-//       userQuery.$or = [
-//         { name: { $regex: safeSearch, $options: 'i' } },
-//         { email: { $regex: safeSearch, $options: 'i' } }
-//       ];
-//     }
-
-//     // 🏢 Filter by branch
-//     if (branchId) {
-//       userQuery.branches = branchId;
-//     }
-
-//     /* =========================
-//        📥 Fetch Users
-//     ========================= */
-//     const users = await User.find(userQuery)
-//       .select('name email branches registeredDevices')
-//       .populate('branches', 'name');
-
-//     /* =========================
-//        🔄 Extract Pending Devices
-//     ========================= */
-//     const pendingDevices = users.flatMap(user =>
-//       user.registeredDevices
-//         .filter(d => !d.approved)
-//         .map(d => ({
-//           userId: user._id,
-//           userName: user.name,
-//           userEmail: user.email,
-//           branches: user.branches,
-//           deviceId: d.deviceId,
-//           userAgent: d.userAgent,
-//           platform: d.platform,
-//           registeredAt: d.registeredAt
-//         }))
-//     );
-
-//     const total = pendingDevices.length;
-
-//     /* =========================
-//        📄 Pagination (in-memory)
-//     ========================= */
-//     const paginatedDevices = pendingDevices.slice(
-//       skip,
-//       skip + limitNum
-//     );
-
-//     /* =========================
-//        ✅ Response
-//     ========================= */
-//     res.json({
-//       data: paginatedDevices,
-//       pagination: {
-//         total,
-//         page: pageNum,
-//         limit: limitNum,
-//         totalPages: Math.ceil(total / limitNum)
-//       }
-//     });
-
-//   } catch (err) {
-//     console.error('getPendingDevices error:', err);
-//     res.status(500).json({
-//       message: 'Error fetching pending devices'
-//     });
-//   }
-// };
-
-//22222222222222222222222222
-// ===============================
-// ✅ Approve device (Admin)
-// ===============================
 exports.approveUserDevice = async (req, res) => {
   try {
     const { userId, deviceId } = req.params;
 
+if (!await scopeGuard.canAccessUser(req.user, userId)){
+   return res.status(404); // مش 403
+}
     const user = await User.findById(userId);
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
+
+// if (req.scopeFilter?.branch) {
+//   const allowed = user.branches?.some(b =>
+//     req.scopeFilter.branch.$in.map(String).includes(String(b))
+//   );
+//  if (!allowed) {
+//   return res.status(403).json({
+//     message: 'User outside your admin scope'
+//   });
+// }
+
+// }
+if (!await scopeGuard.canAccessUser(
+      req.user,
+      user._id
+)){
+   return res.status(403).json({
+      message:'User outside your admin scope'
+   });
+}
 
     const device = user.registeredDevices.find(
       d => d.deviceId === deviceId
@@ -1072,7 +745,9 @@ exports.removeUserDevice = async (req, res) => {
         message: 'userId and deviceId are required'
       });
     }
-
+if (!await scopeGuard.canAccessUser(req.user, userId)){
+   return res.status(404); // مش 403
+}
     const user = await User.findById(userId);
     if (!user) {
       return res.status(404).json({
@@ -1120,7 +795,9 @@ exports.toggleUserDeviceStatus = async (req, res) => {
   try {
     const { userId, deviceId } = req.params;
     const { isActive } = req.body;
-
+if (!await scopeGuard.canAccessUser(req.user, userId)){
+   return res.status(404); // مش 403
+}
     const user = await User.findById(userId);
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
@@ -1170,6 +847,12 @@ exports.getUserDevices = async (req, res) => {
       });
     }
 
+if (!await scopeGuard.canAccessUser(req.user, userId)){
+   return res.status(403).json({
+      message:'User outside your scope'
+   });
+}
+
     return res.json({
       user: {
         id: user._id,
@@ -1193,6 +876,7 @@ exports.getPendingDevices = async (req, res) => {
     const skip = (Number(page) - 1) * Number(limit);
 
     const users = await User.find({
+       ...req.scopeFilter,
       'registeredDevices.approved': false
     })
       .select('name email registeredDevices')
@@ -1242,43 +926,7 @@ exports.getPendingDevices = async (req, res) => {
   }
 };
 
-// exports.getPendingDevices = async (req, res) => {
-//   try {
-//     const { page = 1, limit = 10, search} = req.query;
-//     const query = { 'registeredDevices.approved': false };
 
-//   // Add name or email filter
-//  if (search) {
-//       // Escape special regex characters in the search term
-//       const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-//       query.$or = [
-//         { name: { $regex: escapedSearch, $options: 'i' } }, // Case-insensitive name search
-//         { email: { $regex: escapedSearch, $options: 'i' } } // Case-insensitive email search
-//       ];
-//     }
-
-//     const users = await User.find(query).select('name email registeredDevices branches').populate('branches');
-//     const pending = users.flatMap(u => u.registeredDevices.filter(d => !d.approved).map(d => ({
-//       userId: u._id,
-//       userName: u.name,
-//       userEmail: u.email,
-//       deviceFingerprint: d.deviceFingerprint,
-//       branches: u.branches // Include branches for display
-//     })));
-
-//     const total = pending.length;
-//     const paginated = pending.slice((page - 1) * limit, page * limit);
-
-//     res.json({
-//       pendingDevices: paginated,
-//       pagination: { total, page: Number(page), pages: Math.ceil(total / limit) }
-//     });
-//   } catch (err) {
-//     res.status(500).json({ success: false, message: 'Error fetching pending devices' });
-//   }
-// };
-
-// New: Create employee and send activation email
 exports.addUser = async (req, res) => {
   try {
     const {
@@ -1419,6 +1067,9 @@ await UserLeaveYear.create({
 exports.resendActivation = async (req, res) => {
   const { userId } = req.body;
   try {
+    if (!await scopeGuard.canAccessUser(req.user, userId)){
+   return res.status(404); // مش 403
+}
     const user = await User.findById(userId);
     if (!user) return res.status(404).json({ message: 'User not found' });
     if (user.isActive) return res.status(400).json({ message: 'User already active' });
@@ -1496,44 +1147,7 @@ exports.validateToken = async (req, res) => {
     res.status(500).json({ success: false, message: 'Failed to validate token' });
   }
 };
-// exports.toggleUserBiometricsRequirement = async (req, res) => {
-//   try {
-// const { id: userId } = req.params;
-//     const { requireBiometrics } = req.body; // boolean
 
-//     if (typeof requireBiometrics !== 'boolean') {
-//       return res.status(400).json({ message: 'requireBiometrics (boolean) مطلوب' });
-//     }
-
-//     const user = await User.findById(userId);
-//     if (!user) {
-//       return res.status(404).json({ message: 'المستخدم غير موجود' });
-//     }
-
-//     user.securitySettings = user.securitySettings || {};
-//     user.securitySettings.requireBiometrics = requireBiometrics;
-//     await user.save();
-
-//     await Log.create({
-//       userId: req.user.userId || req.user.id,
-//       action: 'adminAction',
-//       status: 'success',
-//       reason: `Set requireBiometrics=${requireBiometrics} for user ${user._id}`,
-//       metadata: { targetUserId: user._id, requireBiometrics }
-//     }).catch(() => {});
-
-//     res.json({
-//       message: requireBiometrics
-//         ? 'تم تفعيل شرط البصمة لهذا الموظف'
-//         : 'تم إلغاء شرط البصمة لهذا الموظف',
-//       userId: user._id,
-//       requireBiometrics: user.securitySettings.requireBiometrics
-//     });
-//   } catch (err) {
-//     console.error('toggleUserBiometricsRequirement error:', err);
-//     res.status(500).json({ message: 'فشل تحديث إعدادات البصمة', error: err.message });
-//   }
-// };
 
 exports.toggleUserBiometricsRequirement = async (req, res) => {
   try {
@@ -1543,7 +1157,9 @@ exports.toggleUserBiometricsRequirement = async (req, res) => {
     if (typeof requireBiometrics !== 'boolean') {
       return res.status(400).json({ message: 'requireBiometrics (boolean) is required' });
     }
-
+if (!await scopeGuard.canAccessUser(req.user, userId)){
+   return res.status(404); // مش 403
+}
     const user = await User.findById(userId);
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
@@ -1569,7 +1185,9 @@ exports.toggleUserBiometricsRequirement = async (req, res) => {
 exports.resetUserBiometrics = async (req, res) => {
   try {
     const { userId } = req.params;
-
+if (!await scopeGuard.canAccessUser(req.user, userId)){
+   return res.status(404); // مش 403
+}
     const user = await User.findById(userId);
     if (!user) return res.status(404).json({ message: 'User not found' });
 
