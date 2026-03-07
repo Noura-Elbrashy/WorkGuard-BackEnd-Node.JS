@@ -1,8 +1,10 @@
 const { v4: uuidv4 } = require('uuid');
+    const mongoose = require('mongoose');
+
 const Attendance = require('../models/Attendance');
 const bcrypt = require('bcryptjs');
 const User = require('../models/User');
-
+const Log = require('../models/Log');
 const jwt = require('jsonwebtoken');
 const { sendAlert } = require('../config/nodemailer');
 const calcPayrollForUser = require('../helpers/calcPayrollForUser');
@@ -23,73 +25,241 @@ const normalizeDay = require('../helpers/normalizeDay');
 const isPayrollLocked = require('../helpers/isPayrollLocked');
 const scopeGuard =require('../security/scopeGuard');
 
+// exports.getAllUsers = async (req, res) => {
+//   try {
+//     let { page = 1, limit = 10, name, branch, status , department } = req.query;
+//     page = parseInt(page);
+//     limit = parseInt(limit);
+//     const skip = (page - 1) * limit;
+
+//     // let query = {
+//     //   // employmentStatus: 'active',
+//     //   // isActive: true
+//     // };
+// let query = {
+//   ...req.scopeFilter
+// };
+
+//     // 🟡 status filter
+//    if (status) {
+//   switch (status) {
+//     // case 'active':
+//     //   query.employmentStatus = 'active';
+//     //   query.isActive = true;
+//     //   break;
+
+//     // case 'inactive': // لسه مافعلش
+//     // case 'pending':
+//     //   query.isActive = false;
+//     //   break;
+
+//     // case 'former':
+//     //   query.employmentStatus = { 
+//     //     $in: ['resigned', 'terminated', 'suspended'] 
+//     //   };
+//     //   break;
+// case 'active':
+//   // ✅ آخر عنصر في employmentHistory status = 'active'
+//   query['employmentHistory'] = { $exists: true, $not: { $size: 0 } };
+//   query.$expr = {
+//     $eq: [{ $arrayElemAt: ['$employmentHistory.status', -1] }, 'active']
+//   };
+//   break;
+
+// case 'inactive':
+// case 'pending':
+//   query.isActive = false;
+//   break;
+
+// case 'resigned':
+//   query.$expr = {
+//     $eq: [{ $arrayElemAt: ['$employmentHistory.status', -1] }, 'resigned']
+//   };
+//   break;
+
+// case 'terminated':
+//   query.$expr = {
+//     $eq: [{ $arrayElemAt: ['$employmentHistory.status', -1] }, 'terminated']
+//   };
+//   break;
+
+// case 'suspended':
+//   query.$expr = {
+//     $eq: [{ $arrayElemAt: ['$employmentHistory.status', -1] }, 'suspended']
+//   };
+//   break;
+
+// case 'former':
+//   query.$expr = {
+//     $in: [{ $arrayElemAt: ['$employmentHistory.status', -1] }, ['resigned', 'terminated', 'suspended']]
+//   };
+//   break;
+  
+//     case 'all':
+//       delete query.employmentStatus;
+//       delete query.isActive;
+//       break;
+//   }
+// }
+
+
+//     // 🟡 branch filter
+//     if (branch) {
+//       query.branches = branch;
+//     }
+
+//     // 🟡 department filter
+//     if (department) {
+//       query.departments = department;
+//     }
+
+//     // 🟡 name search
+//     if (name) {
+//       const normalizedName = name.trim().replace(/\s+/g, ' ');
+//       const words = normalizedName.split(' ').filter(Boolean);
+
+//       query.$and = words.map(word => ({
+//         name: {
+//           $regex: word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+//           $options: 'i'
+//         }
+//       }));
+//     }
+
+//     const users = await User.find(query)
+//       .select('-password')
+//       .populate('branches')
+//       .skip(skip)
+//       .limit(limit);
+
+//     const totalUsers = await User.countDocuments(query);
+
+//     res.json({
+//       totalUsers,
+//       totalPages: Math.ceil(totalUsers / limit),
+//       currentPage: page,
+//       users
+//     });
+//   } catch (err) {
+//     res.status(500).json({ message: 'Failed to fetch users'
+//      // , error: err.message
+//      });
+//   }
+// };
+
+
+// في userController.js — استبدلي الـ getAllUsers بالكامل بده
+// mongoose موجود بالفعل في الأعلى: const mongoose = require('mongoose');
+
 exports.getAllUsers = async (req, res) => {
   try {
-    let { page = 1, limit = 10, name, branch, status } = req.query;
-    page = parseInt(page);
+    let { page = 1, limit = 10, name, branch, status, department } = req.query;
+    page  = parseInt(page);
     limit = parseInt(limit);
     const skip = (page - 1) * limit;
 
-    // let query = {
-    //   // employmentStatus: 'active',
-    //   // isActive: true
-    // };
-let query = {
-  ...req.scopeFilter
-};
+    // ── Base query (scope) ────────────────────────────────────────────────
+    const query = { ...req.scopeFilter };
 
-    // 🟡 status filter
-   if (status) {
-  switch (status) {
-    case 'active':
-      query.employmentStatus = 'active';
-      query.isActive = true;
-      break;
+    // ── كل الـ conditions بتتجمع هنا وبعدين تتحط في $and ─────────────────
+    const andConditions = [];
 
-    case 'inactive': // لسه مافعلش
-    case 'pending':
-      query.isActive = false;
-      break;
+    // ── Status filter على آخر عنصر في employmentHistory ──────────────────
+    if (status && status !== 'all') {
+      switch (status) {
 
-    case 'former':
-      query.employmentStatus = { 
-        $in: ['resigned', 'terminated', 'suspended'] 
-      };
-      break;
+        case 'active':
+          andConditions.push({
+            $expr: {
+              $and: [
+                { $gt: [{ $size: { $ifNull: ['$employmentHistory', []] } }, 0] },
+                { $eq: [{ $arrayElemAt: ['$employmentHistory.status', -1] }, 'active'] }
+              ]
+            }
+          });
+          break;
 
-    case 'all':
-      delete query.employmentStatus;
-      delete query.isActive;
-      break;
-  }
-}
+        case 'resigned':
+        case 'terminated':
+        case 'suspended':
+          andConditions.push({
+            $expr: {
+              $and: [
+                { $gt: [{ $size: { $ifNull: ['$employmentHistory', []] } }, 0] },
+                { $eq: [{ $arrayElemAt: ['$employmentHistory.status', -1] }, status] }
+              ]
+            }
+          });
+          break;
 
+        case 'former':
+          andConditions.push({
+            $expr: {
+              $and: [
+                { $gt: [{ $size: { $ifNull: ['$employmentHistory', []] } }, 0] },
+                {
+                  $in: [
+                    { $arrayElemAt: ['$employmentHistory.status', -1] },
+                    ['resigned', 'terminated', 'suspended']
+                  ]
+                }
+              ]
+            }
+          });
+          break;
 
-    // 🟡 branch filter
+        case 'pending':
+          // pending = لم يفعّل حسابه بعد
+          query.isActive = false;
+          break;
+      }
+    }
+
+    // ── Branch filter ─────────────────────────────────────────────────────
+    // ✅ بدون new ObjectId — MongoDB بيقبل الـ string في branches لأنه populate
     if (branch) {
       query.branches = branch;
     }
 
-    // 🟡 name search
+    // ── Department filter ─────────────────────────────────────────────────
+    // ✅ بدون new ObjectId — نفس السبب
+    if (department) {
+      query.departments = department;
+    }
+
+    // ── Name search ───────────────────────────────────────────────────────
     if (name) {
       const normalizedName = name.trim().replace(/\s+/g, ' ');
       const words = normalizedName.split(' ').filter(Boolean);
 
-      query.$and = words.map(word => ({
-        name: {
-          $regex: word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
-          $options: 'i'
-        }
-      }));
+      words.forEach(word => {
+        andConditions.push({
+          name: {
+            $regex: word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+            $options: 'i'
+          }
+        });
+      });
     }
 
-    const users = await User.find(query)
-      .select('-password')
-      .populate('branches')
-      .skip(skip)
-      .limit(limit);
+    // ── دمج كل الـ conditions في $and واحد ───────────────────────────────
+    if (andConditions.length > 0) {
+      query.$and = andConditions;
+    }
 
-    const totalUsers = await User.countDocuments(query);
+    // ── Execute ───────────────────────────────────────────────────────────
+    const [users, totalUsers] = await Promise.all([
+      User.find(query)
+        .select('-password')
+        .populate('branches', 'name')
+        .populate('departments', 'name')   // ✅ بنجيب اسم القسم
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+
+      User.countDocuments(query)
+    ]);
 
     res.json({
       totalUsers,
@@ -97,12 +267,12 @@ let query = {
       currentPage: page,
       users
     });
+
   } catch (err) {
-    res.status(500).json({ message: 'Failed to fetch users', error: err.message });
+    console.error('getAllUsers error:', err);
+    res.status(500).json({ message: 'Failed to fetch users' });
   }
 };
-
-
 // exports.getUserById = async (req, res) => {
 //   try {
 //     const requestedId = req.params.id === 'me' ? req.user.id : req.params.id;
@@ -155,12 +325,18 @@ exports.getUserById = async (req, res) => {
 
     const requestedId =
       req.params.id === 'me'
-        ? req.user.id
+        ?req.user._id
+        //  req.user.id
         : req.params.id;
 
     const user = await User.findById(requestedId)
       .select('-password')
       .populate('branches');
+
+//objectId validation before access
+      if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+  return res.status(400).json({ message: 'Invalid id' });
+}
 
     if (!user) return res.sendStatus(404);
 
@@ -206,6 +382,14 @@ exports.searchUsers = async (req, res) => {
 
   const query = {
     ...req.scopeFilter,
+      // ✅ آخر entry في employmentHistory لازم status = 'active'
+    'employmentHistory.0': { $exists: true },
+    $expr: {
+      $eq: [
+        { $arrayElemAt: ['$employmentHistory.status', -1] },
+        'active'
+      ]
+    },
     $or: [
       { name: { $regex: q, $options: 'i' } },
       { email: { $regex: q, $options: 'i' } }
@@ -228,7 +412,7 @@ exports.searchUsers = async (req, res) => {
 exports.updateUser = async (req, res) => {
   try {
     const {
-      name, email, branches, role, password, phone, address, salary,
+      name, email, branches, role, password, departments,phone, address, salary,
       requiredWorkingDays, workingDaysNames, workingHoursPerDay,
       workStartTime, workEndTime,
       allowRemoteAbsence, allowedTransitMinutes, requireBiometrics
@@ -240,6 +424,8 @@ exports.updateUser = async (req, res) => {
     if (email) updateData.email = email;
     if (role) updateData.role = role;
     if (Array.isArray(branches)) updateData.branches = branches;
+    if (Array.isArray(departments)) updateData.departments = departments;
+
     if (phone) updateData.phone = phone;
     if (address) updateData.address = address;
     if (salary !== undefined) updateData.salary = Number(salary);
@@ -302,6 +488,11 @@ const allowed = await scopeGuard.canAccessUser(
     });
   }
 
+//ObjectId validation before update
+
+if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+  return res.status(400).json({ message: 'Invalid id' });
+}
 
     const user = await User.findByIdAndUpdate(
       req.params.id,
@@ -310,6 +501,7 @@ const allowed = await scopeGuard.canAccessUser(
     )
       .select('-password')
       .populate('branches');
+
 
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
@@ -353,7 +545,7 @@ const allowed = await scopeGuard.canAccessUser(
     console.error('Error updating user:', err);
     return res.status(500).json({
       message: 'Failed to update user',
-      error: err.message
+     // error: err.message
     });
   }
 };
@@ -363,6 +555,12 @@ const allowed = await scopeGuard.canAccessUser(
 exports.deleteUser = async (req, res) => {
   try {
     const existingUser = await User.findById(req.params.id).select('branches');
+
+    // ObjectId validation before delete
+if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+  return res.status(400).json({ message: 'Invalid id' });
+}
+
     if (!existingUser) {
       return res.status(404).json({ message: 'User not found' });
     }
@@ -403,6 +601,11 @@ exports.addFeedback = async (req, res) => {
   try {
     const { message, isWarning, visibleToEmployee } = req.body;
 
+
+    if (!await scopeGuard.canAccessUser(req.user, req.params.id)) {
+  return res.status(403).json({ message: 'User outside your scope' });
+}
+
     const user = await User.findByIdAndUpdate(
       req.params.id,
       {
@@ -421,14 +624,7 @@ exports.addFeedback = async (req, res) => {
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
-if (!await scopeGuard.canAccessUser(
-      req.user,
-      req.params.id
-)){
-   return res.status(403).json({
-      message:'User outside your scope'
-   });
-}
+
 
     res.json({ message: 'Feedback added', feedback: user.feedback });
   } catch (err) {
@@ -449,6 +645,10 @@ exports.getUserFeedbacks = async (req, res) => {
     }
 
     const isAdmin = req.user.role === 'admin';
+if (isAdmin) {
+  const allowed = await scopeGuard.canAccessUser(req.user, req.params.userId);
+  if (!allowed) return res.status(403).json({ message: 'User outside your scope' });
+}
 
     // 1️⃣ فلترة حسب الصلاحيات
     let feedback = isAdmin
@@ -491,6 +691,12 @@ exports.updateFeedback = async (req, res) => {
   const { userId, feedbackId } = req.params;
   const { message, isWarning, visibleToEmployee } = req.body;
 
+// 🔐Authorization
+  if (!await scopeGuard.canAccessUser(req.user, userId)) {
+  return res.status(403).json({ message: 'User outside your scope' });
+}
+
+
   const user = await User.findOneAndUpdate(
     { _id: userId, 'feedback._id': feedbackId },
     {
@@ -503,6 +709,7 @@ exports.updateFeedback = async (req, res) => {
     },
     { new: true }
   );
+
 
   if (!user) {
     return res.status(404).json({ message: 'Feedback not found' });
@@ -561,6 +768,13 @@ exports.getMonthlyReport = async (req, res) => {
     const y = Number(year);
     const m = Number(month);
     const result = await calcPayrollForUser(userId, y, m);
+
+    //authorization
+    if (!await scopeGuard.canAccessUser(req.user, userId)) {
+  return res.status(403).json({ message: 'User outside your scope' });
+}
+
+
     // لو حابة تحتفظي بنفس شكل الاستجابة القديمة، ممكن تعيدي بناء بعض الحقول:
     res.json({
       period: result.period,
@@ -592,7 +806,9 @@ exports.getMonthlyReport = async (req, res) => {
     });
   } catch (err) {
     console.error('Error generating payroll report:', err);
-    res.status(500).json({ message: 'Failed to generate report', error: err.message });
+    res.status(500).json({ message: 'Failed to generate report'
+      //, error: err.message
+     });
   }
 };
 
@@ -619,7 +835,9 @@ exports.registerUser = async (req, res) => {
     res.json({ message: 'User registered', user: { _id: user._id, name: user.name, email: user.email, role: user.role, branches: user.branches } });
   } catch (err) {
     console.error('Register error:', err);
-    res.status(500).json({ message: 'Failed to register', error: err.message });
+    res.status(500).json({ message: 'Failed to register'
+      //, error: err.message
+     });
   }
 };
 
@@ -628,7 +846,9 @@ exports.registerDevice = async (req, res) => {
   try {
     const { userAgent, platform } = req.body;
 
-    const user = await User.findById(req.user.userId);
+    const user = await User.findById(req.user._id
+      // req.user.userId
+    );
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
@@ -670,7 +890,7 @@ exports.approveUserDevice = async (req, res) => {
     const { userId, deviceId } = req.params;
 
 if (!await scopeGuard.canAccessUser(req.user, userId)){
-   return res.status(404); // مش 403
+   return res.status(404).json({ message: 'User outside your scope' }); // مش 403
 }
     const user = await User.findById(userId);
     if (!user) {
@@ -688,14 +908,16 @@ if (!await scopeGuard.canAccessUser(req.user, userId)){
 // }
 
 // }
-if (!await scopeGuard.canAccessUser(
-      req.user,
-      user._id
-)){
-   return res.status(403).json({
-      message:'User outside your admin scope'
-   });
-}
+
+
+// if (!await scopeGuard.canAccessUser(
+//       req.user,
+//       user._id
+// )){
+//    return res.status(403).json({
+//       message:'User outside your admin scope'
+//    });
+// }
 
     const device = user.registeredDevices.find(
       d => d.deviceId === deviceId
@@ -934,6 +1156,7 @@ exports.addUser = async (req, res) => {
       email,
       role,
       branches,
+      departments,
       phone,
       address,
       salary,
@@ -967,6 +1190,7 @@ exports.addUser = async (req, res) => {
       email,
       role,
       branches,
+      departments: departments || [],
       phone,
       address,
       salary,
@@ -982,19 +1206,37 @@ exports.addUser = async (req, res) => {
       allowedTransitMinutes: Number (allowedTransitMinutes) || 0, 
       activationToken,
       isActive: false,
+        employmentHistory: [
+    {
+      startDate: new Date(),
+      endDate: null,
+      status: 'active'
+    }
+  ]
     });
   //  ضبط شرط البصمة لو مبعوت من الفورم
     if (typeof requireBiometrics === 'boolean') {
+        user.securitySettings = user.securitySettings || {};
+
       user.securitySettings.requireBiometrics = requireBiometrics;
     }
-    user.employmentHistory = [
-  {
-    startDate: new Date(),
-    endDate: null,
-    status: 'active'
-  }
-];
+//     user.employmentHistory = [
+//   {
+//     startDate: new Date(),
+//     endDate: null,
+//     status: 'active'
+//   }
+// ];
 
+// user.employmentHistory = [
+//   {
+//     startDate: new Date(),
+//     endDate: null,
+//     status: 'active'
+//   }
+// ];
+
+// user.employmentStatus = 'active';
     await user.save();
     // إنشاء سجل سنة إجازات افتراضي
 const year = new Date().getFullYear();
@@ -1197,7 +1439,8 @@ if (!await scopeGuard.canAccessUser(req.user, userId)){
     await user.save();
 
     await Log.create({
-      userId: req.user.userId || req.user.id,
+      userId:req.user._id,
+      //  req.user.userId || req.user.id,
       action: 'biometricsRegistration',
       status: 'success',
       reason: `Reset biometrics for user ${user._id}`,
@@ -1207,13 +1450,17 @@ if (!await scopeGuard.canAccessUser(req.user, userId)){
     res.json({ message: 'Biometrics data has been cleared and will be requested to register again on first use' });
   } catch (err) {
     console.error('resetUserBiometrics error:', err);
-    res.status(500).json({ message: 'Failed to reset biometrics', error: err.message });
+    res.status(500).json({ message: 'Failed to reset biometrics'
+      //, error: err.message
+     });
   }
 };
 
 exports.getMyAttendanceSummary = async (req, res) => {
   try {
-    const userId = req.user.id; // الموظف نفسه
+    const userId =req.user._id;
+     //req.user.id;
+      // الموظف نفسه
 
     let {
       page = 1,
@@ -1260,7 +1507,7 @@ exports.getMyAttendanceSummary = async (req, res) => {
     console.error('getMyAttendanceSummary error:', err);
     res.status(500).json({
       message: 'Failed to fetch attendance summary',
-      error: err.message
+     // error: err.message
     });
   }
 };
@@ -1280,7 +1527,8 @@ exports.getUserWeeklyAttendance = async (req, res) => {
     /* ===============================
        1️⃣ Identity & Validation
     =============================== */
-    const userId = req.user.id;
+    const userId =req.user._id;
+    //  req.user.id;
     const { year, month, week } = req.query;
 
     if (!year || !month || !week) {
@@ -1406,7 +1654,7 @@ exports.getUserWeeklyAttendance = async (req, res) => {
     console.error('getUserWeeklyAttendance error:', err);
     return res.status(500).json({
       message: 'Failed to load weekly attendance',
-      error: err.message
+     // error: err.message
     });
   }
 };
@@ -1417,29 +1665,46 @@ exports.updateEmploymentStatus = async (req, res) => {
     const { status, reason } = req.body;
 
     const user = await User.findById(id);
+
+    // Authorization
+    if (!await scopeGuard.canAccessUser(req.user, id)) {
+      return res.status(403).json({ message: 'User outside your scope' });
+    }
+
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
 
     const now = new Date();
 
-    // اقفل آخر فترة active
-    if (user.employmentHistory?.length) {
-      const last = user.employmentHistory[user.employmentHistory.length - 1];
-      if (!last.endDate) {
-        last.endDate = now;
-      }
+    
+const allowedStatuses = ['active','resigned','terminated','suspended'];
+
+if (!allowedStatuses.includes(status)) {
+  return res.status(400).json({
+    message: 'Invalid employment status'
+  });
+}
+    // اقفل آخر فترة عمل
+    const lastEmployment = user.employmentHistory?.at(-1);
+
+    if (lastEmployment?.status === status) {
+  return res.status(400).json({
+    message: `Employee is already ${status}`
+  });
+}
+
+    if (lastEmployment && !lastEmployment.endDate) {
+      lastEmployment.endDate = now;
     }
 
-    // أضف سجل جديد
+    // إضافة الحالة الجديدة
     user.employmentHistory.push({
       status,
       startDate: now,
+      endDate: null,
       reason: reason || null
     });
-
-    user.employmentStatus = status;
-    user.employmentEndReason = status !== 'active' ? reason : null;
 
     await user.save();
 
@@ -1453,3 +1718,52 @@ exports.updateEmploymentStatus = async (req, res) => {
     res.status(500).json({ message: 'Server error' });
   }
 };
+
+// exports.updateEmploymentStatus = async (req, res) => {
+//   try {
+//     const { id } = req.params;
+//     const { status, reason } = req.body;
+
+//     const user = await User.findById(id);
+//     // Authorization: only if user is within scope
+//     if (!await scopeGuard.canAccessUser(req.user, id)) {
+//   return res.status(403).json({ message: 'User outside your scope' });
+// }
+
+
+//     if (!user) {
+//       return res.status(404).json({ message: 'User not found' });
+//     }
+
+//     const now = new Date();
+
+//     // اقفل آخر فترة active
+//     if (user.employmentHistory?.length) {
+//       const last = user.employmentHistory[user.employmentHistory.length - 1];
+//       if (!last.endDate) {
+//         last.endDate = now;
+//       }
+//     }
+
+//     // أضف سجل جديد
+//     user.employmentHistory.push({
+//       status,
+//       startDate: now,
+//       reason: reason || null
+//     });
+
+//     user.employmentStatus = status;
+//     user.employmentEndReason = status !== 'active' ? reason : null;
+
+//     await user.save();
+
+//     return res.json({
+//       message: 'Employment status updated',
+//       user
+//     });
+
+//   } catch (err) {
+//     console.error(err);
+//     res.status(500).json({ message: 'Server error' });
+//   }
+// };

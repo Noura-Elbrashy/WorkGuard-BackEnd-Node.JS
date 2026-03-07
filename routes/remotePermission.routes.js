@@ -46,6 +46,15 @@ const {
 const { protect, adminOnly } = require('../middleware/auth');
 const adminScopeMiddleware = require('../middleware/adminScope.middleware');
 
+// ✅ Specific routes FIRST
+
+router.get(
+  '/permissions/stats',
+  protect,
+  adminOnly,
+  adminScopeMiddleware,
+  getPermissionsStats
+);
 // ===============================
 // Grant permissions
 // ===============================
@@ -76,13 +85,8 @@ router.get(
   getRemotePermissions
 );
 
-router.get(
-  '/permissions/stats',
-  protect,
-  adminOnly,
-  adminScopeMiddleware,
-  getPermissionsStats
-);
+
+// ✅ Dynamic routes LAST
 
 // ===============================
 // Revoke

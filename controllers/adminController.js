@@ -313,13 +313,16 @@ const pages = Math.ceil(total / limit);
 
   } catch (err) {
     console.error('Error in getAllAttendance:', err);
-    res.status(500).json({ message: 'Failed to fetch attendance', error: err.message });
+    res.status(500).json({ message: 'Failed to fetch attendance'
+      // , error: err.message
+     });
   }
 };
 
 exports.getAttendanceDayDetails = async (req, res) => {
   try {
     const { userId, date } = req.query;
+    console.log('day-details called:', { userId, date, user: req.user?._id });
 
     if (!userId || !date) {
       return res.status(400).json({
@@ -329,7 +332,8 @@ exports.getAttendanceDayDetails = async (req, res) => {
 
 
 
-  const authUserId = req.user?.userId || req.user?.id;
+  const authUserId = req.user._id;
+  // req.user?.userId || req.user?.id;
 
 const isAdmin = req.user?.role === 'admin';
 const isOwner = String(authUserId) === String(userId);
@@ -434,6 +438,7 @@ if (!summary) {
       canEdit: isAdmin 
     });
   } catch (err) {
+    
     console.error('getAttendanceDayDetails error:', err);
     res.status(500).json({ message: 'Server error' });
   }
@@ -763,10 +768,10 @@ exports.getAttendanceSummary = async (req, res) => {
        Base Query (Scope First 🔥)
     =============================== */
 
-    const summaryQuery = {
-      ...req.scopeFilter
-    };
-
+    // const summaryQuery = {
+    //   ...req.scopeFilter
+    // };
+const summaryQuery = {}; 
 
     /* ===============================
        USER SCOPE (CRITICAL)
@@ -788,7 +793,7 @@ exports.getAttendanceSummary = async (req, res) => {
 
     if (branchId && branchId !== 'all') {
 
-      if (!scopeGuard.canAccessBranch(req.user, branchId)) {
+      if (!await scopeGuard.canAccessBranch(req.user, branchId)) {
         return res.status(403).json({
           message: 'Branch outside your scope'
         });
@@ -994,8 +999,8 @@ exports.getAttendanceSummary = async (req, res) => {
     console.error('Error in getAttendanceSummary:', err);
 
     res.status(500).json({
-      message: 'Failed to fetch attendance summary',
-      error: err.message
+      message: 'Failed to fetch attendance summary'
+      //, error: err.message
     });
   }
 };
@@ -1134,8 +1139,8 @@ exports.getAdminWeeklyAttendance = async (req, res) => {
   } catch (err) {
     console.error('getAdminWeeklyAttendance error:', err);
     return res.status(500).json({
-      message: 'Failed to load weekly attendance',
-      error: err.message
+      message: 'Failed to load weekly attendance'
+      //, error: err.message
     });
   }
 };
@@ -1263,23 +1268,33 @@ exports.getAttendanceByUser = async (req, res) => {
 
   } catch (err) {
     console.error('Error in getAttendanceByUser:', err);
-    res.status(500).json({ message: 'Failed to fetch attendance', error: err.message });
+    res.status(500).json({ message: 'Failed to fetch attendance'
+      // , error: err.message
+     });
   }
 };
 exports.getUserMonthlyReport = async (req, res) => {
   try {
     const { userId, year, month } = req.query; // month 1-12
   if (req.user.role !== 'admin') {
-      if (String(req.user.id) !== String(userId)) {
+      if (String (req.user._id)
+        // (req.user.id)
+         !== String(userId)) {
         return res.status(403).json({ message: 'Forbidden' });
-      }
+      } else {
+  // admin → check scope
+  const allowed = await scopeGuard.canAccessUser(req.user, userId);
+  if (!allowed) return res.status(403).json({ message: 'User outside your scope' });
+}
     }
     const report = await recalculateMonthForUser(userId, Number(year), Number(month));
 
     return res.json({ report });
   } catch (err) {
     console.error('getUserMonthlyReport error:', err);
-    return res.status(500).json({ message: 'Failed to build report', error: err.message });
+    return res.status(500).json({ message: 'Failed to build report'
+      // , error: err.message
+     });
   }
 };
 
@@ -1376,7 +1391,9 @@ if (branchId) {
 
   } catch (err) {
     console.error('Error calculating total salaries:', err);
-    res.status(500).json({ message: 'Failed to calculate total salaries', error: err.message });
+    res.status(500).json({ message: 'Failed to calculate total salaries'
+      // , error: err.message 
+    });
   }
 };
 
@@ -1505,7 +1522,9 @@ exports.getYearlySalaries = async (req, res) => {
 
   } catch (err) {
     console.error('Error calculating yearly salaries:', err);
-    res.status(500).json({ message: 'Failed to calculate yearly salaries', error: err.message });
+    res.status(500).json({ message: 'Failed to calculate yearly salaries'
+      // , error: err.message 
+    });
   }
 };
 
@@ -1528,26 +1547,32 @@ exports.createManualAttendance = async (req, res) => {
     if (!userId || !branchId || !date) {
       throw new Error('Missing required fields');
     }
+// ✅ الـ check لازم يتعمل دايماً بغض النظر عن scopeFilter
+const canBranch = await scopeGuard.canAccessBranch(req.user, branchId);
+if (!canBranch) return res.status(403).json({ message: 'Outside your scope' });
 
-    if (req.scopeFilter?.branch) {
-      if (!await scopeGuard.canAccessBranch(req.user, branchId)){
-   return res.status(403).json({
-     message:'Outside your scope'
-   });
-}
+const canUser = await scopeGuard.canAccessUser(req.user, userId);
+if (!canUser) return res.status(403).json({ message: 'Cannot manage this user' });
 
-if (!await scopeGuard.canAccessUser(req.user, userId)){
-   return res.status(403).json({
-     message:'Cannot manage this user'
-   });
-}
+//     if (req.scopeFilter?.branch) {
+//       if (!await scopeGuard.canAccessBranch(req.user, branchId)){
+//    return res.status(403).json({
+//      message:'Outside your scope'
+//    });
+// }
 
-  // if (!req.scopeFilter.branch.$in.map(String).includes(String(branchId))) {
-  //   return res.status(403).json({
-  //     message: 'Cannot create attendance outside your branch scope'
-  //   });
-  // }
-}
+// if (!await scopeGuard.canAccessUser(req.user, userId)){
+//    return res.status(403).json({
+//      message:'Cannot manage this user'
+//    });
+// }
+
+//   // if (!req.scopeFilter.branch.$in.map(String).includes(String(branchId))) {
+//   //   return res.status(403).json({
+//   //     message: 'Cannot create attendance outside your branch scope'
+//   //   });
+//   // }
+// }
 
     const inTime = checkInTime ? new Date(checkInTime) : null;
     const outTime = checkOutTime ? new Date(checkOutTime) : null;
@@ -1604,7 +1629,7 @@ if (!await scopeGuard.canAccessUser(req.user, userId)){
     console.error('createManualAttendance error:', err);
     return res.status(500).json({
       message: 'Failed to create attendance',
-      error: err.message
+      // error: err.message
     });
   } finally {
     await session.endSession();
@@ -1770,7 +1795,10 @@ const users = await User.find({
 
 exports.getSelfAttendanceSummary = async (req, res) => {
   try {
-    const userId = req.user.id; // self only - آمن 100%
+    const userId =req.user._id;
+    
+    //req.user.id;
+     // self only - آمن 100%
 
     // نستخدم نفس الكود بتاع getAttendanceSummary بس مع userId ثابت
     req.query.userId = userId; // نضيف userId للـ query
@@ -1782,7 +1810,8 @@ exports.getSelfAttendanceSummary = async (req, res) => {
 
 exports.getSelfDayDetails = async (req, res) => {
   try {
-    const userId = req.user.id;
+    const userId = req.user._id;
+    // req.user.id;
     req.query.userId = userId;
     await getAttendanceDayDetails(req, res);
   } catch (err) {

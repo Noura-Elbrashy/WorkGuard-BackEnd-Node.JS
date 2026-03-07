@@ -17,6 +17,7 @@ const calculateYearlySickReset =
 
 
 exports.previewYearlyLeaveResetUnified = async (req, res) => {
+  
   try {
     const targetYear =
       Number(req.query.year) || new Date().getFullYear() + 1;
@@ -172,7 +173,9 @@ const effectiveDate = new Date();
   } catch (err) {
     console.error('Preview Yearly Reset Error:', err);
     return res.status(500).json({
-      message: err.message || 'Failed to preview yearly leave reset'
+      message: 
+      //err.message ||
+       'Failed to preview yearly leave reset'
     });
   }
 };
@@ -199,7 +202,7 @@ exports.runYearlyLeaveResetUnified = async (req, res) => {
       Number(req.body.year) || new Date().getFullYear() + 1;
 const effectiveDate = new Date();
 
-    const adminId = req.user?.id || null;
+    const adminId = req.user?._id || null;
     const source = adminId ? 'admin' : 'system';
     const forced = Boolean(req.body.force);
 
@@ -407,7 +410,9 @@ yearDoc.policySnapshot = {
 
     console.error('Yearly Reset Error:', err);
     return res.status(500).json({
-      message: err.message || 'Yearly reset failed'
+      message:
+      // err.message || 
+      'Yearly reset failed'
     });
   }
 };
@@ -421,7 +426,8 @@ exports.adjustLeaveBalance = async (req, res) => {
   session.startTransaction();
 
   try {
-    const adminId = req.user.id || req.user.userId;
+    const adminId = req.user._id;
+    // req.user.id || req.user.userId;
     const { userId } = req.params;
     const { year, type, operation, amount, reason } = req.body;
 
@@ -509,7 +515,9 @@ exports.adjustLeaveBalance = async (req, res) => {
   } catch (err) {
     await session.abortTransaction();
     session.endSession();
-    return res.status(500).json({ message: err.message });
+    return res.status(500).json({ message: 
+     // err.message ||
+       'Failed to adjust leave balance' });
   }
 };
 
@@ -558,6 +566,9 @@ exports.previewLeaveAdjustment = async (req, res) => {
     });
 
   } catch (err) {
-    return res.status(500).json({ message: err.message });
+    return res.status(500).json({ message: 
+      // err.message || 
+      'Failed to preview leave adjustment'
+     });
   }
 };

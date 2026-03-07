@@ -38,6 +38,17 @@ router.get(
 );
 
 /* =========================
+   📋 List Payroll Runs
+========================= */
+router.get(
+  '/',
+  protect,
+  adminOnly,
+  adminScopeMiddleware,
+  listPayrollRuns
+);
+
+/* =========================
    🧾 Generate Payroll
 ========================= */
 router.post(
@@ -59,16 +70,7 @@ router.post(
   approvePayroll
 );
 
-/* =========================
-   📋 List Payroll Runs
-========================= */
-router.get(
-  '/',
-  protect,
-  adminOnly,
-  adminScopeMiddleware,
-  listPayrollRuns
-);
+
 
 /* =========================
    👁️ Get Payroll Run By ID

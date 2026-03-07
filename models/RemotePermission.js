@@ -9,7 +9,8 @@ const remotePermissionSchema = new mongoose.Schema({
   branch: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Branch',
-    required: true
+    // required: false,
+    default: null
   },
   date: {
     type: Date,
@@ -30,15 +31,31 @@ const remotePermissionSchema = new mongoose.Schema({
   },
   reason: {
     type: String,
-    default: 'إذن حضور عن بعد'
+    default: 'Remote work permission'
   },
-  usedAt: {
-    type: Date,
-    default: null
-  },
+  // Revocation fields
+    revokedAt: {
+      type: Date,
+      default: null
+    },
+    revokedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null
+    },
+    revokedReason: {
+      type: String,
+      default: null
+    },
+
+  // Usage tracking
   isUsed: {
     type: Boolean,
     default: false
+  },
+    usedAt: {
+    type: Date,
+    default: null
   },
   notes: {
     type: String,
@@ -48,29 +65,119 @@ const remotePermissionSchema = new mongoose.Schema({
   timestamps: true
 });
 
-// Index for faster queries
-remotePermissionSchema.index({ user: 1, date: 1 });
+// Unique constraint: one active permission per user/branch/date
+
+remotePermissionSchema.index(
+  { user: 1, branch: 1, date: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { isActive: true }   // only enforce on active docs
+  }
+);
+
+remotePermissionSchema.index({ user: 1, date: -1 });
 remotePermissionSchema.index({ branch: 1, date: 1 });
 remotePermissionSchema.index({ date: 1, isActive: 1 });
+remotePermissionSchema.index({ grantedBy: 1 });
+
+
+
+/* ─────────────────────────────────────────
+   VIRTUALS
+───────────────────────────────────────── */
+
+remotePermissionSchema.virtual('isExpired').get(function () {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const d = new Date(this.date);
+  d.setHours(0, 0, 0, 0);
+  return d < today;
+});
+
+remotePermissionSchema.virtual('status').get(function () {
+  if (!this.isActive) return 'revoked';
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const d = new Date(this.date);
+  d.setHours(0, 0, 0, 0);
+  return d < today ? 'expired' : 'active';
+});
+
+
+
+/* ─────────────────────────────────────────
+   INSTANCE METHODS
+───────────────────────────────────────── */
 
 // Method to check if permission is valid for use
-remotePermissionSchema.methods.isValidForUse = function() {
-  const now = new Date();
-  const permissionDate = new Date(this.date);
+// remotePermissionSchema.methods.isValidForUse = function() {
+//   const now = new Date();
+//   const permissionDate = new Date(this.date);
   
-  // Check if it's the same day
-  const isSameDay = now.getDate() === permissionDate.getDate() &&
-                    now.getMonth() === permissionDate.getMonth() &&
-                    now.getFullYear() === permissionDate.getFullYear();
+//   // Check if it's the same day
+//   const isSameDay = now.getDate() === permissionDate.getDate() &&
+//                     now.getMonth() === permissionDate.getMonth() &&
+//                     now.getFullYear() === permissionDate.getFullYear();
   
-  return this.isActive && !this.isUsed && isSameDay;
-};
+//   return this.isActive && !this.isUsed && isSameDay;
+// };
 
 // Method to mark permission as used
-remotePermissionSchema.methods.markAsUsed = async function() {
-  this.isUsed = true;
-  this.usedAt = new Date();
-  return await this.save();
+// remotePermissionSchema.methods.markAsUsed = async function() {
+//   this.isUsed = true;
+//   this.usedAt = new Date();
+//   return await this.save();
+// };
+
+
+
+remotePermissionSchema.methods.isValidForUse = function () {
+  if (!this.isActive || this.isUsed) return false;
+
+  const now = new Date();
+  const pd = new Date(this.date);
+
+  return (
+    now.getFullYear() === pd.getFullYear() &&
+    now.getMonth()    === pd.getMonth()    &&
+    now.getDate()     === pd.getDate()
+  );
 };
 
+remotePermissionSchema.methods.markAsUsed = async function () {
+  this.isUsed = true;
+  this.usedAt = new Date();
+  return this.save();
+};
+
+remotePermissionSchema.methods.revoke = async function (adminId, reason) {
+  this.isActive     = false;
+  this.revokedAt    = new Date();
+  this.revokedBy    = adminId;
+  this.revokedReason = reason || 'Revoked by admin';
+  return this.save();
+};
+
+/* ─────────────────────────────────────────
+   STATIC HELPERS
+───────────────────────────────────────── */
+
+/**
+ * Find the active permission for a user on a specific date/branch.
+ * branchId = null  →  global permission
+ */
+remotePermissionSchema.statics.findActive = function (userId, date, branchId = null) {
+  const d = new Date(date);
+  d.setHours(0, 0, 0, 0);
+
+  const next = new Date(d);
+  next.setDate(next.getDate() + 1);
+
+  return this.findOne({
+    user: userId,
+    branch: branchId,
+    date: { $gte: d, $lt: next },
+    isActive: true
+  });
+};
 module.exports = mongoose.model('RemotePermission', remotePermissionSchema);

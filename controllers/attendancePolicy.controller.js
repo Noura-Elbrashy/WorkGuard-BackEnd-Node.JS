@@ -93,7 +93,10 @@ const query = {
       }
     });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(500).json({ message: 
+      'Failed to fetch attendance policies,Internal server error'
+     // err.message
+     });
   }
 };
 
@@ -102,8 +105,66 @@ const query = {
  */
 exports.createPolicy = async (req, res) => {
   try {
+       console.log('RAW effectiveFrom:', JSON.stringify(req.body.effectiveFrom));
+    console.log('RAW effectiveTo:', JSON.stringify(req.body.effectiveTo));
+    
     const payload = { ...req.body };
 
+
+if (payload.effectiveFrom) {
+  const d = new Date(payload.effectiveFrom);
+  if (isNaN(d.getTime())) return res.status(400).json({ message: 'Invalid effectiveFrom date' });
+  payload.effectiveFrom = d;
+}
+if (payload.effectiveTo) {
+  const d = new Date(payload.effectiveTo);
+  if (isNaN(d.getTime())) {
+    delete payload.effectiveTo; // لو Invalid → احذفيه متمرروش لـ Mongoose
+  } else {
+    payload.effectiveTo = d;
+  }
+}
+    // 1️⃣ Security checks FIRST (قبل أي field mapping)
+
+    // ❌ branch admin ممنوع يعمل global أو role
+    if (
+      req.user.adminScope?.type !== 'GLOBAL' &&
+      ['global', 'role'].includes(payload.scope)
+    ) {
+      return res.status(403).json({
+        message: 'Only global admin can create global or role policies'
+      });
+    }
+
+    // ❌ branch admin ممنوع يعمل policy لفرع خارج نطاقه
+    if (payload.scope === 'branch') {
+      const branchId = payload.branch || payload.scopeId;
+
+      if (!branchId) {
+        return res.status(400).json({ message: 'Branch is required' });
+      }
+
+      const allowed = await scopeGuard.canAccessBranch(req.user, branchId);
+      if (!allowed) {
+        return res.status(403).json({ message: 'Branch outside your scope' });
+      }
+    }
+
+    // ❌ branch admin ممنوع يعمل policy لـ user خارج فروعه
+    if (payload.scope === 'user') {
+      const userId = payload.userId || payload.scopeId;
+
+      if (!userId) {
+        return res.status(400).json({ message: 'User is required' });
+      }
+
+      const allowed = await scopeGuard.canAccessUser(req.user, userId);
+      if (!allowed) {
+        return res.status(403).json({ message: 'User outside your scope' });
+      }
+    }
+
+    // 2️⃣ Field mapping (بعد ما الـ security خلص)
     if (payload.scope === 'branch') {
       payload.scopeId = payload.branch;
       payload.scopeModel = 'Branch';
@@ -115,85 +176,166 @@ exports.createPolicy = async (req, res) => {
       payload.scopeModel = 'User';
       delete payload.userId;
     }
-if (payload.scope === 'branch'){
 
-   const allowed =
-     await scopeGuard.canAccessBranch(
-        req.user,
-        payload.scopeId
-     );
-
-   if (!allowed){
-      return res.status(403).json({
-         message:'Branch outside your scope'
-      });
-   }
-}
-
-if (
-   req.user.adminScope?.type !== 'GLOBAL' &&
-   ['global','role'].includes(payload.scope)
-){
-   return res.status(403).json({
-      message:'Only global admin can create global or role policies'
-   });
-}
-
-//   if (req.scopeFilter?.branch && payload.scope === 'branch') {
-//   if (!req.scopeFilter.branch.$in.includes(String(payload.scopeId))) {
-//     return res.status(403).json({
-//       message: 'Branch outside your scope'
-//     });
-//   }
-// }
-   //  overlap ONLY if active
-
+    // 3️⃣ Overlap check + deactivate (ONLY if active)
     if (payload.active === true) {
-        await checkPolicyOverlap({
-    scope: payload.scope,
-    scopeId: payload.scopeId,
-    role: payload.role,
-    effectiveFrom: payload.effectiveFrom,
-    effectiveTo: payload.effectiveTo
-  });
-      const deactivateQuery = {
+      await checkPolicyOverlap({
         scope: payload.scope,
-        active: true
-      };
+        scopeId: payload.scopeId,
+        role: payload.role,
+        effectiveFrom: payload.effectiveFrom,
+        effectiveTo: payload.effectiveTo
+      });
 
-      if (payload.scope === 'branch') {
-        deactivateQuery.scopeId = payload.scopeId;
-      }
+      const deactivateQuery = { scope: payload.scope, active: true };
 
-      if (payload.scope === 'role') {
-        deactivateQuery.role = payload.role;
-      }
+      if (payload.scope === 'branch') deactivateQuery.scopeId = payload.scopeId;
+      if (payload.scope === 'role')   deactivateQuery.role = payload.role;
+      if (payload.scope === 'user')   deactivateQuery.scopeId = payload.scopeId;
 
-      await AttendancePolicy.updateMany(
-        deactivateQuery,
-        { $set: { active: false } }
-      );
-
+      await AttendancePolicy.updateMany(deactivateQuery, { $set: { active: false } });
     }
 
-
-
-        // 💾 3. create
+    // 4️⃣ Create
     const policy = await AttendancePolicy.create(payload);
-policy.activationHistory.push({
-  active: policy.active,
-  changedAt: policy.effectiveFrom || new Date()
-});
-await policy.save();
-// ================================
-clearPolicyCache();
+
+    policy.activationHistory.push({
+      active: policy.active,
+      changedAt: policy.effectiveFrom || new Date()
+    });
+    await policy.save();
+
+    clearPolicyCache();
 
     res.status(201).json({ data: policy });
 
+  // } catch (err) {
+  //   res.status(400).json({ message:'Failed to create attendance policy,Bad request'
+  //     // err.message 
+  //     });
+  // }
   } catch (err) {
-    res.status(400).json({ message: err.message });
+  // ✅ Errors متوقعة — آمن نبعتها للـ user
+  const knownErrors = [
+    'overlaps with an existing policy',
+    'effectiveFrom',
+    'effectiveTo',
+    'required',
+    'duplicate'
+  ];
+
+  const isKnown = knownErrors.some(msg => 
+    err.message?.toLowerCase().includes(msg.toLowerCase())
+  );
+
+  if (isKnown) {
+    return res.status(400).json({ message: err.message });
   }
+
+  // ❌ Errors غير متوقعة — نخبي التفاصيل
+  console.error('CREATE POLICY ERROR:', err);
+  res.status(400).json({ 
+    message: 'Failed to create attendance policy' 
+  });
+}
 };
+
+// exports.createPolicy = async (req, res) => {
+//   try {
+//     const payload = { ...req.body };
+
+//     if (payload.scope === 'branch') {
+//       payload.scopeId = payload.branch;
+//       payload.scopeModel = 'Branch';
+//       delete payload.branch;
+//     }
+
+//     if (payload.scope === 'user') {
+//       payload.scopeId = payload.userId;
+//       payload.scopeModel = 'User';
+//       delete payload.userId;
+//     }
+// if (payload.scope === 'branch'){
+
+//    const allowed =
+//      await scopeGuard.canAccessBranch(
+//         req.user,
+//         payload.scopeId
+//      );
+
+//    if (!allowed){
+//       return res.status(403).json({
+//          message:'Branch outside your scope'
+//       });
+//    }
+// }
+
+// if (
+//    req.user.adminScope?.type !== 'GLOBAL' &&
+//    ['global','role'].includes(payload.scope)
+// ){
+//    return res.status(403).json({
+//       message:'Only global admin can create global or role policies'
+//    });
+// }
+
+// //   if (req.scopeFilter?.branch && payload.scope === 'branch') {
+// //   if (!req.scopeFilter.branch.$in.includes(String(payload.scopeId))) {
+// //     return res.status(403).json({
+// //       message: 'Branch outside your scope'
+// //     });
+// //   }
+// // }
+//    //  overlap ONLY if active
+
+//     if (payload.active === true) {
+//         await checkPolicyOverlap({
+//     scope: payload.scope,
+//     scopeId: payload.scopeId,
+//     role: payload.role,
+//     effectiveFrom: payload.effectiveFrom,
+//     effectiveTo: payload.effectiveTo
+//   });
+//       const deactivateQuery = {
+//         scope: payload.scope,
+//         active: true
+//       };
+
+//       if (payload.scope === 'branch') {
+//         deactivateQuery.scopeId = payload.scopeId;
+//       }
+
+//       if (payload.scope === 'role') {
+//         deactivateQuery.role = payload.role;
+//       }
+
+//       await AttendancePolicy.updateMany(
+//         deactivateQuery,
+//         { $set: { active: false } }
+//       );
+
+//     }
+
+
+
+//         // 💾 3. create
+//     const policy = await AttendancePolicy.create(payload);
+// policy.activationHistory.push({
+//   active: policy.active,
+//   changedAt: policy.effectiveFrom || new Date()
+// });
+// await policy.save();
+// // ================================
+// clearPolicyCache();
+
+//     res.status(201).json({ data: policy });
+
+//   } catch (err) {
+//     res.status(400).json({ message: err.message });
+//   }
+// };
+
+
 
 
 /**
@@ -212,6 +354,8 @@ exports.updatePolicy = async (req, res) => {
     delete req.body.scope;
 
     const payload = { ...req.body };
+   if (payload.effectiveFrom) payload.effectiveFrom = new Date(payload.effectiveFrom);
+    if (payload.effectiveTo)   payload.effectiveTo   = new Date(payload.effectiveTo);
 
     /* =========================
        🔁 Map scope-specific fields
@@ -221,7 +365,7 @@ exports.updatePolicy = async (req, res) => {
     if (policy.scope === 'branch') {
       if (!payload.branch && !policy.scopeId) {
         return res.status(400).json({
-          message: 'Branch is required for branch policy'
+          message: 'Branch is required for branch policy ,Bad request'
         });
       }
 
@@ -257,7 +401,7 @@ exports.updatePolicy = async (req, res) => {
 //     });
 //   }
 // }
-if (!canManagePolicy(req.user, policy)){
+if (!await canManagePolicy(req.user, policy)){
   //  return res.sendStatus(404);
   return res.status(403).json({
    message: 'You are not allowed to manage this policy'
@@ -328,9 +472,32 @@ if (wasActive !== willBeActive) {
 
     res.json({ data: policy });
 
+  // } catch (err) {
+  //   res.status(400).json({ message:
+  //     'Failed to update attendance policy,Bad request' 
+  //    // err.message
+  //    });
+  // }
   } catch (err) {
-    res.status(400).json({ message: err.message });
+  const knownErrors = [
+    'overlaps with an existing policy',
+    'effectiveFrom',
+    'required'
+  ];
+
+  const isKnown = knownErrors.some(msg =>
+    err.message?.toLowerCase().includes(msg.toLowerCase())
+  );
+
+  if (isKnown) {
+    return res.status(400).json({ message: err.message });
   }
+
+  console.error('UPDATE POLICY ERROR:', err);
+  res.status(400).json({ 
+    message: 'Failed to update attendance policy' 
+  });
+}
 };
 
 
@@ -356,7 +523,7 @@ exports.setActive = async (req, res) => {
 //   }
 // }
 
-if (!canManagePolicy(req.user, policy)){
+if (!await canManagePolicy(req.user, policy)){
   //  return res.sendStatus(404);
   return res.status(403).json({
    message: 'You are not allowed to manage this policy'
@@ -413,7 +580,9 @@ if (!canManagePolicy(req.user, policy)){
     res.json({ data: policy });
 
   } catch (err) {
-    res.status(400).json({ message: err.message });
+    res.status(400).json({ message: 
+      'Failed to set attendance policy active status,Bad request'
+     });
   }
 };
 
@@ -435,7 +604,7 @@ exports.deletePolicy = async (req, res) => {
     //     });
     //   }
     // }
-if (!canManagePolicy(req.user, policy)){
+if (!await canManagePolicy(req.user, policy)){
   //  return res.sendStatus(404);
   return res.status(403).json({
    message: 'You are not allowed to manage this policy'
@@ -448,11 +617,18 @@ if (!canManagePolicy(req.user, policy)){
 
     res.json({ success: true });
   } catch (err) {
-    res.status(400).json({ message: err.message });
+    res.status(400).json({ message: 
+      'Failed to delete attendance policy,Bad request' 
+     // err.message
+     });
   }
 };
 
 
+//=============================
+// no need 
+// بتاخد userId موجود فعلاً في الـ DB،
+//  بتجيب أول check-in النهارده وبتحدد الفرع منه، يعني للموظف الموجود فعلاً.
 
 exports.getUserEffectivePolicy = async (req, res) => {
   try {
@@ -506,9 +682,17 @@ if (!await scopeGuard.canAccessUser(
 
   } catch (err) {
     console.error(err);
-    res.status(500).json({ message: err.message });
+    res.status(500).json({ message: 
+      'Failed to get effective attendance policy,Internal server error'
+    //  err.message
+     });
   }
 };
+
+
+
+//===========================================
+
 exports.getUserBranchPolicies = async (req, res) => {
   try {
     const user = await User.findById(req.params.id)
@@ -574,9 +758,15 @@ if (!await scopeGuard.canAccessUser(
 
   } catch (err) {
     console.error(err);
-    res.status(500).json({ message: err.message });
+    res.status(500).json({ message: 
+      'Failed to get user branch policies,Internal server error'
+     });
   }
 };
+
+//=============================
+// بتجيب كل السياسات اللي ممكن تنطبق على user
+//موظف موجود — عايزة تعرف كل الـ policies المرتبطة بيه
 exports.getUserAssignedAttendancePolicies = async (req, res) => {
   try {
     const user = await User.findById(req.params.id)
@@ -685,7 +875,10 @@ if (!await scopeGuard.canAccessUser(
 
   } catch (err) {
     console.error(err);
-    res.status(500).json({ message: err.message });
+    res.status(500).json({ message:
+      'Failed to get user assigned attendance policies,Internal server error'
+     //  err.message
+       });
   }
 };
 
@@ -734,3 +927,22 @@ exports.getActivationHistory = async (req, res) => {
 };
 
 
+
+exports.resolvePolicy = async (req, res) => {
+  try {
+    const { userId, branchId, role } = req.query;
+
+    const policy = await getEffectiveAttendancePolicy({
+      userId: userId || null,
+      role: role || null,
+      // ✅ لو مفيش branchId → null → الـ helper هيتجاوز Branch scope
+      branchId: branchId || null,
+      date: new Date()
+    });
+
+    res.json({ data: policy });
+  } catch (err) {
+    console.error('RESOLVE POLICY ERROR:', err);
+    res.status(500).json({ message: 'Failed to resolve policy' });
+  }
+};

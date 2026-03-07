@@ -300,7 +300,8 @@ exports.checkIn = async (req, res) => {
   const now = new Date();
 
   // الحصول على userId بطريقة آمنة
-  const userId = req.user && (req.user.userId || req.user.id);
+  const userId = req.user &&req.user._id;
+  //  (req.user.userId || req.user.id);
 
   // placeholders (مجهّزين لاستخدام بعد الكوميت)
   const notifications = [];
@@ -641,7 +642,9 @@ exports.checkIn = async (req, res) => {
     }
 
     await Log.create({
-      userId: req.user ? (req.user.userId || req.user.id) : null,
+      userId: req.user ?
+      //  (req.user.userId || req.user.id) 
+       req.user._id: null,
       action: 'checkIn',
       ip: req.ip,
       status: 'error',
@@ -656,7 +659,8 @@ exports.checkIn = async (req, res) => {
 
 exports.checkOut = async (req, res) => {
   const { lat, lng, branchId, deviceInfo } = req.body;
-  const userId = req.user.userId || req.user.id;
+  const userId = req.user._id;
+  // req.user.userId || req.user.id;
   const ip = req.ip;
 
   try {
@@ -982,7 +986,8 @@ exports.checkOut = async (req, res) => {
 exports.recordAbsence = async (req, res) => {
   const { lat, lng, branchId, deviceInfo } = req.body;
   const requestedDays = Number(req.body.days) || 1;
-  const userId = req.user.userId || req.user.id;
+  const userId =req.user._id;
+  //  req.user.userId || req.user.id;
   const ip = req.ip;
 
   const session = await mongoose.startSession();
@@ -1041,7 +1046,8 @@ exports.recordAbsence = async (req, res) => {
           totalDays: paidDays,
           reason: 'Auto-applied absence (deducted from annual balance)',
           status: 'approved',
-          approvedBy: req.user.userId || req.user.id,
+          approvedBy: req.user._id,
+          // req.user.userId || req.user.id,
           approvedAt: new Date(),
           isPaid: true,
           metadata: { paidDays, unpaidDays: 0, autoApplied: true }
@@ -1077,7 +1083,8 @@ exports.recordAbsence = async (req, res) => {
           totalDays: daysReq,
           reason: 'Auto-applied mixed absence (part paid from annual balance, rest unpaid)',
           status: 'approved',
-          approvedBy: req.user.userId || req.user.id,
+          approvedBy:req.user._id,
+          //  req.user.userId || req.user.id,
           approvedAt: new Date(),
           isPaid: false,
           metadata: { paidDays, unpaidDays, autoApplied: true }
@@ -1158,7 +1165,9 @@ exports.recordAbsence = async (req, res) => {
   } catch (err) {
     console.error('Error recordAbsence transaction:', err);
     if (err.status) return res.status(err.status).json({ message: err.message });
-    await Log.create({ userId: req.user ? (req.user.userId || req.user.id) : null, action: 'recordAbsenceError', ip: req.ip, status: 'error', reason: err.message }).catch(()=>{});
+    await Log.create({ userId: req.user ? 
+      // (req.user.userId || req.user.id) 
+      req.user._id: null, action: 'recordAbsenceError', ip: req.ip, status: 'error', reason: err.message }).catch(()=>{});
     return res.status(500).json({ message: "فشل تسجيل الغياب", error: err.message });
   } finally {
     session.endSession();
@@ -1180,7 +1189,8 @@ exports.grantRemotePermission = async (req, res) => {
     user.remotePermissions.push({ 
       branchId, 
       date: new Date(date),
-      grantedBy: req.user.userId,
+      grantedBy: req.user._id,
+      // req.user.userId,
       reason: reason || 'إذن خاص من الإدارة'
     });
     await user.save();
@@ -1213,7 +1223,8 @@ exports.toggleEmergency = async (req, res) => {
       await branch.save();
       
       await Log.create({
-        userId: req.user.userId,
+        userId:req.user._id,
+        //  req.user.userId,
         action: 'emergencyModeToggle',
         branchId,
         status: 'success',
@@ -1226,7 +1237,8 @@ exports.toggleEmergency = async (req, res) => {
       await Branch.updateMany({}, { allowRemoteCheckin: allowRemote });
       
       await Log.create({
-        userId: req.user.userId,
+        userId:req.user._id,
+        //  req.user.userId,
         action: 'emergencyModeToggle',
         status: 'success',
         reason: `وضع الطوارئ ${allowRemote ? 'مفعل' : 'معطل'} لجميع الفروع`
@@ -1269,7 +1281,8 @@ exports.approveDevice = async (req, res) => {
 
     device.approved = approve;
     device.approvedAt = approve ? new Date() : null;
-    device.approvedBy = req.user.userId;
+    device.approvedBy = req.user._id;
+    // req.user.userId;
     await user.save();
 
     await Log.create({
@@ -1810,7 +1823,8 @@ if (Object.prototype.hasOwnProperty.call(updates, 'invalidationReason')) {
       attendance.earlyLeaveMinutes = Number(newEarly) || 0;
 
       // === مراجعة الأدمن ===
-      attendance.reviewedBy = req.user.userId || req.user.id;
+      attendance.reviewedBy = req.user._id;
+      // req.user.userId || req.user.id;
       attendance.reviewedAt = new Date();
       attendance.reviewRequired = false; // خلاص اتراجِع واتعدل
 
@@ -1859,7 +1873,8 @@ if (Object.prototype.hasOwnProperty.call(updates, 'invalidationReason')) {
       await Log.create(
         [
           {
-            userId: req.user.userId || req.user.id,
+            userId:req.user._id,
+            //  req.user.userId || req.user.id,
             action: 'adminEditAttendance',
             timestamp: new Date(),
             status: 'success',
@@ -1934,7 +1949,8 @@ exports.bulkGrantRemotePermission = async (req, res) => {
         u.remotePermissions.push({
           branchId: branchId || null,
           date: d,
-          grantedBy: req.user.userId,
+          grantedBy:req.user._id,
+          //  req.user.userId,
           grantedAt: new Date(),
           reason: reason || 'Granted by admin bulk'
         });
@@ -1945,7 +1961,8 @@ exports.bulkGrantRemotePermission = async (req, res) => {
 
     // log
     await Log.create({
-      userId: req.user.userId,
+      userId:req.user._id, 
+      // req.user.userId,
       action: 'grantRemotePermissionBulk',
       timestamp: new Date(),
       status: 'success',

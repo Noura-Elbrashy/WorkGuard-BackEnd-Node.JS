@@ -1,5 +1,5 @@
 // Guards = WRITE / ACTIONS
-
+//scopeGuard.js
 const User = require('../models/User');
 
 const isGlobalAdmin  = (admin) =>
@@ -35,7 +35,7 @@ async function canAccessUser(admin, userId){
    BRANCH ACCESS
 ========================= */
 
-function canAccessBranch(admin, branchId){
+async function canAccessBranch(admin, branchId){
 
   if (isGlobalAdmin(admin)) return true;
 
@@ -108,6 +108,34 @@ async function getScopedUserIds(admin){
   return users.map(u => u._id);
 }
 
+
+// function canModifyPermission(admin, permission){
+
+//  if (admin.adminScope?.type === 'GLOBAL'){
+//    return true;
+//  }
+
+//  if (!permission.branchId){
+//    return false;
+//  }
+
+//  return admin.adminScope.branches.includes(
+//    permission.branchId.toString()
+//  );
+// }
+
+function canModifyPermission(admin, permission) {
+  // السوبر أدمن يعدّل أي إذن
+  if (isGlobalAdmin(admin)) return true;
+
+  // استخرج الـ branchId بغض النظر عن اسم الحقل
+  const rawBranch = permission.branch ?? permission.branchId ?? null;
+
+  // إذن global (branchId = null) → branch admin ما يعدلوش
+  if (rawBranch === null || rawBranch === undefined) return false;
+
+  return allowedBranches(admin).includes(String(rawBranch));
+}
 module.exports = {
   isGlobalAdmin,
   canAccessUser,
@@ -116,4 +144,5 @@ module.exports = {
   canAccessAnyBranch,
   userWithinScope,
   getScopedUserIds,
+  canModifyPermission,
 };

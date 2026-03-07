@@ -1,6 +1,9 @@
+const mongoose = require('mongoose');
 const Branch = require("../models/Branch");
 const User = require("../models/User");
-const buildBranchScopeQuery = require('../security/buildBranchScopeQuery');
+// const buildBranchScopeQuery = require('../security/buildBranchScopeQuery');
+const { buildBranchScopeQuery } = require('../security/scopeQueryBuilder');
+
 const authorizeScopedResource = require('../security/authorizeScopedResource')
 
 //  create new branch
@@ -21,14 +24,19 @@ exports.createBranch = async (req, res) => {
 
     res.status(201).json(branch);
   } catch (err) {
-    res.status(500).json({ message: "Failed to create branch", error: err.message });
+    res.status(500).json({ message: "Failed to create branch"
+      // , error: err.message 
+    });
   }
 };
 
 // Fetch all branches
 exports.getBranches = async (req, res) => {
   try {
-     const query = buildBranchScopeQuery(req.user);
+     const query = 
+    //  buildBranchScopeQuery
+     buildBranchScopeQuery
+     (req.user);
 
  const branches = await Branch.find(query);
     res.json(branches);
@@ -80,7 +88,7 @@ if (!await authorizeScopedResource(req.user, branch)) {
   } catch (err) {
     res.status(500).json({
       message: "Update failed",
-      error: err.message
+     // error: err.message
     });
   }
     // const updated = await Branch.findByIdAndUpdate(id, updates, { new: true });
@@ -181,7 +189,8 @@ exports.deleteBranch = async (req, res) => {
 // };
 exports.mybranches = async (req, res) => {
   try {
-    const userId = req.user.id || req.user.userId;
+    const userId = req.user._id;
+    // req.user.id || req.user.userId;
 
     const user = await User.findById(userId).select('branches');
     if (!user) {
@@ -198,7 +207,7 @@ exports.mybranches = async (req, res) => {
     console.error('getMyBranches error:', err);
     res.status(500).json({
       message: 'Failed to load user branches',
-      error: err.message
+      //error: err.message
     });
   }
 };
@@ -243,6 +252,9 @@ exports.getUserBranches = async (req, res) => {
 
     const { userId } = req.params;
 
+if (!mongoose.Types.ObjectId.isValid(userId)) {
+  return res.status(400).json({ message: 'Invalid userId' });
+}
     const user = await User.findById(userId)
       .select('branches')
       .lean();
@@ -254,7 +266,9 @@ exports.getUserBranches = async (req, res) => {
     // 🔥 Authorization
     if (req.user.adminScope?.type !== 'GLOBAL') {
 
-      const allowed = req.user.adminScope.branches.map(String);
+      // const allowed = req.user.adminScope.branches.map(String);
+
+const allowed = (req.user.adminScope?.branches || []).map(String);
 
       const isInsideScope = user.branches.some(b =>
         allowed.includes(String(b))
@@ -274,16 +288,28 @@ exports.getUserBranches = async (req, res) => {
     res.json({ data: branches });
 
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(500).json({ message: 'Failed to load user branches'
+     // err.message
+     });
   }
 };
 
 
-exports.getBranchLookup = async (req, res) => { const query = buildBranchScopeQuery(req.user); const branches = 
+exports.getBranchLookup = async (req, res) => {
+    try {const query = 
+  // buildBranchScopeQuery
+  buildBranchScopeQuery
+  (req.user); 
+  
+  const branches = 
   await Branch.find(query)
    .select('_id name') 
    .sort({ name: 1 }) 
    .lean();
-    res.json({ data: branches }); };
+    res.json({ data: branches }); 
+  } catch (err) {
+    console.error('getBranchLookup error:', err);
+    res.status(500).json({ message: 'Failed to load branches' });}
+  };
 
 

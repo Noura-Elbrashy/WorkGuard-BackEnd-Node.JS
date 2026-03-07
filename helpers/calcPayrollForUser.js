@@ -884,24 +884,58 @@ row.nonWorkingReason =
     /* =========================
        ❌ Absence / Unpaid Leave
     ========================= */
-    if (decision === 'ABSENT_NO_PERMISSION' || decision === 'LEAVE_UNPAID') {
-      const dayRate =
-        snap?.absence?.deductSalary === true
-          ? snap.absence.dayRate ?? 1
-          : 0;
+    /* =========================
+   ❌ Absence / Unpaid Leave
+========================= */
+if (decision === 'ABSENT_NO_PERMISSION' || decision === 'LEAVE_UNPAID') {
+  
+  // ✅ GUARD: لو اليوم holiday أو غير يوم عمل → مش بنخصم
+  const isHolidayDay = holidaysMap.has(dayTs);
+  const weekdayName = currentDate.toLocaleString('en-US', { weekday: 'long' });
+  const hasWorkingDaysList = Array.isArray(user.workingDaysNames) && user.workingDaysNames.length > 0;
+  const isDayOff = hasWorkingDaysList && !user.workingDaysNames.includes(weekdayName);
 
-      const a = dailySalary * dayRate;
+  if (isHolidayDay || isDayOff) {
+    // نعامله كـ NON_WORKING_DAY - مفيش خصم
+    row.decisionType = 'NON_WORKING_DAY';
+    row.nonWorkingReason = isHolidayDay ? 'HOLIDAY' : 'WEEKLY_OFF';
+    dailyBreakdown.push(row);
+    continue;
+  }
 
-      absenceDeduction += a;
-      row.deductions.absence = Number(a.toFixed(2));
-      row.total = row.deductions.absence;
+  const dayRate = snap?.absence?.deductSalary === true
+    ? snap.absence.dayRate ?? 1
+    : 0;
 
-      if (decision === 'ABSENT_NO_PERMISSION') absences++;
-      if (decision === 'LEAVE_UNPAID') approvedUnpaidDays++;
+  const a = dailySalary * dayRate;
+  absenceDeduction += a;
+  row.deductions.absence = Number(a.toFixed(2));
+  row.total = row.deductions.absence;
 
-      dailyBreakdown.push(row);
-      continue;
-    }
+  if (decision === 'ABSENT_NO_PERMISSION') absences++;
+  if (decision === 'LEAVE_UNPAID') approvedUnpaidDays++;
+
+  dailyBreakdown.push(row);
+  continue;
+}
+    // if (decision === 'ABSENT_NO_PERMISSION' || decision === 'LEAVE_UNPAID') {
+    //   const dayRate =
+    //     snap?.absence?.deductSalary === true
+    //       ? snap.absence.dayRate ?? 1
+    //       : 0;
+
+    //   const a = dailySalary * dayRate;
+
+    //   absenceDeduction += a;
+    //   row.deductions.absence = Number(a.toFixed(2));
+    //   row.total = row.deductions.absence;
+
+    //   if (decision === 'ABSENT_NO_PERMISSION') absences++;
+    //   if (decision === 'LEAVE_UNPAID') approvedUnpaidDays++;
+
+    //   dailyBreakdown.push(row);
+    //   continue;
+    // }
 
     /* =========================
        ⛔ Paid Leave / Holiday

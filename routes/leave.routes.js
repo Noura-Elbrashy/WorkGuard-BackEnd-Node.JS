@@ -116,7 +116,8 @@ async function ownerOrAdmin(req, res, next) {
       return res.status(404).json({ message: 'Leave not found' });
     }
 
-    const uid = String(req.user.id || req.user.userId);
+    const uid = String(req.user._id);
+    // (req.user.id || req.user.userId);
     if (String(leave.user) === uid) return next();
 
     return res.status(403).json({ message: 'Forbidden' });
@@ -135,24 +136,14 @@ router.post('/', protect, leaveController.submitLeave);
 
 // My leaves (force userId)
 router.get('/my', protect, (req, res, next) => {
-  req.query.userId = req.user.id || req.user.userId;
+  req.query.userId =req.user._id;
+  //  req.user.id || req.user.userId;
   return leaveController.getLeaves(req, res, next);
 });
 
-router.get(
-  '/users/:userId/effective-policy',
-  protect,ownerOrAdmin, leaveController.getEffectiveLeavePolicyForUser
-);
-
-router.get(
-  '/users/:userId/leave-year',
-  protect,
-  leaveController.getUserLeaveYear
-);
 
 // All leaves (admin)
 router.get('/all', protect, adminOnly, adminScopeMiddleware,leaveController.getLeaves);
-
 
 router.get('/leaves/availability', protect, leaveController.getLeaveAvailability);
 
@@ -161,7 +152,20 @@ router.get(
   '/users/:userId/summary',
   protect,
   adminOnly,
+  adminScopeMiddleware,
   leaveController.getLeaveSummary
+);
+
+router.get(
+  '/users/:userId/effective-policy',
+  protect,ownerOrAdmin, leaveController.getEffectiveLeavePolicyForUser
+);
+
+
+router.get(
+  '/users/:userId/leave-year',
+  protect,
+  leaveController.getUserLeaveYear
 );
 
 // Leave breakdown (admin OR owner)
@@ -172,6 +176,12 @@ router.get(
   ownerOrAdmin,
   leaveController.getLeaveBreakdown
 );
+
+
+
+
+
+
 
 // Single leave
 router.get(

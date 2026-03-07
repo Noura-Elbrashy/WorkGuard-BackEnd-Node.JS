@@ -7,6 +7,7 @@ const Branch = require('../models/Branch');
 const UserLeaveYear= require('../models/UserLeaveYear')
 const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
 const getResponsibleAdmins = require('../helpers/getResponsibleAdmins');
+const scopeGuard                        = require('../security/scopeGuard');
 
 const Log = require('../models/Log');
 const getEffectiveLeaveSettings = require('../helpers/getEffectiveLeaveSettings');
@@ -100,7 +101,8 @@ function isoDate(d) {
 
 exports.submitLeave = async (req, res) => {
   try {
-    const userId = req.user.userId || req.user.id;
+    const userId = req.user._id;
+    // req.user.userId || req.user.id;
     const { leaveType, startDate, endDate, reason, branchId } = req.body;
 
     /* =========================
@@ -395,7 +397,9 @@ if (admins.length) {
     console.error('submitLeave error:', err);
 
     return res.status(500).json({
-      message: err.message || 'Failed to submit leave'
+      message: 
+      //err.message || 
+      'Failed to submit leave'
     });
   }
 };
@@ -416,6 +420,11 @@ exports.getEffectiveLeavePolicyForUser = async (req, res) => {
     const user = await User.findById(userId)
       .select('role branch')
       .lean();
+      
+//ObjectId validation
+      if (!mongoose.Types.ObjectId.isValid(userId)) {
+  return res.status(400).json({ message: 'Invalid userId' });
+}
 
     if (!user) {
       return res.status(404).json({
@@ -439,7 +448,9 @@ exports.getEffectiveLeavePolicyForUser = async (req, res) => {
   } catch (err) {
     console.error('getEffectiveLeavePolicyForUser error:', err);
     return res.status(500).json({
-      message: err.message || 'Failed to load effective leave policy'
+      message: 
+      //err.message
+        'Failed to load effective leave policy'
     });
   }
 };
@@ -447,6 +458,20 @@ exports.getEffectiveLeavePolicyForUser = async (req, res) => {
 exports.getUserLeaveYear = async (req, res) => {
   try {
     const { userId } = req.params;
+    //scope check
+    const isAdmin = req.user.role === 'admin';
+const isOwner = String(req.user._id) === String(userId);
+
+if (!isAdmin && !isOwner) {
+  return res.status(403).json({ message: 'Forbidden' });
+}
+
+if (isAdmin) {
+  const allowed = await scopeGuard.canAccessUser(req.user, userId);
+  if (!allowed) return res.status(403).json({ message: 'User outside your scope' });
+}
+
+
     const year =
       Number(req.query.year) || new Date().getFullYear();
 
@@ -517,7 +542,9 @@ exports.getUserLeaveYear = async (req, res) => {
   } catch (err) {
     console.error('getUserLeaveYear error:', err);
     return res.status(500).json({
-      message: err.message || 'Failed to load leave year'
+      message:
+      // err.message || 
+      'Failed to load leave year'
     });
   }
 };
@@ -543,7 +570,8 @@ exports.getLeaves = async (req, res) => {
 
     // 👤 Employee → يشوف طلباته بس
     if (req.user.role !== 'admin') {
-      query.user = req.user.id || req.user.userId;
+      query.user =req.user._id;
+      //  req.user.id || req.user.userId;
     }
 
     // 🟢 Admin
@@ -608,7 +636,7 @@ exports.getLeaves = async (req, res) => {
     console.error('getLeaves error:', err);
     return res.status(500).json({
       message: 'Failed to fetch leaves',
-      error: err.message
+     // error: err.message
     });
   }
 };
@@ -620,6 +648,22 @@ exports.getLeaveById = async (req, res) => {
      .populate('user decidedBy', 'name email')
       .lean();
 
+    //scope check
+
+      const isAdmin = req.user.role === 'admin';
+const isOwner = String(leave.user._id) === String(req.user._id);
+
+if (!isAdmin && !isOwner) {
+  return res.status(403).json({ message: 'Forbidden' });
+}
+
+// لو admin → scope check
+if (isAdmin) {
+  const allowed = await scopeGuard.canAccessUser(req.user, leave.user._id);
+  if (!allowed) return res.status(403).json({ message: 'User outside your scope' });
+}
+
+
     if (!leave) {
       return res.status(404).json({ message: 'Leave not found' });
     }
@@ -630,14 +674,15 @@ exports.getLeaveById = async (req, res) => {
     console.error('getLeaveById error:', err);
     return res.status(500).json({
       message: 'Failed to fetch leave',
-      error: err.message
+     // error: err.message
     });
   }
 };
 
 exports.getLeaveAvailability = async (req, res) => {
   try {
-    const userId = req.user.userId || req.user.id;
+    const userId =req.user._id;
+    //  req.user.userId || req.user.id;
     const year = Number(req.query.year) || new Date().getFullYear();
     const branchId = req.query.branchId;
 
@@ -684,7 +729,7 @@ exports.getLeaveAvailability = async (req, res) => {
   } catch (err) {
     return res.status(500).json({
       message: 'Failed to load leave availability',
-      error: err.message
+      //error: err.message
     });
   }
 };
@@ -881,7 +926,7 @@ exports.getLeaveBreakdown = async (req, res) => {
     console.error('getLeaveBreakdown error:', err);
     return res.status(500).json({
       message: 'Failed to get breakdown',
-      error: err.message
+      //error: err.message
     });
   }
 };
@@ -892,7 +937,8 @@ exports.approveLeave = async (req, res) => {
 
   try {
     const leaveId = req.params.id;
-    const actorId = req.user.userId || req.user.id;
+    const actorId = req.user._id;
+    // req.user.userId || req.user.id;
 
     /* =========================
        1️⃣ Load Leave
@@ -1206,7 +1252,9 @@ leave.metadata.effectiveDates = daysToApply.map(d => isoDate(d));
     await session.abortTransaction();
     session.endSession();
     return res.status(400).json({
-      message: err.message || 'Failed to approve leave'
+      message:
+      // err.message || 
+      'Failed to approve leave'
     });
   }
 };
@@ -1219,7 +1267,8 @@ exports.rejectLeave = async (req, res) => {
   try {
     const leaveId = req.params.id;
     const { rejectionReason } = req.body;
-    const actorId = req.user.userId || req.user.id;
+    const actorId =req.user._id;
+    //  req.user.userId || req.user.id;
     const actorRole = req.user.role;
     const isAdmin = actorRole === 'admin';
 
@@ -1340,7 +1389,9 @@ assertCanManageLeave(req, leave);
     session.endSession();
 
     return res.status(400).json({
-      message: err.message || 'Failed to reject leave'
+      message:
+      // err.message ||
+       'Failed to reject leave'
     });
   }
 };
@@ -1354,7 +1405,8 @@ exports.cancelLeave = async (req, res) => {
 
   try {
     const leaveId = req.params.id;
-    const actorId = req.user.userId || req.user.id;
+    const actorId = req.user._id;
+    // req.user.userId || req.user.id;
     const actorRole = req.user.role;
     const isAdmin = actorRole === 'admin';
 
@@ -1607,7 +1659,9 @@ $inc: {
     session.endSession();
 
     return res.status(400).json({
-      message: err.message || 'Failed to cancel leave'
+      message:
+      // err.message ||
+       'Failed to cancel leave'
     });
   }
 };
@@ -1615,7 +1669,20 @@ $inc: {
 
 exports.getLeaveSummary = async (req, res) => {
   try {
+    const userId = req.user._id;
     const targetUserId = req.params.userId;
+        //scope check
+const isAdmin = req.user.role === 'admin';
+const isOwner = String(req.user._id) === String(userId);
+
+if (!isAdmin && !isOwner) {
+  return res.status(403).json({ message: 'Forbidden' });
+}
+
+if (isAdmin) {
+  const allowed = await scopeGuard.canAccessUser(req.user, userId);
+  if (!allowed) return res.status(403).json({ message: 'User outside your scope' });
+}
     const year = Number(req.query.year) || new Date().getFullYear();
 
     const yearDoc = await UserLeaveYear.findOne({
@@ -1661,7 +1728,7 @@ exports.getLeaveSummary = async (req, res) => {
     console.error('getLeaveSummary error:', err);
     return res.status(500).json({
       message: 'Failed to load leave summary',
-      error: err.message
+     // error: err.message
     });
   }
 };

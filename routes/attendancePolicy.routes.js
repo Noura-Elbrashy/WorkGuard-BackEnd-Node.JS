@@ -4,19 +4,9 @@ const { protect, adminOnly } = require('../middleware/auth');
 const adminScopeMiddleware= require("../middleware/adminScope.middleware")
 router.use(protect, adminOnly,adminScopeMiddleware);
 
-router.get('/', controller.getPolicies);
-router.post('/',
-  // adminScopeMiddleware,
-    controller.createPolicy);
-router.put('/:id',
-  // adminScopeMiddleware,
-   controller.updatePolicy);
-router.put('/:id/active',
-  // adminScopeMiddleware, 
-  controller.setActive);
-router.delete('/:id',
-  // adminScopeMiddleware,
-   controller.deletePolicy);
+// ✅ Specific routes FIRST
+
+router.get('/resolve', protect, adminOnly, adminScopeMiddleware,controller.resolvePolicy);
 
 router.get(
   '/users/:id/effective-policy',
@@ -36,6 +26,23 @@ router.get(
   '/:id/activation-history',
   controller.getActivationHistory
 );
+
+// ✅ Generic routes AFTER
+
+router.get('/', controller.getPolicies);
+router.post('/',
+  // adminScopeMiddleware,
+    controller.createPolicy);
+
+router.put('/:id/active',
+  // adminScopeMiddleware, 
+  controller.setActive);
+  router.put('/:id',
+  // adminScopeMiddleware,
+   controller.updatePolicy);
+router.delete('/:id',
+  // adminScopeMiddleware,
+   controller.deletePolicy);
 
 
 

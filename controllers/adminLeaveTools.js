@@ -163,7 +163,9 @@ for (const day of summaries) {
 
     console.error('rebuildYearForUser error:', err);
     return res.status(500).json({
-      message: err.message || 'Failed to rebuild leave year'
+      message:
+      // err.message ||
+       'Failed to rebuild leave year'
     });
   }
 };

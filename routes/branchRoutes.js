@@ -39,15 +39,16 @@ const superAdminOnly = require("../middleware/superAdminOnly.middleware");
 /* =========================
    READ
 ========================= */
-
-// 🔥 دي أهم واحدة — Attendance بتستخدمها
-router.get("/", protect,adminOnly, getBranches);
+// User branches
+router.get("/mybranches", protect, mybranches);
 
 // Dropdowns
 router.get("/lookup", protect, adminOnly, getBranchLookup);
 
-// User branches
-router.get("/mybranches", protect, mybranches);
+// 🔥 دي أهم واحدة — Attendance بتستخدمها
+router.get("/", protect,adminOnly, getBranches);
+
+
 
 // Admin view user branches
 router.get("/user/:userId", protect, adminOnly, getUserBranches);

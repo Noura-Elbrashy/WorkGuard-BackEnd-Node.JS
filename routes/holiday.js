@@ -71,7 +71,7 @@ router.put(
   '/:id',
   protect,
   adminOnly,
-   adminScopeMiddleware, 
+  // adminScopeMiddleware, 
   holidayController.updateHoliday
 );
 
@@ -80,7 +80,7 @@ router.delete(
   '/:id',
   protect,
   adminOnly,
-   adminScopeMiddleware, 
+  //adminScopeMiddleware, 
   holidayController.deleteHoliday
 );
 
@@ -89,7 +89,7 @@ router.post(
   '/:id/activate',
   protect,
   adminOnly,
-   adminScopeMiddleware, 
+   //adminScopeMiddleware, 
   holidayController.activateHoliday
 );
 
@@ -98,7 +98,7 @@ router.post(
   '/:id/cancel',
   protect,
   adminOnly,
-   adminScopeMiddleware, 
+ //  adminScopeMiddleware, 
   holidayController.cancelHoliday
 );
 

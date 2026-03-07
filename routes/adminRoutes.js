@@ -35,6 +35,8 @@ const {
 } = require("../controllers/adminController");
 
 const { adminUpdateAttendance } = require("../controllers/attendanceController");
+
+
 const { protect, adminOnly } = require("../middleware/auth");
 const adminScopeMiddleware= require("../middleware/adminScope.middleware")
 const canCreateUser =require('../middleware/createUserPermission.middleware')
@@ -42,6 +44,14 @@ const  enforceScopedAccess =require('../middleware/enforceScopedAccess')
 
 // ===== Attendance =====
 router.get("/attendance", protect, adminOnly, adminScopeMiddleware, getAllAttendance);
+// ✅ لازم يكون موجود
+router.get(
+  "/attendance/day-details",
+  protect,
+  adminOnly,
+  adminScopeMiddleware,
+  getAttendanceDayDetails
+);
 router.get("/attendance/:id", protect, adminOnly, adminScopeMiddleware,
     // enforceScopedAccess,
      getAttendanceByUser);
@@ -51,7 +61,7 @@ router.get(
   "/attendance-summary",
   protect,
   adminOnly,
-  //  adminScopeMiddleware,
+    adminScopeMiddleware,
   getAttendanceSummary
 );
 router.get(
@@ -64,7 +74,8 @@ router.get(
 router.post('/attendance/manual', protect,adminOnly, adminScopeMiddleware, createManualAttendance)
 // ✅ تفاصيل يوم واحد (لما نفتح الصف)
 // router.get("/attendance/day-details", protect, getAttendanceDayDetails);
-router.put("/attendance/:id",protect,adminOnly, adminScopeMiddleware,adminUpdateAttendance );
+// router.put("/attendance/:id",protect,adminOnly, adminScopeMiddleware,adminUpdateAttendance );
+
 // ===== Payroll =====
 router.get("/total-salaries", protect, adminOnly, adminScopeMiddleware, getTotalSalaries);
 router.get("/yearly-salaries", protect, adminOnly, adminScopeMiddleware, getYearlySalaries);

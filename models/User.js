@@ -41,12 +41,17 @@ const userSchema = new mongoose.Schema({
     }
   ]
 },
-
-  employmentStatus: {
-  type: String,
-  enum: ['active', 'resigned', 'terminated', 'suspended'],
-  default: 'active'
-},
+departments: [
+  {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Department',
+  },
+],
+//   employmentStatus: {
+//   type: String,
+//   enum: ['active', 'resigned', 'terminated', 'suspended'],
+//   default: 'active'
+// },
 employmentHistory: [
   {
     startDate: {
@@ -208,7 +213,7 @@ leaveYear: {
       default: true
     },
 
-    // Security flags (ممتازة وسيبيها)
+    // Security flags 
     securityFlags: {
       suspiciousActivity: {
         type: Boolean,
@@ -223,40 +228,40 @@ leaveYear: {
   }
 ]
 ,
-  remotePermissions: [
-    {
-      branchId: {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: 'Branch',
-      },
-      date: Date,
+//   remotePermissions: [
+//     {
+//       branchId: {
+//         type: mongoose.Schema.Types.ObjectId,
+//         ref: 'Branch',
+//       },
+//       date: Date,
     
-      grantedBy: {
-        type: mongoose.Schema.Types.ObjectId,
-        ref: 'User'
-      },
-      grantedAt: {
-        type: Date,
-        default: Date.now
-      },
-      reason: String,
-      revoked: {
-  type: Boolean,
-  default: false
-},
-revokedAt: Date,
-revokedBy: {
-  type: mongoose.Schema.Types.ObjectId,
-  ref: 'User'
-},
-revokedReason: String
+//       grantedBy: {
+//         type: mongoose.Schema.Types.ObjectId,
+//         ref: 'User'
+//       },
+//       grantedAt: {
+//         type: Date,
+//         default: Date.now
+//       },
+//       reason: String,
+//       revoked: {
+//   type: Boolean,
+//   default: false
+// },
+// revokedAt: Date,
+// revokedBy: {
+//   type: mongoose.Schema.Types.ObjectId,
+//   ref: 'User'
+// },
+// revokedReason: String
 
-      // isActive: {
-      //   type: Boolean,
-      //   default: true
-      // }
-    },
-  ],
+//       // isActive: {
+//       //   type: Boolean,
+//       //   default: true
+//       // }
+//     },
+//   ],
 
 
 
@@ -325,6 +330,8 @@ biometricsLastVerifiedAt: Date,
 //index
 userSchema.index({ 'registeredDevices.approved': 1 });
 userSchema.index({ branches: 1 });
+userSchema.index({ departments: 1 });
+userSchema.index({ 'employmentHistory.status': 1 });
 
 userSchema.pre('save', async function (next) {
   if (!this.isModified('password')) return next();

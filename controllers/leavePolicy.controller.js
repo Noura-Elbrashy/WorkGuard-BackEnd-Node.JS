@@ -108,7 +108,9 @@ exports.getPolicies = async (req, res) => {
       }
     });
   } catch (err) {
-    return res.status(500).json({ message: err.message });
+    return res.status(500).json({ message:'Failed to fetch leave policies'
+     //  err.message
+       });
   }
 };
 
@@ -156,14 +158,18 @@ const policy = await LeaveSetting.create({
   effectiveFrom,
   effectiveTo: effectiveTo || null,
   note,
-  createdBy: req.user.id,
+  createdBy:req.user._id,
+  //  req.user.id,
   active: true
 });
 
 
     return res.status(201).json(policy);
   } catch (err) {
-    return res.status(500).json({ message: err.message });
+    return res.status(500).json({ message: 
+      // err.message || 
+      'Failed to create leave policy'
+     });
   }
 };
 
@@ -258,7 +264,10 @@ exports.updatePolicy = async (req, res) => {
     return res.json(policy);
 
   } catch (err) {
-    return res.status(500).json({ message: err.message });
+    return res.status(500).json({ message: 
+      
+      // err.message || 
+      'Failed to update leave policy' });
   }
 };
 
@@ -294,7 +303,10 @@ exports.setPolicyActive = async (req, res) => {
     });
 
   } catch (err) {
-    return res.status(500).json({ message: err.message });
+    return res.status(500).json({ message: 
+      // err.message ||
+       'Failed to toggle policy active status'
+     });
   }
 };
 
@@ -318,7 +330,10 @@ exports.deletePolicy = async (req, res) => {
 
     return res.json({ success: true });
   } catch (err) {
-    return res.status(500).json({ message: err.message });
+    return res.status(500).json({ message: 
+      // err.message
+      'Failed to delete leave policy'
+     });
   }
 };
 

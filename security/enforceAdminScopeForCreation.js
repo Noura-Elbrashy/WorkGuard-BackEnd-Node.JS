@@ -3,6 +3,10 @@
 const User = require('../models/User');
 
 module.exports = async function enforceAdminScopeForCreation(admin, payload) {
+  if (!admin.adminScope?.branches?.length) {
+  throw new Error('Admin scope not configured');
+}
+
 
   // GLOBAL admin → كله مسموح
   if (admin.adminScope?.type === 'GLOBAL') {
@@ -10,6 +14,8 @@ module.exports = async function enforceAdminScopeForCreation(admin, payload) {
   }
 
   const allowedBranches = admin.adminScope.branches.map(String);
+
+
 
   /* ❌ ممنوع Global */
   if (!payload.scope || payload.scope === 'global') {

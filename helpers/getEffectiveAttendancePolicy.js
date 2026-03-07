@@ -298,14 +298,22 @@ if (cached && Date.now() < cached.expiresAt) {
   // ================================
   // 🔍 Check if Multi-Branch Employee
   // ================================
-  const user = await User.findById(userId).lean();
-  if (!user) {
-    throw new Error(`User ${userId} not found for policy resolution`);
-  }
 
-  const isMultiBranch = 
-    Array.isArray(user.branches) && user.branches.length > 1;
+  
+  // const user = await User.findById(userId).lean();
+  // if (!user) {
+  //   throw new Error(`User ${userId} not found for policy resolution`);
+  // }
 
+  // const isMultiBranch = 
+  //   Array.isArray(user.branches) && user.branches.length > 1;
+
+const user = userId ? await User.findById(userId).lean() : null;
+
+// لو مفيش user — بنحدد isMultiBranch من عدد الـ branches المبعوتة
+const isMultiBranch = user
+  ? Array.isArray(user.branches) && user.branches.length > 1
+  : false; // في الـ Add form — بنعتبره single branch
   // ================================
   // 📋 Build Scope Conditions
   // ================================
@@ -325,7 +333,7 @@ if (cached && Date.now() < cached.expiresAt) {
   if (role) {
     scopeConditions.push({
       scope: 'role',
-      role // ✅ Uses role field directly (matches schema)
+      role:role // ✅ Uses role field directly (matches schema)
     });
   }
 
@@ -378,8 +386,8 @@ if (cached && Date.now() < cached.expiresAt) {
   });
 
   // Highest priority = last element
-  const winningPolicy = policies[policies.length - 1];
-
+  // const winningPolicy = policies[policies.length - 1];
+const winningPolicy = policies.at(-1)|| null;
   // ================================
   // 📊 Log Selection (Debugging)
   // ================================
@@ -435,6 +443,41 @@ if (cached && Date.now() < cached.expiresAt) {
     Object.assign(result.absence, winningPolicy.absence);
   }
 
+
+// ================================
+// 🎯 Resolve Scope Name
+//=================================
+  let scopeName = null;
+
+if (winningPolicy) {
+
+  if (winningPolicy.scope === 'branch' && winningPolicy.scopeId) {
+    const branch = await require('../models/Branch')
+      .findById(winningPolicy.scopeId)
+      .select('name')
+      .lean();
+
+    scopeName = branch?.name || null;
+  }
+
+  if (winningPolicy.scope === 'role') {
+    scopeName = winningPolicy.role;
+  }
+
+  if (winningPolicy.scope === 'user') {
+    const user = await User.findById(winningPolicy.scopeId)
+      .select('name')
+      .lean();
+
+    scopeName = user?.name || null;
+  }
+
+  if (winningPolicy.scope === 'global') {
+    scopeName = 'Global Policy';
+  }
+}
+
+
   // Metadata
   result.policyId = winningPolicy?._id || null;
   result.scope = winningPolicy?.scope || 'default';
@@ -444,7 +487,7 @@ result.role = winningPolicy?.role || null;
   result.version = winningPolicy?.version || 1;
   result.dailySalarySnapshot = null;
   result.capturedAt = new Date();
-
+result.scopeName = scopeName;
 
 // ================================
   policyCache.set(cacheKey, {

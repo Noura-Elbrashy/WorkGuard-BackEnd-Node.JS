@@ -341,6 +341,8 @@ router.get('/user/:id', protect, ensureHandler(getUserAttendance, 'getUserAttend
 router.get(
   '/day-details',
   protect,
+
+  adminScopeMiddleware,
   getAttendanceDayDetails
 );
 
@@ -388,8 +390,10 @@ router.get('/stats/:branchId', protect, adminOnly,  adminScopeMiddleware, async 
 
     res.json(result);
   } catch (error) {
-    console.error('خطأ في جلب الإحصائيات:', error);
-    res.status(500).json({ message: error.message });
+    console.error('Failed to fetch stats:', error);
+    res.status(500).json({ message:'Failed to fetch stats'
+       //error.message
+       });
   }
 });
 
@@ -414,7 +418,7 @@ router.get('/security-alerts', protect, adminOnly, async (req, res) => {
     res.json(alerts);
   } catch (error) {
     console.error('Error fetching security alerts:', error);
-    res.status(500).json({ message: error.message });
+    res.status(500).json({ message: 'Failed to fetch security alerts' });
   }
 });
 
@@ -432,7 +436,8 @@ router.patch('/security-alert/:logId', protect, adminOnly, async (req, res) => {
     log.followUpNotes = followUpNotes;
 
     if (followUpStatus === 'resolved') {
-      log.resolvedBy = req.user.userId;
+      log.resolvedBy =req.user._id;
+      //  req.user.userId;
       log.resolvedAt = new Date();
       log.requiresAttention = false;
     }
@@ -441,7 +446,7 @@ router.patch('/security-alert/:logId', protect, adminOnly, async (req, res) => {
     res.json({ message: 'تم تحديث حالة التنبيه بنجاح', log });
   } catch (error) {
     console.error('Error updating alert:', error);
-    res.status(500).json({ message: error.message });
+    res.status(500).json({ message: 'Failed to update alert status' });
   }
 });
 

@@ -55,7 +55,9 @@ const verifyAndRegisterDevice = async (user, deviceInfo, req) => {
       registeredAt: new Date(),
       lastUsed: new Date(),
       approvedAt: isFirstDevice ? new Date() : null,
-      approvedBy: isFirstDevice ? (req.user?.userId || req.user?.id) : null
+      approvedBy: isFirstDevice ?
+      // (req.user?.userId || req.user?.id) 
+      req.user?._id  : null
     };
 
     user.registeredDevices.push(newDevice);
@@ -125,7 +127,8 @@ exports.checkIn = async (req, res) => {
   const ip = req.ip;
   const now = new Date();
 
-  const userId = req.user && (req.user.userId || req.user.id);
+  const userId = req.user && req.user._id;
+  //  (req.user.userId || req.user.id);
 
   const notifications = [];
   let createdAttendance = null;
@@ -149,18 +152,31 @@ exports.checkIn = async (req, res) => {
 
     // 2) Fetch user with branches
     const user = await User.findById(userId).populate('branches');
+
+
     if (!user || !user.branches || user.branches.length === 0) {
       return res.status(400).json({ message: 'User not found or not linked to any branch' });
     }
-   if (user.employmentStatus !== 'active') {
-  return res.status(403).json({
-    message: 'Employee is no longer active'
-  });
-}
+//    if (user.employmentStatus !== 'active') {
+//   return res.status(403).json({
+//     message: 'Employee is no longer active'
+//   });
+// }
+
 if (!user.isActive) {
   return res.status(403).json({
     message: 'Account is not activated yet'
   });}
+
+const lastEmployment = user.employmentHistory?.at(-1);
+
+if (lastEmployment?.status !== 'active') {
+  return res.status(403).json({
+    message: 'Employee is no longer active'
+  });
+}
+
+
 
 
 // 🔐 Reject very low-accuracy locations (anti-spoofing)
@@ -556,14 +572,19 @@ if (createdAttendance) {
     }
 
     await Log.create({
-      userId: req.user ? (req.user.userId || req.user.id) : null,
+      userId: req.user ? 
+      // (req.user.userId || req.user.id) 
+      req.user._id
+      : null,
       action: 'checkIn',
       ip: req.ip,
       status: 'error',
       reason: err.message
     }).catch(() => {});
 
-    return res.status(500).json({ message: 'Check-in failed', error: err.message });
+    return res.status(500).json({ message: 'Check-in failed'
+      // , error: err.message
+     });
   } finally {
     try { await session.endSession(); } catch (e) {}
   }
@@ -573,7 +594,8 @@ if (createdAttendance) {
 exports.checkOut = async (req, res) => {
   const { lat, lng,accuracy = 0, branchId, deviceInfo, biometricVerified } = req.body;
 
-  const userId = req.user.userId || req.user.id;
+  const userId = req.user._id;
+  // req.user.userId || req.user.id;
   const ip = req.ip;
 
   try {
@@ -838,7 +860,9 @@ await recalculateDayForUser(
     if (err.status) {
       return res.status(err.status).json({ message: err.message });
     }
-    return res.status(500).json({ message: 'Check-out failed', error: err.message });
+    return res.status(500).json({ message: 'Check-out failed'
+      // , error: err.message
+     });
   }
 };
 
@@ -847,7 +871,8 @@ await recalculateDayForUser(
 
 exports.recordUnpaidAbsence = async (req, res) => {
   const { lat, lng, branchId, deviceInfo, biometricVerified } = req.body;
-  const userId = req.user.userId || req.user.id;
+  const userId =req.user._id;
+  //  req.user.userId || req.user.id;
   const ip = req.ip;
 
   const session = await mongoose.startSession();
@@ -959,8 +984,8 @@ exports.recordUnpaidAbsence = async (req, res) => {
       return res.status(err.status).json({ message: err.message });
     }
     return res.status(500).json({
-      message: 'Failed to record absence',
-      error: err.message
+      message: 'Failed to record absence'
+      //,error: err.message
     });
   } finally {
     session.endSession();
@@ -970,6 +995,8 @@ exports.recordUnpaidAbsence = async (req, res) => {
 
 
 //  Enable/Disable Emergency Mode (wifi/IP bypass)
+
+
 // exports.toggleEmergency = async (req, res) => {
 //   const { branchId, allowRemote } = req.body;
 
@@ -1034,6 +1061,8 @@ exports.recordUnpaidAbsence = async (req, res) => {
 //     res.status(500).json({ message: 'Failed to toggle emergency mode', error: err.message });
 //   }
 // };
+
+
 exports.toggleEmergency = async (req, res) => {
 
   const { branchId, allowRemote } = req.body;
@@ -1058,7 +1087,7 @@ exports.toggleEmergency = async (req, res) => {
 
     /* 🔐 BRANCH TOGGLE */
 
-    if (!scopeGuard.canAccessBranch(req.user, branchId)){
+    if (!await scopeGuard.canAccessBranch(req.user, branchId)){
       return res.status(403).json({
         message:'Branch outside your scope'
       });
@@ -1091,9 +1120,26 @@ exports.getUserAttendance = async (req, res) => {
   try {
     const userId = req.params.id;
     if (!userId) {
-      return res.status(400).json({ message: "userId مطلوب في البارامز" });
+     return res.status(400).json({ message: 'userId is required' });
+    }
+ // ✅ Scope Check
+    const isAdmin = req.user?.role === 'admin';
+    const isOwner = String(req.user._id) === String(userId);
+
+    if (!isOwner && !isAdmin) {
+      return res.status(403).json({ message: 'Not allowed' });
     }
 
+    // ✅ لو admin → تحقق من الـ scope
+    if (isAdmin) {
+      const allowed = await scopeGuard.canAccessUser(req.user, userId);
+      if (!allowed) {
+        return res.status(403).json({ message: 'User outside your scope' });
+      }
+    }
+
+
+    
     let {
       page = 1,
       limit = 20,
@@ -1209,7 +1255,9 @@ exports.getUserAttendance = async (req, res) => {
     });
   } catch (error) {
     console.error('Error in getUserAttendance:', error);
-    res.status(500).json({ message: error.message });
+    res.status(500).json({ message: 'Failed to fetch attendance records'
+      //  error.message
+       });
   }
 };
 
@@ -1222,11 +1270,15 @@ exports.getCurrentAttendanceByBranch = async (req, res) => {
     const { branchId } = req.params;
     
         if (req.scopeFilter?.branch) {
-  if (!req.scopeFilter.branch.$in.includes(branchId)) {
-    return res.status(403).json({
-      message: 'Branch outside your scope'
-    });
-  }
+  // if (!req.scopeFilter.branch.$in.includes(branchId)) {
+  //   return res.status(403).json({
+  //     message: 'Branch outside your scope'
+  //   });
+  // }
+
+  if (!await scopeGuard.canAccessBranch(req.user, branchId)) {
+  return res.status(403).json({ message: 'Branch outside your scope' });
+}
 }
     let { page = 1, limit = 10 } = req.query;
 
@@ -1298,11 +1350,15 @@ exports.getAttendanceReports = async (req, res) => {
 
 
     if (req.scopeFilter?.branch && branchId !== 'all') {
-  if (!req.scopeFilter.branch.$in.includes(branchId)) {
-    return res.status(403).json({
-      message: 'Branch outside your scope'
-    });
-  }
+  // if (!req.scopeFilter.branch.$in.includes(branchId)) {
+  //   return res.status(403).json({
+  //     message: 'Branch outside your scope'
+  //   });
+  // }
+  if (branchId !== 'all' && !await scopeGuard.canAccessBranch(req.user, branchId)) {
+  return res.status(403).json({ message: 'Branch outside your scope' });
+}
+
 }
 
     let query = {};
@@ -1333,7 +1389,9 @@ if (!req.query.includeInvalid) {
 
     res.json(records);
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(500).json({ message: 'Failed to fetch attendance reports'
+      // , error: error.message
+     });
   }
 };
 
@@ -1368,7 +1426,9 @@ exports.getSecurityLogs = async (req, res) => {
       totalLogs: total
     });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    res.status(500).json({ message: 'Failed to fetch security logs',
+      // error: error.message
+     });
   }
 };
 
@@ -1572,7 +1632,8 @@ if (!await scopeGuard.canAccessScopedResource(req.user, attendance)){
       await Log.create(
         [
           {
-            userId: req.user.userId || req.user.id,
+            userId:req.user._id,
+            //  req.user.userId || req.user.id,
             action: 'adminEditAttendance',
             status: 'success',
             metadata: {
@@ -1597,7 +1658,9 @@ if (!await scopeGuard.canAccessScopedResource(req.user, attendance)){
   } catch (err) {
     console.error('adminUpdateAttendance error:', err);
     return res.status(err.status || 500).json({
-      message: err.message || 'Failed to update attendance'
+      message:
+      //  err.message || 
+       'Failed to update attendance'
     });
   } finally {
     await session.endSession();
@@ -1609,6 +1672,11 @@ if (!await scopeGuard.canAccessScopedResource(req.user, attendance)){
 exports.getMonthlyAbsence = async (req, res) => {
   try {
     const { userId, year, month } = req.query;
+
+
+const allowed = await scopeGuard.canAccessUser(req.user, userId);
+
+if (!allowed) return res.status(403).json({ message: 'User outside your scope' });
 
     if (!userId || !year || !month) {
       return res.status(400).json({
@@ -1679,6 +1747,11 @@ exports.getYearlyAbsence = async (req, res) => {
   try {
     const { userId, year } = req.query;
 
+const allowed = await scopeGuard.canAccessUser(req.user, userId);
+
+if (!allowed) return res.status(403).json({ message: 'User outside your scope' });
+
+
     if (!userId || !year) {
       return res.status(400).json({
         message: 'userId and year are required'
@@ -1728,7 +1801,8 @@ const absentWithoutPermission = days.filter(
 };
 
 exports.overrideDayDecision = async (req, res) => {
-  const adminId = req.user.id;
+  const adminId = req.user._id;
+  // req.user.id;
   const { summaryId } = req.params;
   const { decision, reason } = req.body;
 
@@ -1782,7 +1856,7 @@ try {
 } catch (e) {
   return res.status(500).json({
     message: 'Decision saved but recalculation failed',
-    error: e.message
+    // error: e.message
   });
 }
 

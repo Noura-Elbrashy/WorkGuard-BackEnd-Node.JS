@@ -618,7 +618,7 @@ const bcrypt = require('bcryptjs');
 const User = require('../models/User');
 const crypto = require('crypto');
 const nodemailer = require('nodemailer');
-
+const user=require('../models/User');
 const Log = require('../models/Log');
 const { sendAlert } = require('../config/nodemailer');
 
@@ -655,6 +655,15 @@ exports.loginUser = async (req, res) => {
       console.log('Account not active for user:', email);
       return res.status(403).json({ success: false, message: 'Account is not activated. Please activate your account via the activation link sent to your email.' });
     }
+
+    const lastEmployment = user.employmentHistory?.at(-1);
+
+if (!lastEmployment || lastEmployment.status !== 'active') {
+  return res.status(403).json({
+    success: false,
+    message: 'Your employment is no longer active. Please contact administration.'
+  });
+}
 
     if (!user.password) {
       console.log('No password set for user:', email);
@@ -746,7 +755,7 @@ exports.registerUser = async (req, res) => {
     console.log('NODE_ENV:', process.env.NODE_ENV);
     console.log('FRONTEND_URL:', process.env.FRONTEND_URL);
     console.log('Base URL:', baseUrl);
-    console.log('Activation Token:', activationToken);
+    // console.log('Activation Token:', activationToken);
     console.log('Complete Activation URL:', activationUrl);
     console.log('Stored user data:', {
       email: user.email,
@@ -770,7 +779,7 @@ exports.registerUser = async (req, res) => {
           .button { display: inline-block; background-color: #4A90E2; color: white; padding: 12px 30px; text-decoration: none; border-radius: 5px; margin: 20px 0; }
           .footer { margin-top: 30px; padding-top: 20px; border-top: 1px solid #eee; font-size: 12px; color: #666; }
           .warning { background-color: #fff3cd; border: 1px solid #ffeaa7; padding: 10px; border-radius: 5px; margin: 20px 0; }
-          .debug { background-color: #f8f9fa; border: 1px solid #dee2e6; padding: 10px; border-radius: 5px; margin: 20px 0; font-family: monospace; font-size: 12px; }
+        
         </style>
       </head>
       <body>
@@ -784,13 +793,7 @@ exports.registerUser = async (req, res) => {
             <div style="text-align: center; margin: 30px 0;">
               <a href="${activationUrl}" class="button">Activate Account and Set Password</a>
             </div>
-            <div class="debug">
-              <strong>Debug Information:</strong><br>
-              Base URL: ${baseUrl}<br>
-              Token: ${activationToken}<br>
-              Complete URL: ${activationUrl}<br>
-              Environment: ${process.env.NODE_ENV || 'development'}
-            </div>
+         
             <div class="warning">
               <p><strong>Important Security Notice:</strong></p>
               <ul>
@@ -830,7 +833,7 @@ exports.registerUser = async (req, res) => {
           email: user.email,
           role: user.role,
           branches: user.branches,
-          activationUrl,
+          // activationUrl,
         },
       });
     } catch (emailError) {
@@ -840,7 +843,7 @@ exports.registerUser = async (req, res) => {
     }
   } catch (err) {
     console.error('Register error:', err);
-    res.status(500).json({ message: 'Failed to register', error: err.message });
+    res.status(500).json({ message: 'Failed to register' });
   }
 };
 
@@ -874,7 +877,7 @@ exports.resendActivation = async (req, res) => {
     console.log('NODE_ENV:', process.env.NODE_ENV);
     console.log('FRONTEND_URL:', process.env.FRONTEND_URL);
     console.log('Base URL:', baseUrl);
-    console.log('Activation Token:', activationToken);
+    // console.log('Activation Token:', activationToken);
     console.log('Complete Activation URL:', activationUrl);
     console.log('Stored user data:', {
       email: user.email,
@@ -898,7 +901,7 @@ exports.resendActivation = async (req, res) => {
           .button { display: inline-block; background-color: #4A90E2; color: white; padding: 12px 30px; text-decoration: none; border-radius: 5px; margin: 20px 0; }
           .footer { margin-top: 30px; padding-top: 20px; border-top: 1px solid #eee; font-size: 12px; color: #666; }
           .warning { background-color: #fff3cd; border: 1px solid #ffeaa7; padding: 10px; border-radius: 5px; margin: 20px 0; }
-          .debug { background-color: #f8f9fa; border: 1px solid #dee2e6; padding: 10px; border-radius: 5px; margin: 20px 0; font-family: monospace; font-size: 12px; }
+          
         </style>
       </head>
       <body>
@@ -946,19 +949,25 @@ exports.resendActivation = async (req, res) => {
     res.json({ message: 'New activation email sent successfully' });
   } catch (err) {
     console.error('Resend activation error:', err);
-    res.status(500).json({ message: 'Failed to resend activation email', error: err.message });
+    res.status(500).json({ message: 'Failed to resend activation email'});
   }
 };
 
 exports.getProfile = async (req, res) => {
   try {
-    const user = await User.findById(req.user.userId)
+    // const user = await User.findById(req.user.userId)
+    const user = await User.findById(req.user._id)
       .select('-password')
       .populate('branches');
 
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
+
+    // ✅ current employment
+    const currentEmployment = user.employmentHistory?.at(-1);
+    const employmentStatus = currentEmployment?.status || null;
+    const employmentStartDate = currentEmployment?.startDate || null;
 
     res.json({
       _id: user._id,
@@ -968,7 +977,7 @@ exports.getProfile = async (req, res) => {
 
       // ✅ Account and employment status
       isActive: user.isActive,
-      employmentStatus: user.employmentStatus,
+      employmentStatus,
       employmentStartDate: user.employmentStartDate,
 
       // ✅ Work schedule data
@@ -979,14 +988,15 @@ exports.getProfile = async (req, res) => {
 
       // ✅ Additional data
       branches: user.branches,
-      salary: user.salary, // Frontend already hides it if not admin
+      salary:req.user.role === 'admin' ? user.salary : undefined,
+      //  user.salary,
+        // Frontend already hides it if not admin
       feedback: user.feedback,
     });
   } catch (err) {
     console.error('Profile error:', err);
     res.status(500).json({
-      message: 'Failed to fetch profile',
-      error: err.message
+      message: 'Failed to fetch profile'
     });
   }
 };
@@ -1006,7 +1016,9 @@ exports.forgotPassword = async (req, res) => {
         reason: 'User not found',
         ip: req.ip,
       });
-      return res.status(404).json({ message: 'User not found' });
+      // return res.status(404).json({ message: 'User not found' });
+        return res.json({ message: 'If this email exists, a reset link has been sent' });
+
     }
     const resetToken = crypto.randomBytes(20).toString('hex');
     const hashedToken = crypto.createHash('sha256').update(resetToken).digest('hex');
@@ -1032,8 +1044,8 @@ exports.forgotPassword = async (req, res) => {
     console.log('NODE_ENV:', process.env.NODE_ENV);
     console.log('FRONTEND_URL:', process.env.FRONTEND_URL);
     console.log('Base URL:', baseUrl);
-    console.log('Reset Token (plain):', resetToken);
-    console.log('Hashed Token:', hashedToken);
+    // console.log('Reset Token (plain):', resetToken);
+    // console.log('Hashed Token:', hashedToken);
     console.log('Complete Reset URL:', resetUrl);
     console.log('========================');
 
@@ -1052,7 +1064,7 @@ exports.forgotPassword = async (req, res) => {
           .button { display: inline-block; background-color: #4A90E2; color: white; padding: 12px 30px; text-decoration: none; border-radius: 5px; margin: 20px 0; }
           .footer { margin-top: 30px; padding-top: 20px; border-top: 1px solid #eee; font-size: 12px; color: #666; }
           .warning { background-color: #fff3cd; border: 1px solid #ffeaa7; padding: 10px; border-radius: 5px; margin: 20px 0; }
-          .debug { background-color: #f8f9fa; border: 1px solid #dee2e6; padding: 10px; border-radius: 5px; margin: 20px 0; font-family: monospace; font-size: 12px; }
+       
         </style>
       </head>
       <body>
@@ -1068,13 +1080,6 @@ exports.forgotPassword = async (req, res) => {
               <a href="${resetUrl}" class="button">Reset Password</a>
             </div>
             
-            <div class="debug">
-              <strong>Debug Information:</strong><br>
-              Base URL: ${baseUrl}<br>
-              Token: ${resetToken}<br>
-              Complete URL: ${resetUrl}<br>
-              Environment: ${process.env.NODE_ENV || 'development'}
-            </div>
             
             <div class="warning">
               <p><strong>Important Security Notice:</strong></p>
@@ -1118,11 +1123,11 @@ exports.forgotPassword = async (req, res) => {
 
     res.json({
       message: 'Password reset email sent',
-      debugInfo: {
-        resetUrl,
-        token: resetToken,
-        baseUrl,
-      },
+      // debugInfo: {
+      //   resetUrl,
+      //   token: resetToken,
+      //   baseUrl,
+      // },
     });
   } catch (err) {
     console.error('Forgot password error:', err);
@@ -1133,7 +1138,7 @@ exports.forgotPassword = async (req, res) => {
       reason: err.message,
       ip: req.ip,
     });
-    res.status(500).json({ message: 'Failed to send reset email', error: err.message });
+    res.status(500).json({ message: 'Failed to send reset email'});
   }
 };
 
@@ -1173,6 +1178,13 @@ exports.resetPassword = async (req, res) => {
     if (!token || !password) {
       return res.status(400).json({ message: 'Token and password are required' });
     }
+
+    if (password.length < 8) {
+  return res.status(400).json({
+    message: 'Password must be at least 8 characters'
+  });
+}
+
     const hashedToken = crypto.createHash('sha256').update(token).digest('hex');
     console.log('Resetting password with token:', { plainToken: token, hashedToken });
 
@@ -1191,6 +1203,7 @@ exports.resetPassword = async (req, res) => {
       });
       return res.status(400).json({ message: 'Invalid or expired reset token' });
     }
+
 
     user.password = password; // Will be hashed by pre-save hook
     user.isActive = true;
@@ -1222,6 +1235,6 @@ exports.resetPassword = async (req, res) => {
       reason: err.message,
       ip: req.ip,
     });
-    res.status(500).json({ message: 'Failed to reset password', error: err.message });
+    res.status(500).json({ message: 'Failed to reset password'});
   }
 };

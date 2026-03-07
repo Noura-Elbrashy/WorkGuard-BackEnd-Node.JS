@@ -69,6 +69,26 @@ const LOG_ACTIONS = [
   'remotePermissionRevoked',
   'grantRemotePermission',
   'bulkGrantRemotePermission',
+  // Policy actions
+  'policyCreated',
+  'policyUpdated',
+  'policyDeleted',
+  'policyActivated',
+  'policyDeactivated',
+  // Holiday actions
+  'holidayCreated',
+  'holidayActivated',
+  'holidayCancelled',
+  'holidayDeleted',
+  'holidayUpdated',
+  'holidayPlanCreated',
+  'holidayPlanActivated',
+  'holidayPlanCancelled',
+  'holidayPlanDeleted',
+  // User management
+  'userCreated',
+  'userUpdated',
+  'userDeactivated',
 
   // System / Admin
   'systemAlert',

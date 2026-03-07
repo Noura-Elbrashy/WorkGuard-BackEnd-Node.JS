@@ -3660,6 +3660,11 @@ if (!isInsideEmployment) {
   finalDayStatus = 'holiday';
   effectiveWorkingDay = false;
 
+} else if (!isWorkingDay) {
+  decisionType = 'NON_WORKING_DAY';
+  finalDayStatus = 'non_working_day';
+  effectiveWorkingDay = false;
+
 } else if (approvedLeave) {
   // leave على يوم عمل فقط
   decisionType =
@@ -3673,12 +3678,6 @@ if (!isInsideEmployment) {
       : 'leave_paid';
 
   effectiveWorkingDay = false;
-
-} else if (!isWorkingDay) {
-  decisionType = 'NON_WORKING_DAY';
-  finalDayStatus = 'non_working_day';
-  effectiveWorkingDay = false;
-
 
 
 

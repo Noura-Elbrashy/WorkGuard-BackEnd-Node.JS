@@ -7,6 +7,7 @@ const User = require('../models/User');
 const { checkHolidayOverlap } = require('../helpers/holidayOverlap');
 const HolidayPlan = require('../models/HolidayPlan');
 const normalizeDay = require('../helpers/normalizeDay');
+const isPastHoliday = require('../helpers/isPastHoliday');
 
 const authorizeScopedResource = require('../security/authorizeScopedResource')
 const enforceAdminScopeForCreation = require('../security/enforceAdminScopeForCreation');
@@ -28,7 +29,8 @@ exports.createHolidayPlan = async (req, res) => {
     const [plan] = await HolidayPlan.create([{
       name: planName,
       year,
-      createdBy: req.user.id
+      createdBy: req.user._id
+      // req.user.id
     }], { session });
 
     // 2️⃣ Validate & prepare holidays
@@ -93,7 +95,8 @@ if (h.scope === 'user') {
 
   status: 'draft',
   plan: plan._id,
-  createdBy: req.user.id
+  createdBy:req.user._id
+  //  req.user.id
 });
 
     }
@@ -204,7 +207,8 @@ const end   = normalizeDay(endDate || startDate);
     user: scope === 'user' ? user : null,
     plan: plan._id,
     status: 'draft',
-    createdBy: req.user.id
+    createdBy:req.user._id
+    // req.user.id
   });
 
   res.status(201).json({ holiday });
@@ -239,7 +243,8 @@ if (count === 0) {
     { plan: plan._id, status: 'draft' },
     {
       status: 'active',
-      activatedBy: req.user.id,
+      activatedBy: req.user._id,
+      // req.user.id,
       activatedAt: new Date()
     }
   );
@@ -372,7 +377,8 @@ exports.cancelHolidayPlan = async (req, res) => {
       h.status = 'cancelled';
       h.cancelFrom = from;
       h.cancelledAt = new Date();
-      h.cancelledBy = req.user.id;
+      h.cancelledBy = req.user._id;
+      //req.user.id;
       await h.save({ session });
     }
 
@@ -450,7 +456,7 @@ exports.getPlanHolidays = async (req, res) => {
     const { page = 1, limit = 20 } = req.query;
 
     const pageNum = Math.max(Number(page), 1);
-    const limitNum = Math.min(Number(limit), 100);
+    const limitNum = Math.min(Number(limit), 50);
 
     const [holidays, total] = await Promise.all([
       // Holiday.find({ plan: planId })
@@ -485,88 +491,188 @@ exports.getPlanHolidays = async (req, res) => {
   }
 };
 
-exports.createHoliday = async (req, res) => {
+// exports.createHoliday = async (req, res) => {
+//     const start = normalizeDay(startDate);
+//   const end   = normalizeDay(endDate || startDate);
+//   const today = normalizeDay(new Date());
+
+//   // 🔒 منع إنشاء holiday في الماضي
+//   if (end < today) {
+//     return res.status(400).json({ message: 'Cannot create a holiday in the past' });
+//   }
+
   
-  const { name, startDate, endDate, scope = 'global', branch, user } = req.body;
+//   const { name, startDate, endDate, scope = 'global', branch, user } = req.body;
 
-  if (!name || !startDate) {
-    return res.status(400).json({ message: 'Name and startDate are required' });
-  }
+//   if (!name || !startDate) {
+//     return res.status(400).json({ message: 'Name and startDate are required' });
+//   }
 
-  const start = normalizeDay(startDate);
-const end   = normalizeDay(endDate || startDate);
+// //   const start = normalizeDay(startDate);
+// // const end   = normalizeDay(endDate || startDate);
 
 
-  if (end < start) {
-    return res.status(400).json({ message: 'Invalid date range' });
-  }
- const hasOverlap = await checkHolidayOverlap({
-    startDate: start,
-    endDate: end,
-    scope,
-    branch,
-    user,
+//   if (end < start) {
+//     return res.status(400).json({ message: 'Invalid date range' });
+//   }
+//  const hasOverlap = await checkHolidayOverlap({
+//     startDate: start,
+//     endDate: end,
+//     scope,
+//     branch,
+//     user,
+//       context: 'single',
+//   mode: 'create'
+//   });
+
+//   if (hasOverlap) {
+//     return res.status(409).json({
+//        code: 'HOLIDAY_OVERLAP',
+//       message: 'Holiday overlaps with an existing one'
+//     });
+//   }
+
+//   if (scope === 'branch' && !branch) {
+//     return res.status(400).json({ message: 'Branch is required' });
+//   }
+
+//   if (scope === 'user' && !user) {
+//     return res.status(400).json({ message: 'User is required' });
+//   }
+
+//   const totalDays = calcDays(start, end);
+
+//   let branchToSave = null;
+
+// if (scope === 'user') {
+
+//   const userDoc = await User.findById(user)
+//     .select('branches')
+//     .lean();
+
+//   if (!userDoc || !userDoc.branches?.length) {
+//     return res.status(400).json({
+//       message: 'User has no branch assigned'
+//     });
+//   }
+
+//   // لو عنده اكتر من فرع ممكن تختاري primary
+//   branchToSave = userDoc.branches[0];
+// }
+
+//   const holiday = await Holiday.create({
+//     name,
+//     startDate: start,
+//     endDate: end,
+//     totalDays,
+//     scope,
+//     // branch: scope === 'branch' ? branch : null,
+//     branch:
+//   scope === 'branch'
+//     ? branch
+//     : scope === 'user'
+//       ? branchToSave
+//       : null,
+
+//     user: scope === 'user' ? user : null,
+//     status: 'draft',          // ⭐ مهم جدًا
+//     createdBy: req.user._id
+//     // req.user.id
+//   });
+
+//   res.status(201).json({ holiday });
+// };
+
+
+exports.createHoliday = async (req, res) => {
+  try {
+
+    const { name, startDate, endDate, scope = 'global', branch, user } = req.body;
+
+    if (!name || !startDate) {
+      return res.status(400).json({ message: 'Name and startDate are required' });
+    }
+
+    const start = normalizeDay(startDate);
+    const end   = normalizeDay(endDate || startDate);
+    const today = normalizeDay(new Date());
+
+    // 🔒 منع إنشاء holiday في الماضي
+    if (end < today) {
+      return res.status(400).json({ message: 'Cannot create a holiday in the past' });
+    }
+
+    if (end < start) {
+      return res.status(400).json({ message: 'Invalid date range' });
+    }
+
+    const hasOverlap = await checkHolidayOverlap({
+      startDate: start,
+      endDate: end,
+      scope,
+      branch,
+      user,
       context: 'single',
-  mode: 'create'
-  });
-
-  if (hasOverlap) {
-    return res.status(409).json({
-       code: 'HOLIDAY_OVERLAP',
-      message: 'Holiday overlaps with an existing one'
+      mode: 'create'
     });
-  }
 
-  if (scope === 'branch' && !branch) {
-    return res.status(400).json({ message: 'Branch is required' });
-  }
+    if (hasOverlap) {
+      return res.status(409).json({
+        code: 'HOLIDAY_OVERLAP',
+        message: 'Holiday overlaps with an existing one'
+      });
+    }
 
-  if (scope === 'user' && !user) {
-    return res.status(400).json({ message: 'User is required' });
-  }
+    if (scope === 'branch' && !branch) {
+      return res.status(400).json({ message: 'Branch is required' });
+    }
 
-  const totalDays = calcDays(start, end);
+    if (scope === 'user' && !user) {
+      return res.status(400).json({ message: 'User is required' });
+    }
 
-  let branchToSave = null;
+    const totalDays = calcDays(start, end);
 
-if (scope === 'user') {
+    let branchToSave = null;
 
-  const userDoc = await User.findById(user)
-    .select('branches')
-    .lean();
+    if (scope === 'user') {
+      const userDoc = await User.findById(user)
+        .select('branches')
+        .lean();
 
-  if (!userDoc || !userDoc.branches?.length) {
-    return res.status(400).json({
-      message: 'User has no branch assigned'
+      if (!userDoc || !userDoc.branches?.length) {
+        return res.status(400).json({
+          message: 'User has no branch assigned'
+        });
+      }
+
+      branchToSave = userDoc.branches[0];
+    }
+
+    const holiday = await Holiday.create({
+      name,
+      startDate: start,
+      endDate: end,
+      totalDays,
+      scope,
+      branch:
+        scope === 'branch'
+          ? branch
+          : scope === 'user'
+            ? branchToSave
+            : null,
+      user: scope === 'user' ? user : null,
+      status: 'draft',
+      createdBy: req.user._id
     });
+
+    res.status(201).json({ holiday });
+
+  } catch (err) {
+    console.error('Create holiday error:', err);
+    res.status(500).json({ message: 'Failed to create holiday' });
   }
-
-  // لو عنده اكتر من فرع ممكن تختاري primary
-  branchToSave = userDoc.branches[0];
-}
-
-  const holiday = await Holiday.create({
-    name,
-    startDate: start,
-    endDate: end,
-    totalDays,
-    scope,
-    // branch: scope === 'branch' ? branch : null,
-    branch:
-  scope === 'branch'
-    ? branch
-    : scope === 'user'
-      ? branchToSave
-      : null,
-
-    user: scope === 'user' ? user : null,
-    status: 'draft',          // ⭐ مهم جدًا
-    createdBy: req.user.id
-  });
-
-  res.status(201).json({ holiday });
 };
-
 
 //Get Holidays (للإدارة + الفرونت)
 
@@ -662,7 +768,7 @@ exports.getHolidays = async (req, res) => {
     const { year, branch, user, scope, status, page = 1, limit = 20 } = req.query;
 
     const pageNum = Math.max(Number(page), 1);
-    const limitNum = Math.min(Number(limit), 100);
+    const limitNum = Math.min(Number(limit), 50);
 
     // 🔥 SECURITY FIRST
     const query = buildAdminScopeQuery(req.user);
@@ -762,7 +868,11 @@ exports.updateHoliday = async (req, res) => {
   if (!holiday) {
     return res.status(404).json({ message: 'Holiday not found' });
   }
-
+ // 🔒 منع التعديل على holidays قديمة
+  if (isPastHoliday(holiday)) {
+    return res.status(400).json({ message: 'Cannot update a past holiday' });
+  }
+  
     if (!await authorizeScopedResource(req.user, holiday)) {
   return res.status(403).json({
     message: 'Not allowed to manage this holiday'
@@ -867,6 +977,11 @@ exports.deleteHoliday = async (req, res) => {
   
   if (!holiday) return res.status(404).json({ message: 'Not found' });
 
+ // 🔒 منع الحذف على holidays قديمة
+  if (isPastHoliday(holiday)) {
+    return res.status(400).json({ message: 'Cannot delete a past holiday' });
+  }
+
 
   if (!await authorizeScopedResource(req.user, holiday)) {
   return res.status(403).json({
@@ -888,6 +1003,10 @@ exports.cancelHoliday = async (req, res) => {
 
    if (!holiday) {
     return res.status(404).json({ message: 'Not found' });
+  }
+  // 🔒 منع الكنسل على holidays خلصت
+  if (isPastHoliday(holiday)) {
+    return res.status(400).json({ message: 'Cannot cancel a past holiday' });
   }
 
   if (!await authorizeScopedResource(req.user, holiday)) {
@@ -917,7 +1036,8 @@ exports.cancelHoliday = async (req, res) => {
     holiday.status = 'cancelled';
   }
 
-  holiday.cancelledBy = req.user.id;
+  holiday.cancelledBy = req.user._id;
+  // req.user.id;
   holiday.cancelledAt = new Date();
 
   await holiday.save();
@@ -938,6 +1058,10 @@ exports.activateHoliday = async (req, res) => {
 
     if (!holiday) return res.status(404).json({ message: 'Not found' });
 
+ // 🔒 منع التفعيل على holidays قديمة
+  if (isPastHoliday(holiday)) {
+    return res.status(400).json({ message: 'Cannot activate a past holiday' });
+  }
   if (!await authorizeScopedResource(req.user, holiday)) {
   return res.status(403).json({
     message: 'Not allowed to manage this holiday'
@@ -951,7 +1075,8 @@ exports.activateHoliday = async (req, res) => {
   }
 
   holiday.status = 'active';
-  holiday.activatedBy = req.user.id;
+  holiday.activatedBy = req.user._id
+  // req.user.id;
   holiday.activatedAt = new Date();
 
   await holiday.save();
@@ -960,35 +1085,75 @@ exports.activateHoliday = async (req, res) => {
   res.json({ message: 'Holiday activated', holiday });
 };
 
+
 exports.bulkCreateHolidays = async (req, res) => {
-
-
   try {
-    const { holidays } = req.body; // array of holiday objects
-    
+    const { holidays } = req.body;
+
+    if (!Array.isArray(holidays) || !holidays.length) {
+      return res.status(400).json({ message: 'Holidays array is required' });
+    }
+
+    // ✅ Whitelist الـ fields بس
     const created = await Holiday.insertMany(
       holidays.map(h => ({
-        ...h,
-        createdBy: req.user.id
+        name: h.name,
+        startDate: h.startDate,
+        endDate: h.endDate,
+        scope: h.scope || 'global',
+        branch: h.branch || null,
+        user: h.user || null,
+        status: 'draft',        // ✅ دايماً draft مش بياخدها من الـ body
+        createdBy: req.user._id // ✅ دايماً من الـ token
       })),
-      { ordered: false } // continue on duplicate errors
+      { ordered: false }
     );
 
-    res.status(201).json({ 
+    res.status(201).json({
       message: `${created.length} holidays created`,
-      holidays: created 
+      holidays: created
     });
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(500).json({ message: 'Failed to create holidays' }); // ✅ مش err.message
   }
 };
 
 
-const calcDays = (start, end) => {
-  const s = new Date(start);
-  const e = new Date(end);
-  s.setHours(0,0,0,0);
-  e.setHours(0,0,0,0);
+// exports.bulkCreateHolidays = async (req, res) => {
 
-  return Math.floor((e - s) / (1000 * 60 * 60 * 24)) + 1;
-};
+
+//   try {
+//     const { holidays } = req.body; // array of holiday objects
+    
+//      if (!Array.isArray(holidays) || !holidays.length) {
+//       return res.status(400).json({ message: 'Holidays array is required' });
+//     }
+
+
+//     const created = await Holiday.insertMany(
+//       holidays.map(h => ({
+//         ...h,
+//         createdBy:req.user._id
+//         //  req.user.id
+//       })),
+//       { ordered: false } // continue on duplicate errors
+//     );
+
+//     res.status(201).json({ 
+//       message: `${created.length} holidays created`,
+//       holidays: created 
+//     });
+//   } catch (err) {
+//     res.status(500).json({ message: err.message });
+//   }
+// };
+
+
+// const calcDays = (start, end) => {
+//   const s = new Date(start);
+//   const e = new Date(end);
+//   s.setHours(0,0,0,0);
+//   e.setHours(0,0,0,0);
+
+//   return Math.floor((e - s) / (1000 * 60 * 60 * 24)) + 1;
+// };

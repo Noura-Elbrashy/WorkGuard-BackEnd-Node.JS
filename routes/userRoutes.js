@@ -85,21 +85,54 @@ const { protect, adminOnly } = require('../middleware/auth');
 const adminScopeMiddleware = require("../middleware/adminScope.middleware")
 const canCreateUser =require('../middleware/createUserPermission.middleware')
 const enforceScopedAccess =require('../middleware/enforceScopedAccess')
+
+
+
 /* =====================
-   Auth / Activation
+   Auth / Activation (no protect)
 ===================== */
 router.post('/activate', activateAccount);
 router.post('/validate-token', validateToken);
-
-
-//===========biometrics requirement toggle
-router.put('/:id/biometrics/require', protect, adminOnly, adminScopeMiddleware,
-  // enforceScopedAccess,
-  toggleUserBiometricsRequirement);
-/* =====================
-   Devices
-===================== */
 router.post('/register-device', protect,registerDevice);
+
+
+/* =====================
+   Static/specific routes FIRST
+===================== */
+/* =====================
+   Current user
+===================== */
+router.get('/me', protect, getUserById);
+router.get(
+  '/attendance-summary',
+  protect,
+  getMyAttendanceSummary
+);
+// Weekly attendance for current user
+// - No future days
+// - No days outside employment
+// - dayStatus comes only from recalculateDayForUser
+
+router.get(
+  '/me/attendance-week',
+  protect,
+   getUserWeeklyAttendance
+);
+// 🔍 lightweight search for selects (HR safe)
+router.get('/lookup',protect,adminOnly,adminScopeMiddleware,searchUsers);
+
+router.get('/pending-devices', protect, adminOnly, adminScopeMiddleware,getPendingDevices);
+
+/* =====================
+   Users collection
+===================== */
+
+router.get('/', protect, adminOnly,adminScopeMiddleware, getAllUsers);
+router.post('/', protect, adminOnly,adminScopeMiddleware,canCreateUser, addUser);
+
+/* =====================
+   Device routes (specific before /:id)
+===================== */
 // ✅ approve device
 router.patch(
   '/:userId/devices/:deviceId/approve',
@@ -119,6 +152,8 @@ router.get(
   // enforceScopedAccess,
   getUserDevices
 );
+
+
 
 // ❌ remove device
 router.delete(
@@ -146,74 +181,6 @@ router.put(
   toggleUserDeviceStatus
 );
 
-
-router.get('/pending-devices', protect, adminOnly, adminScopeMiddleware,getPendingDevices);
-// router.put('/approve-device', protect, adminOnly, approveDevice);
-
-// router.put('/disable-device', protect, adminOnly, disableDevice);
-// router.delete('/reject-device', protect, adminOnly, rejectDevice);
-
-// router.post('/reject-device', protect, adminOnly, rejectDevice);
-
-
-/* =====================
-   Users collection
-===================== */
-// 🔍 lightweight search for selects (HR safe)
-router.get('/lookup',protect,adminOnly,adminScopeMiddleware,searchUsers);
-router.get('/', protect, adminOnly,adminScopeMiddleware, getAllUsers);
-router.post('/', protect, adminOnly,adminScopeMiddleware,canCreateUser, addUser);
-
-/* =====================
-   Current user
-===================== */
-router.get('/me', protect, getUserById);
-router.get(
-  '/attendance-summary',
-  protect,
-  getMyAttendanceSummary
-);
-// Weekly attendance for current user
-// - No future days
-// - No days outside employment
-// - dayStatus comes only from recalculateDayForUser
-
-router.get(
-  '/me/attendance-week',
-  protect,
-   getUserWeeklyAttendance
-);
-
-/* =====================
-   User lifecycle
-===================== */
-// router.patch('/:id/deactivate', protect, adminOnly, deactivateUser);
-// router.patch('/:id/rehire', protect, adminOnly, rehireUser);
-router.put(
-  '/:id/employment-status',
-  protect,
-  adminOnly,adminScopeMiddleware,
-  // enforceScopedAccess,
-  updateEmploymentStatus
-);
-
-
-router.delete('/:id', protect, adminOnly, adminScopeMiddleware,
-  // enforceScopedAccess,
-  deleteUser);
-
-/* =====================
-   User data
-===================== */
-
-router.get('/:id', protect, adminOnly,
-   adminScopeMiddleware,
-  //  enforceScopedAccess,
-    getUserById);
-router.put('/:id', protect, adminOnly, adminScopeMiddleware,
-  // enforceScopedAccess,
-  updateUser);
-
 /* =====================
    Feedback
 ===================== */
@@ -237,5 +204,60 @@ router.get('/:userId/reports/monthly', protect, adminOnly,adminScopeMiddleware,
   // enforceScopedAccess,
    getMonthlyReport);
 // ?year=2024&month=8
+
+
+/* =====================
+   Devices
+===================== */
+
+
+
+
+
+// router.put('/approve-device', protect, adminOnly, approveDevice);
+
+// router.put('/disable-device', protect, adminOnly, disableDevice);
+// router.delete('/reject-device', protect, adminOnly, rejectDevice);
+
+// router.post('/reject-device', protect, adminOnly, rejectDevice);
+
+
+
+
+
+/* =====================
+   User lifecycle
+===================== */
+// router.patch('/:id/deactivate', protect, adminOnly, deactivateUser);
+// router.patch('/:id/rehire', protect, adminOnly, rehireUser);
+router.put(
+  '/:id/employment-status',
+  protect,
+  adminOnly,adminScopeMiddleware,
+  // enforceScopedAccess,
+  updateEmploymentStatus
+);
+//===========biometrics requirement toggle
+router.put('/:id/biometrics/require', protect, adminOnly, adminScopeMiddleware,
+  // enforceScopedAccess,
+  toggleUserBiometricsRequirement);
+
+/* =====================
+   User data
+===================== */
+
+router.get('/:id', protect, adminOnly,
+   adminScopeMiddleware,
+  //  enforceScopedAccess,
+    getUserById);
+router.put('/:id', protect, adminOnly, adminScopeMiddleware,
+  // enforceScopedAccess,
+  updateUser);
+
+
+router.delete('/:id', protect, adminOnly, adminScopeMiddleware,
+  // enforceScopedAccess,
+  deleteUser);
+
 
 module.exports = router;

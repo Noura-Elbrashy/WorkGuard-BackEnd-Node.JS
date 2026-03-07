@@ -126,6 +126,12 @@ const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
 require("dotenv").config();
+// const mongoSanitize = require('express-mongo-sanitize');
+// const mongoSanitize = require('@exortek/express-mongo-sanitize');
+
+
+const helmet = require("helmet");
+const { apiLimiter } = require('./middleware/ratelimiter');
 
 const { startAgenda, stopAgenda } = require('./jobs/agenda');
 
@@ -143,9 +149,23 @@ const leavePolicyRoutes = require('./routes/leavePolicy.routes');
 const payrollRoutes = require('./routes/payroll.routes');
 const attendancePolicyRoutes = require('./routes/attendancePolicy.routes')
 const remotePermissionRouter = require('./routes/remotePermission.routes')
+const departmentRoutes = require('./routes/departmentRoutes');
+
 
 const app = express();
-
+// app.use(helmet());
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: "cross-origin" },
+      contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'"],
+      styleSrc: ["'self'"],
+      imgSrc: ["'self'", "data:"],
+    }}
+  })
+);
 /* =====================
    CORS
 ===================== */
@@ -159,7 +179,36 @@ app.use(cors({
   credentials: true
 }));
 
-app.use(express.json());
+app.use(express.json({ limit: "10kb" }));
+// app.use(mongoSanitize());
+// app.use(
+//   mongoSanitize({
+//     replaceWith: '~' 
+//   })
+// );
+// app.use(mongoSanitize());
+
+
+//sanitization middleware to prevent NoSQL
+app.use((req, res, next) => {
+  const sanitize = (obj) => {
+    if (!obj || typeof obj !== 'object') return;
+    for (const key of Object.keys(obj)) {
+      if (key.startsWith('$') || key.includes('.')) {
+        delete obj[key];
+      } else if (typeof obj[key] === 'object') {
+        sanitize(obj[key]);
+      }
+    }
+  };
+  sanitize(req.body);
+  sanitize(req.params);
+  next();
+});
+
+// Rate Limiting
+app.use('/api', apiLimiter);
+
 
 /* =====================
    Routes
@@ -180,7 +229,7 @@ leavePolicyRoutes
 app.use('/api/payroll', payrollRoutes);
 app.use('/api/attendance-policies', attendancePolicyRoutes);
 app.use('/api/permission',remotePermissionRouter)
-
+app.use('/api/departments', departmentRoutes);
 
 app.get("/", (req, res) => {
   res.send("Backend is running");
