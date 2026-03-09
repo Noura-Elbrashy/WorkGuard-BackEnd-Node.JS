@@ -150,7 +150,9 @@ const payrollRoutes = require('./routes/payroll.routes');
 const attendancePolicyRoutes = require('./routes/attendancePolicy.routes')
 const remotePermissionRouter = require('./routes/remotePermission.routes')
 const departmentRoutes = require('./routes/departmentRoutes');
-
+const overtimePolicy = require('./routes/overtimeBonus/overtimePolicy.routes');
+const overtimeEntryRoutes = require('./routes/overtimeBonus/overtimeEntry.routes');
+const bonusPolicyRoutes = require('./routes/overtimeBonus/bonusPolicy.routes');
 
 const app = express();
 // app.use(helmet());
@@ -230,6 +232,9 @@ app.use('/api/payroll', payrollRoutes);
 app.use('/api/attendance-policies', attendancePolicyRoutes);
 app.use('/api/permission',remotePermissionRouter)
 app.use('/api/departments', departmentRoutes);
+app.use('/api/overtime-policies', overtimePolicy);
+app.use('/api/overtime-entries', overtimeEntryRoutes);
+app.use('/api/bonus-policies', bonusPolicyRoutes);
 
 app.get("/", (req, res) => {
   res.send("Backend is running");

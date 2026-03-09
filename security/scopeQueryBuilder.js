@@ -1,4 +1,4 @@
-//scopeQueryBuilder.js
+//security/scopeQueryBuilder.js
 //فايل الREAD المونجو بيفلتر الاول وبيبعت الداتا المسموحه مش كل الداتا 
 // Builders = READ ONLY
 const mongoose = require('mongoose');

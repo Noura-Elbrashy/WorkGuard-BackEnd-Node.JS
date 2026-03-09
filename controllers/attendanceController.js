@@ -1315,7 +1315,15 @@ exports.getCurrentAttendanceByBranch = async (req, res) => {
 
     const [records, total] = await Promise.all([
       Attendance.find(query)
-        .populate('user', 'name email jobTitle')
+        // .populate('user', 'name email jobTitle')
+        .populate({
+  path: 'user',
+  select: 'name email departments',
+  populate: {
+    path: 'departments',
+    select: 'name'
+  }
+})
         .sort({ checkInTime: 1 })
         .skip(skip)
         .limit(limit),

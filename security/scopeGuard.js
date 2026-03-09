@@ -1,5 +1,6 @@
 // Guards = WRITE / ACTIONS
-//scopeGuard.js
+//security/scopeGuard.js
+//مسؤول عن التحقق من الوصول للـ resources.
 const User = require('../models/User');
 
 const isGlobalAdmin  = (admin) =>

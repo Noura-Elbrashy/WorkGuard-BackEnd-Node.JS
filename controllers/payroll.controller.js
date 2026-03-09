@@ -447,6 +447,79 @@ exports.previewPayroll = async (req, res) => {
   }
 };
 
+// exports.generatePayroll = async (req, res) => {
+//   try {
+//     const { userId, year, month } = req.body;
+
+//     if (!userId || !year || !month) {
+//       return res.status(400).json({ message: 'Missing parameters' });
+//     }
+
+//     // ✅ ObjectId validation
+//     if (!mongoose.Types.ObjectId.isValid(userId)) {
+//       return res.status(400).json({ message: 'Invalid userId' });
+//     }
+
+//     // ✅ Scope check
+//     const allowed = await scopeGuard.canAccessUser(req.user, userId);
+//     if (!allowed) {
+//       return res.status(403).json({ message: 'User outside your scope' });
+//     }
+
+//     const existing = await PayrollRun.findOne({
+//       user: userId,
+//       'period.year': year,
+//       'period.month': month
+//     });
+
+//     if (existing && existing.status === 'approved') {
+//       return res.status(400).json({ message: 'Payroll already approved and locked' });
+//     }
+
+//     const payroll = await calcPayrollForUser(userId, year, month);
+//     const enrichedPolicies = await enrichPoliciesWithBranchNames(payroll.audit.policies);
+
+//     if (existing) {
+//       existing.set({
+//         baseSalary: payroll.baseSalary,
+//         dailySalary: payroll.dailySalary,
+//         hourlySalary: payroll.hourlySalary,
+//         expectedWorkingDays: payroll.expectedWorkingDays,
+//         actualWorkingDays: payroll.actualWorkingDays,
+//         deductions: payroll.deductions,
+//         netSalary: payroll.netSalary,
+//         policyTimeline: enrichedPolicies,
+//         audit: { source: payroll.audit.source },
+//         regeneratedAt: new Date(),
+//         regeneratedBy: req.user._id
+//       });
+//       await existing.save();
+//       return res.json({ payrollRun: existing });
+//     }
+
+//     const run = await PayrollRun.create({
+//       user: userId,
+//       period: { year, month },
+//       baseSalary: payroll.baseSalary,
+//       dailySalary: payroll.dailySalary,
+//       hourlySalary: payroll.hourlySalary,
+//       expectedWorkingDays: payroll.expectedWorkingDays,
+//       actualWorkingDays: payroll.actualWorkingDays,
+//       deductions: payroll.deductions,
+//       netSalary: payroll.netSalary,
+//       policyTimeline: enrichedPolicies,
+//       audit: { source: payroll.audit.source },
+//       generatedAt: new Date(),
+//       generatedBy: req.user._id
+//     });
+
+//     res.status(201).json({ payrollRun: run });
+
+//   } catch (err) {
+//     res.status(500).json({ message: 'Failed to generate payroll' });
+//   }
+// };
+
 exports.generatePayroll = async (req, res) => {
   try {
     const { userId, year, month } = req.body;
@@ -455,12 +528,10 @@ exports.generatePayroll = async (req, res) => {
       return res.status(400).json({ message: 'Missing parameters' });
     }
 
-    // ✅ ObjectId validation
     if (!mongoose.Types.ObjectId.isValid(userId)) {
       return res.status(400).json({ message: 'Invalid userId' });
     }
 
-    // ✅ Scope check
     const allowed = await scopeGuard.canAccessUser(req.user, userId);
     if (!allowed) {
       return res.status(403).json({ message: 'User outside your scope' });
@@ -468,28 +539,43 @@ exports.generatePayroll = async (req, res) => {
 
     const existing = await PayrollRun.findOne({
       user: userId,
-      'period.year': year,
+      'period.year':  year,
       'period.month': month
     });
 
-    if (existing && existing.status === 'approved') {
-      return res.status(400).json({ message: 'Payroll already approved and locked' });
+    if (existing?.status === 'approved') {
+      return res.status(400).json({
+        message: 'Payroll already approved and locked'
+      });
     }
 
-    const payroll = await calcPayrollForUser(userId, year, month);
-    const enrichedPolicies = await enrichPoliciesWithBranchNames(payroll.audit.policies);
+    const payroll          = await calcPayrollForUser(userId, year, month);
+    const enrichedPolicies = await enrichPoliciesWithBranchNames(
+      payroll.audit.policies
+    );
+
+    // ✅ الداتا المشتركة بين create و update
+    const payrollData = {
+      baseSalary:          payroll.baseSalary,
+      dailySalary:         payroll.dailySalary,
+      hourlySalary:        payroll.hourlySalary,
+      expectedWorkingDays: payroll.expectedWorkingDays,
+      actualWorkingDays:   payroll.actualWorkingDays,
+      deductions:          payroll.deductions,
+
+      // ✅ جديد: overtime و bonus
+      overtime:            payroll.overtime,
+      bonus:               payroll.bonus,
+
+      netSalary:           payroll.netSalary,
+      details:             payroll.details,
+      policyTimeline:      enrichedPolicies,
+      audit:               { source: payroll.audit.source }
+    };
 
     if (existing) {
       existing.set({
-        baseSalary: payroll.baseSalary,
-        dailySalary: payroll.dailySalary,
-        hourlySalary: payroll.hourlySalary,
-        expectedWorkingDays: payroll.expectedWorkingDays,
-        actualWorkingDays: payroll.actualWorkingDays,
-        deductions: payroll.deductions,
-        netSalary: payroll.netSalary,
-        policyTimeline: enrichedPolicies,
-        audit: { source: payroll.audit.source },
+        ...payrollData,
         regeneratedAt: new Date(),
         regeneratedBy: req.user._id
       });
@@ -498,17 +584,9 @@ exports.generatePayroll = async (req, res) => {
     }
 
     const run = await PayrollRun.create({
-      user: userId,
-      period: { year, month },
-      baseSalary: payroll.baseSalary,
-      dailySalary: payroll.dailySalary,
-      hourlySalary: payroll.hourlySalary,
-      expectedWorkingDays: payroll.expectedWorkingDays,
-      actualWorkingDays: payroll.actualWorkingDays,
-      deductions: payroll.deductions,
-      netSalary: payroll.netSalary,
-      policyTimeline: enrichedPolicies,
-      audit: { source: payroll.audit.source },
+      user:        userId,
+      period:      { year, month },
+      ...payrollData,
       generatedAt: new Date(),
       generatedBy: req.user._id
     });
@@ -516,10 +594,10 @@ exports.generatePayroll = async (req, res) => {
     res.status(201).json({ payrollRun: run });
 
   } catch (err) {
+    console.error('[Payroll] generatePayroll error:', err);
     res.status(500).json({ message: 'Failed to generate payroll' });
   }
 };
-
 exports.approvePayroll = async (req, res) => {
   try {
     // ✅ ObjectId validation
@@ -622,6 +700,11 @@ exports.getPayrollRunById = async (req, res) => {
       .populate('user', 'name email branches')
       .populate('generatedBy', 'name')
       .populate('regeneratedBy', 'name')
+      .populate('user', 
+  'name email phone role adminScope branches departments ' +
+  'salary workStartTime workEndTime workingDaysNames workingHoursPerDay ' +
+  'requiredWorkingDays isNightShift employmentHistory employmentStartDate'
+)
       .populate('approvedBy', 'name');
 
     if (!run) {

@@ -1,3 +1,4 @@
+//security/enforceAdminScopeForCreation.js
 //  قبل الإنشاء
 
 const User = require('../models/User');
@@ -37,11 +38,13 @@ module.exports = async function enforceAdminScopeForCreation(admin, payload) {
   /* user holiday */
   if (payload.scope === 'user') {
 
-    if (!payload.user) {
-      throw new Error('User is required');
-    }
+    const userId = payload.user || payload.scopeId;
 
-    const userDoc = await User.findById(payload.user)
+if (!userId) {
+  throw new Error('User is required');
+}
+
+   const userDoc = await User.findById(userId)
       .select('branches')
       .lean();
 

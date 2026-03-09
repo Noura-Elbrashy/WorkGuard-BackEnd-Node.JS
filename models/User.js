@@ -228,40 +228,6 @@ leaveYear: {
   }
 ]
 ,
-//   remotePermissions: [
-//     {
-//       branchId: {
-//         type: mongoose.Schema.Types.ObjectId,
-//         ref: 'Branch',
-//       },
-//       date: Date,
-    
-//       grantedBy: {
-//         type: mongoose.Schema.Types.ObjectId,
-//         ref: 'User'
-//       },
-//       grantedAt: {
-//         type: Date,
-//         default: Date.now
-//       },
-//       reason: String,
-//       revoked: {
-//   type: Boolean,
-//   default: false
-// },
-// revokedAt: Date,
-// revokedBy: {
-//   type: mongoose.Schema.Types.ObjectId,
-//   ref: 'User'
-// },
-// revokedReason: String
-
-//       // isActive: {
-//       //   type: Boolean,
-//       //   default: true
-//       // }
-//     },
-//   ],
 
 
 

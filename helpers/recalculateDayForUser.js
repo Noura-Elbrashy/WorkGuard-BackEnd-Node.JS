@@ -3179,6 +3179,7 @@
 
 
 
+
 const mongoose = require('mongoose');
 const Attendance = require('../models/Attendance');
 const User = require('../models/User');
@@ -3194,14 +3195,23 @@ const Leave = require('../models/leave.model');
 const PayrollRun = require('../models/PayrollRun');
 
 const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
+const OvertimeEntry = require('../models/OvertimeEntry');
 const normalizeDay = require('./normalizeDay');
 
-const GLOBAL_TRANSIT_DEFAULT =
-  Number(process.env.TRANSIT_PAID_THRESHOLD_MINUTES || 60);
+
 const isHoliday = require('../helpers/isHoliday');
 
 
+const getEffectiveOvertimePolicy = require('../helpers/overtimeBonus/getEffectiveOvertimePolicy');
+const calcOvertimeAmount = require('../helpers/overtimeBonus/calcOvertimeAmount');
+const isNightTime = require('../helpers/overtimeBonus/isNightTime');
+
+const GLOBAL_TRANSIT_DEFAULT =
+  Number(process.env.TRANSIT_PAID_THRESHOLD_MINUTES || 60);
 //helper
+/* ==============================================
+   🔒 isPayrollLocked
+============================================== */
 async function isPayrollLocked(userId, date) {
   const year  = date.getFullYear();
   const month = date.getMonth() + 1;
@@ -3216,6 +3226,29 @@ async function isPayrollLocked(userId, date) {
   return !!run;
 }
 
+/* ==============================================
+   👔 getEmploymentPeriods
+============================================== */
+
+function getEmploymentPeriods(user) {
+  // 🔹 موظفين جدد (عندهم employmentHistory)
+  if (Array.isArray(user.employmentHistory) && user.employmentHistory.length) {
+    return user.employmentHistory
+      .filter(h => h.startDate)
+      .map(h => ({
+        start: new Date(h.startDate),
+        end: h.endDate ? new Date(h.endDate) : null,
+        status: h.status
+      }));
+  }
+
+  // 🔹 موظفين قدام (fallback)
+  return [{
+    start: new Date(user.createdAt),
+    end: user.employmentEndedAt ? new Date(user.employmentEndedAt) : null,
+    status: 'active'
+  }];
+}
 
 // ===============================
 /**
@@ -3264,8 +3297,13 @@ module.exports = async function recalculateDayForUser(userId, date, session = nu
 
   // ✅ نحدد بداية ونهاية اليوم (00:00 - 23:59)
   // const dayStart = new Date(targetDay);
+  
   const dayStart = normalizeDay(date);
   // dayStart.setHours(0, 0, 0, 0);
+
+
+
+  // 🔒 Payroll Lock
 
 const locked = await isPayrollLocked(userId, dayStart);
 
@@ -3274,7 +3312,7 @@ if (locked) {
 }
 
 
-
+// ⛔ Future day
   const today = new Date();
 today.setHours(0, 0, 0, 0);
 
@@ -3286,7 +3324,7 @@ if (dayStart > today) {
 }
 
 
-  // 🧑‍💼 نجيب بيانات المستخدم
+  // 🧑‍💼 User نجيب بيانات المستخدم
   const user = await User.findById(userId).session(session);
  
 if (!user) {
@@ -3296,7 +3334,7 @@ if (!user) {
   );
   return null;
 }
-
+// 🏖️ Approved Leave
 const approvedLeave = await Leave.findOne({
   user: userId,
   status: 'approved',
@@ -3305,6 +3343,7 @@ const approvedLeave = await Leave.findOne({
 }).session(session);
 
 
+  // 🔒 Admin Override: keep_leave
 
 //Leave,Holiday,Absence كلهم مالهمش كلمة بعد قرار الأدمن
 const existingSummary = await DailyAttendanceSummary.findOne({
@@ -3326,30 +3365,12 @@ if (
 // 🧑‍💼 Employment Period (SOURCE OF TRUTH)
 // ===============================
 
-function getEmploymentPeriods(user) {
-  // 🔹 موظفين جدد (عندهم employmentHistory)
-  if (Array.isArray(user.employmentHistory) && user.employmentHistory.length) {
-    return user.employmentHistory
-      .filter(h => h.startDate)
-      .map(h => ({
-        start: new Date(h.startDate),
-        end: h.endDate ? new Date(h.endDate) : null,
-        status: h.status
-      }));
-  }
-
-  // 🔹 موظفين قدام (fallback)
-  return [{
-    start: new Date(user.createdAt),
-    end: user.employmentEndedAt ? new Date(user.employmentEndedAt) : null,
-    status: 'active'
-  }];
-}
 
 
+  // ===============================
+  // 📅 Employment Period
+  // ===============================
     const employmentPeriods = getEmploymentPeriods(user);
-
-
 
 const dayTs = dayStart.getTime();
 
@@ -3387,7 +3408,10 @@ const isInsideEmployment = employmentPeriods.some(p => {
     : true;
 
 
-// =======================
+
+// ===============================
+  // 🏢 Branch
+  // ===============================
     const isMultiBranch =
   Array.isArray(user.branches) && user.branches.length > 1;
 
@@ -3398,11 +3422,18 @@ const isInsideEmployment = employmentPeriods.some(p => {
 
 // const holiday = await isHoliday(dayStart, user.branch);
 
+
+ // ===============================
+  // 🎌 Holiday
+  // ===============================
 const holiday = await isHoliday(
   dayStart, 
   effectiveBranchId,  
   userId              
 );
+// ===============================
+  // 📋 Attendance Records
+  // ===============================
   const dayEnd = new Date(dayStart);
 
   dayEnd.setHours(23, 59, 59, 999);
@@ -3422,7 +3453,7 @@ const dayAttendances = await Attendance.find({
 
 
     // =======================
-// 🟢 Step 2.1 – flags أساسية لليوم
+// 🟢 Basic Flags/ Step 2.1 – flags أساسية لليوم
 // =======================
 
 const hasCheckIn = dayAttendances.some(r => !!r.checkInTime);
@@ -3490,7 +3521,7 @@ let effectiveWorkingDay = false;
 
 // =======================
 
-  // 🕒 تجهيز حدود الشيفت (Start / End) مع دعم الشيفت الليلي
+  // 🕒Shift Boundaries/ تجهيز حدود الشيفت (Start / End) مع دعم الشيفت الليلي
   let shiftStart = null;
   let shiftEnd = null;
 
@@ -3516,8 +3547,10 @@ let effectiveWorkingDay = false;
 
 
 
-  
-    // 🕳️ هل في overlap فعلي مع الشيفت؟ (وليس فقط قبل بدايته)
+   // ===============================
+  // 🕳️ Overlap with Shift
+  //  هل في overlap فعلي مع الشيفت؟ (وليس فقط قبل بدايته)
+    // ===============================
   const overlapsShift = (rec) => {
     if (!shiftStart || !shiftEnd) return true; // لو مفيش تعريف شيفت، نعتبره عامل
     const inTime = new Date(rec.checkInTime);
@@ -3542,6 +3575,7 @@ for (const rec of dayAttendances) {
 
 
 //================================
+// ✅ Reset utility fields
 
   // ✅ أول حاجة: نصفر كل حاجات اليوتيلتي في كل سجلات اليوم
   for (const rec of dayAttendances) {
@@ -3555,7 +3589,9 @@ for (const rec of dayAttendances) {
   }
 
 
-
+ // ===============================
+  // ✅ Valid Working Records
+  // ===============================
   // 🧮 نحدد السجلات "الصـالحة" للحسابات:
   // - مش invalidated
   // - فيها checkOutTime (اللي مالوش انصراف = مش محسوب في الخصومات)
@@ -3628,8 +3664,9 @@ const attendancePolicy = await getEffectiveAttendancePolicy({
   date: dayStart
 });
 
-/////////////////////////////////////////
-//remote permission
+ // ===============================
+  // 🔑 Remote Permission
+  // ===============================
 const hasRemotePermission = user.remotePermissions?.some(p => {
   if (p.revoked) return false;
 
@@ -3693,14 +3730,13 @@ if (!isInsideEmployment) {
 }
 
 
-
-// 
+// workMode
 const workMode =
   validWorkingRecords.some(r => r.workMode === 'REMOTE')
     ? 'REMOTE'
     : 'ONSITE';
 
-// 🔴// ALL INVALID OVERRIDE
+// 🔴 ALL INVALID OVERRIDE
 if (
   allInvalid &&
   decisionType === 'WORKING_DAY' &&  !approvedLeave
@@ -3710,7 +3746,9 @@ if (
   effectiveWorkingDay = true;
 }
 
-// ABSENCE SNAPSHOT
+ // ===============================
+  // 📸 Absence Snapshot
+  // ===============================
 
 absenceSnapshot = null;
 
@@ -3800,8 +3838,10 @@ if (
 
 
 
-// =======================
 
+// ===============================
+  // ⏱️ Late / Early / Transit Calc
+  // ===============================
 
   // ========================
   // 1️⃣ حساب التأخير Late
@@ -3883,6 +3923,7 @@ if (
 
     }
   }
+  // 3️⃣ Early Arrival & Late Departure (للـ OT)
  earlyArrivalMinutes = 0;
  lateDepartureMinutes = 0;
 
@@ -3895,7 +3936,11 @@ decisionType == 'WORKING_DAY' &&
   validWorkingRecords.length
 ) {
   const firstRec = validWorkingRecords[0];
-  const lastRec = validWorkingRecords[validWorkingRecords.length - 1];
+  // const lastRec = validWorkingRecords[validWorkingRecords.length - 1];
+const lastRec = validWorkingRecords.reduce((acc, cur) => {
+  if (!acc) return cur;
+  return new Date(cur.checkOutTime) > new Date(acc.checkOutTime) ? cur : acc;
+}, null);
 
   // 🟢 حضر بدري
   if (firstRec.checkInTime) {
@@ -3925,7 +3970,7 @@ decisionType == 'WORKING_DAY' &&
   // let totalTransitDeductionMinutes = 0;
 
   // ===========================
-  // 3️⃣ حساب التنقل بين الفروع
+  // 4️⃣ Transit حساب التنقل بين الفروع
   // ===========================
   
 
@@ -4051,6 +4096,10 @@ const deductionMinutes = affectsPayroll
   }
 }
 
+  // ===============================
+  // ⏱️ First / Last Check
+  // ===============================
+
 // const firstCheckInTime = hasCheckIn
 //   ? dayAttendances
 //       .filter(r => r.checkInTime)
@@ -4080,7 +4129,9 @@ const lastCheckOutTime =
 //   effectiveWorkingDay = false;
 // }
 
-
+  // ===============================
+  // 🗒️ Admin Notes
+  // ===============================
 const hasConflict =
   (approvedLeave && hasAnyValidWork) ||
   (finalDayStatus === 'absent' && hasCheckIn);
@@ -4134,8 +4185,168 @@ console.log('🟡 CALC MINUTES', {
   // ===========================
 
   await Promise.all(dayAttendances.map((a) => a.save({ session })));
-  
+    // ===============================
+  // 🧮 Hourly Salary (للـ OT)
+  // ===============================
+  const baseSalary      = Number(user.salary || 0);
+  const expectedDays    = Number(user.requiredWorkingDays || 22);
+  const workingHoursPerDay = (() => {
+    if (user.workStartTime && user.workEndTime) {
+      const [sh, sm] = user.workStartTime.split(':').map(Number);
+      const [eh, em] = user.workEndTime.split(':').map(Number);
+      let start = sh * 60 + (sm || 0);
+      let end   = eh * 60 + (em || 0);
+      if (user.isNightShift && end <= start) end += 1440;
+      return Math.max(0, (end - start) / 60);
+    }
+    return Number(user.workingHoursPerDay || 8);
+  })();
 
+  const dailySalary  = expectedDays > 0 ? baseSalary / expectedDays : 0;
+  const hourlySalary = workingHoursPerDay > 0 ? dailySalary / workingHoursPerDay : 0;
+
+// ===============================
+// ⏱️ OVERTIME CALCULATION
+// ===============================
+const overtimePolicy = await getEffectiveOvertimePolicy({
+  userId,
+  role:         user.role,
+  departmentId: user.department || null,
+  branchId:     effectiveBranchId,
+  date:         dayStart
+});
+
+if (overtimePolicy) {
+  const overtimeEntries = [];
+
+  // ------------------------------------------
+    // 🌅 BEFORE_SHIFT → earlyArrivalMinutes
+    // ------------------------------------------
+  const bsRule = overtimePolicy.rules?.beforeShift;
+  if (
+    bsRule?.enabled &&
+    decisionType === 'WORKING_DAY' &&
+    earlyArrivalMinutes >= (bsRule.minMinutes || 0)
+  ) {
+    const capped = bsRule.maxMinutes
+      ? Math.min(earlyArrivalMinutes, bsRule.maxMinutes)
+      : earlyArrivalMinutes;
+
+    overtimeEntries.push({
+      type:             'BEFORE_SHIFT',
+      minutes:          earlyArrivalMinutes,
+      cappedMinutes:    capped,
+      rateType:         bsRule.rateType || 'multiplier',
+      multiplier:       bsRule.multiplier || 1.25,
+      fixedRatePerHour: bsRule.fixedRatePerHour || null
+    });
+  }
+
+    // ------------------------------------------
+    // 🌆🌙 AFTER_SHIFT → lateDepartureMinutes
+    // نهاري أو ليلي بناءً على وقت الانصراف الفعلي
+    // ------------------------------------------
+  if (
+    decisionType === 'WORKING_DAY' &&
+    lateDepartureMinutes > 0 &&
+    lastCheckOutTime
+  ) {
+    const isNight = isNightTime(lastCheckOutTime, overtimePolicy.nightShift);
+    const rule    = isNight
+      ? overtimePolicy.rules?.afterShiftNight
+      : overtimePolicy.rules?.afterShiftDay;
+
+    if (rule?.enabled && lateDepartureMinutes >= (rule.minMinutes || 0)) {
+      const capped = rule.maxMinutes
+        ? Math.min(lateDepartureMinutes, rule.maxMinutes)
+        : lateDepartureMinutes;
+
+      overtimeEntries.push({
+        type:             isNight ? 'AFTER_SHIFT_NIGHT' : 'AFTER_SHIFT_DAY',
+        minutes:          lateDepartureMinutes,
+        cappedMinutes:    capped,
+        rateType:         rule.rateType || 'multiplier',
+        multiplier:       rule.multiplier || 1.25,
+        fixedRatePerHour: rule.fixedRatePerHour || null
+      });
+    }
+  }
+
+   // ------------------------------------------
+    // 📅 WEEKLY_OFF / 🎌 HOLIDAY
+    // حضر في يوم مش يوم عمله
+    // ------------------------------------------
+  if (attendedWhileNotWorking && hasAnyValidWork && firstCheckInTime && lastCheckOutTime) {
+    const isHolidayDay = !!holiday;
+    const rule = isHolidayDay
+      ? overtimePolicy.rules?.holiday
+      : overtimePolicy.rules?.weeklyOff;
+
+    if (rule?.enabled) {
+      const workedMinutes = Math.floor(
+        (new Date(lastCheckOutTime) - new Date(firstCheckInTime)) / 60000
+      );
+      const capped = rule.maxHours
+        ? Math.min(workedMinutes, rule.maxHours * 60)
+        : workedMinutes;
+
+      overtimeEntries.push({
+        type:             isHolidayDay ? 'HOLIDAY' : 'WEEKLY_OFF',
+        minutes:          workedMinutes,
+        cappedMinutes:    capped,
+        rateType:         rule.rateType || 'multiplier',
+        multiplier:       rule.multiplier || 2.0,
+        fixedRatePerHour: rule.fixedRatePerHour || null
+      });
+    }
+  }
+
+  // 💾 Save OvertimeEntries/ امسح الـ auto القديمة واحفظ الجديدة
+  await OvertimeEntry.deleteMany(
+    { user: userId, date: dayStart, source: 'auto' },
+    { session }
+  );
+
+  for (const entry of overtimeEntries) {
+    const amount = calcOvertimeAmount(entry, hourlySalary);
+    await OvertimeEntry.create([{
+      ...entry,
+      user:           userId,
+      date:           dayStart,
+      source:         'auto',
+      hourlySalary:   Number(hourlySalary.toFixed(4)),
+      amount,
+      status:         'approved',
+      policySnapshot: {
+        policyId:   overtimePolicy._id,
+        name:       overtimePolicy.name,
+        scope:      overtimePolicy.scope,
+        scopeId:    overtimePolicy.scopeId || null,
+        nightShift: overtimePolicy.nightShift,
+        capturedAt: new Date()
+      },
+      createdAt: new Date(),
+      updatedAt: new Date()
+    }], { session });
+   }
+
+  // 
+  console.log('🟠 OVERTIME ENTRIES SAVED', {
+    date:    dayStart.toISOString().slice(0, 10),
+    count:   overtimeEntries.length,
+    entries: overtimeEntries.map(e => ({
+      type:   e.type,
+      mins:   e.cappedMinutes,
+      amount: calcOvertimeAmount(e, hourlySalary)
+    }))
+  });
+
+}
+ 
+
+  // ===============================
+  // 📦 calculatedData
+  // ===============================
 const nonWorkingReason = holiday
   ? 'HOLIDAY'
   : (!isWorkingDay ? 'WEEKLY_OFF' : null);
@@ -4233,7 +4444,9 @@ console.log(
   calculatedData.attendancePolicySnapshot
 );
 
-
+ // ===============================
+  // 💾 Save DailyAttendanceSummary
+  // ===============================
 await DailyAttendanceSummary.updateOne(
   {
     user: userId,

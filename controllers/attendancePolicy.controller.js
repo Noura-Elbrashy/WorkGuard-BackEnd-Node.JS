@@ -3,8 +3,8 @@ const User = require('../models/User');
 const Attendance = require('../models/Attendance');
 const scopeGuard =require('../security/scopeGuard');
 const buildPolicyScopeFilter =
- require('../security/Attendance-policyScopeFilter');
-const canManagePolicy = require('../security/Attendance-policyGuard')
+ require('../security/policyScopeFilter');
+const canManagePolicy = require('../security/policyGuard')
 
 // const getEffectiveAttendancePolicy = require('../helpers/getEffectiveAttendancePolicy');
 // const { clear: clearPolicyCache } =
@@ -239,102 +239,6 @@ if (payload.effectiveTo) {
   });
 }
 };
-
-// exports.createPolicy = async (req, res) => {
-//   try {
-//     const payload = { ...req.body };
-
-//     if (payload.scope === 'branch') {
-//       payload.scopeId = payload.branch;
-//       payload.scopeModel = 'Branch';
-//       delete payload.branch;
-//     }
-
-//     if (payload.scope === 'user') {
-//       payload.scopeId = payload.userId;
-//       payload.scopeModel = 'User';
-//       delete payload.userId;
-//     }
-// if (payload.scope === 'branch'){
-
-//    const allowed =
-//      await scopeGuard.canAccessBranch(
-//         req.user,
-//         payload.scopeId
-//      );
-
-//    if (!allowed){
-//       return res.status(403).json({
-//          message:'Branch outside your scope'
-//       });
-//    }
-// }
-
-// if (
-//    req.user.adminScope?.type !== 'GLOBAL' &&
-//    ['global','role'].includes(payload.scope)
-// ){
-//    return res.status(403).json({
-//       message:'Only global admin can create global or role policies'
-//    });
-// }
-
-// //   if (req.scopeFilter?.branch && payload.scope === 'branch') {
-// //   if (!req.scopeFilter.branch.$in.includes(String(payload.scopeId))) {
-// //     return res.status(403).json({
-// //       message: 'Branch outside your scope'
-// //     });
-// //   }
-// // }
-//    //  overlap ONLY if active
-
-//     if (payload.active === true) {
-//         await checkPolicyOverlap({
-//     scope: payload.scope,
-//     scopeId: payload.scopeId,
-//     role: payload.role,
-//     effectiveFrom: payload.effectiveFrom,
-//     effectiveTo: payload.effectiveTo
-//   });
-//       const deactivateQuery = {
-//         scope: payload.scope,
-//         active: true
-//       };
-
-//       if (payload.scope === 'branch') {
-//         deactivateQuery.scopeId = payload.scopeId;
-//       }
-
-//       if (payload.scope === 'role') {
-//         deactivateQuery.role = payload.role;
-//       }
-
-//       await AttendancePolicy.updateMany(
-//         deactivateQuery,
-//         { $set: { active: false } }
-//       );
-
-//     }
-
-
-
-//         // 💾 3. create
-//     const policy = await AttendancePolicy.create(payload);
-// policy.activationHistory.push({
-//   active: policy.active,
-//   changedAt: policy.effectiveFrom || new Date()
-// });
-// await policy.save();
-// // ================================
-// clearPolicyCache();
-
-//     res.status(201).json({ data: policy });
-
-//   } catch (err) {
-//     res.status(400).json({ message: err.message });
-//   }
-// };
-
 
 
 

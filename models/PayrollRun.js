@@ -45,7 +45,24 @@ const PayrollRunSchema = new mongoose.Schema({
   //   rates: Object,
   //   absence: Object
   // },
+// في PayrollRun model أضيفي الـ fields دول
 
+overtime: {
+  total: { type: Number, default: 0 },
+  breakdown: [{ type: mongoose.Schema.Types.Mixed }]
+},
+
+bonus: {
+  total: { type: Number, default: 0 },
+  breakdown: [{ type: mongoose.Schema.Types.Mixed }]
+},
+
+details: {
+  paidLeaveDays:      { type: Number, default: 0 },
+  approvedUnpaidDays: { type: Number, default: 0 },
+  absences:           { type: Number, default: 0 },
+  lateDeductionDays:  { type: Number, default: 0 }
+},
   /* =========================
      Meta
   ========================= */

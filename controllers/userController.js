@@ -331,7 +331,8 @@ exports.getUserById = async (req, res) => {
 
     const user = await User.findById(requestedId)
       .select('-password')
-      .populate('branches');
+      .populate('branches')
+      .populate('departments', 'name _id');
 
 //objectId validation before access
       if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
