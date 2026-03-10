@@ -71,6 +71,12 @@ employmentHistory: [
   }
 ]
 ,
+currentEmploymentStatus: {
+  type: String,
+  enum: ['active', 'resigned', 'terminated', 'suspended'],
+  default: 'active',
+  // index: true
+},
 employmentStartDate: {
   type: Date,
   default: null
@@ -296,9 +302,16 @@ biometricsLastVerifiedAt: Date,
 //index
 userSchema.index({ 'registeredDevices.approved': 1 });
 userSchema.index({ branches: 1 });
-userSchema.index({ departments: 1 });
-userSchema.index({ 'employmentHistory.status': 1 });
+userSchema.index({ name: 1 })
 
+userSchema.index({ departments: 1 });
+userSchema.index({ currentEmploymentStatus: 1 });
+userSchema.index({
+  currentEmploymentStatus: 1,
+  branches: 1
+});
+userSchema.index({ 'employmentHistory.status': 1 });
+userSchema.index({ createdAt: -1 });
 userSchema.pre('save', async function (next) {
   if (!this.isModified('password')) return next();
   const salt = await bcrypt.genSalt(10);

@@ -130,6 +130,10 @@ require("dotenv").config();
 // const mongoSanitize = require('@exortek/express-mongo-sanitize');
 
 
+// ✅ Redis
+const cache = require('./services/cacheService');
+
+
 const helmet = require("helmet");
 const { apiLimiter } = require('./middleware/ratelimiter');
 
@@ -145,6 +149,7 @@ const leaveRoutes = require('./routes/leave.routes');
 const testAgendaRoutes = require('./routes/testAgenda');
 const holidayRoutes = require('./routes/holiday');
 
+const deviceRoutes = require('./routes/deviceRoutes');
 const leavePolicyRoutes = require('./routes/leavePolicy.routes');
 const payrollRoutes = require('./routes/payroll.routes');
 const attendancePolicyRoutes = require('./routes/attendancePolicy.routes')
@@ -225,6 +230,7 @@ app.use('/api/leaves', leaveRoutes);
 app.use('/api/test', testAgendaRoutes);
 app.use('/api/holidays', holidayRoutes);
 
+app.use('/api/devices', deviceRoutes);
 app.use('/api/admin/leave-policies',
 leavePolicyRoutes
 );
@@ -257,6 +263,10 @@ async function gracefulShutdown(signal) {
     console.log('Stopping Agenda...');
     await stopAgenda();
 
+    // ✅ Redis disconnect 
+    await cache.disconnect();
+
+
     console.log('Closing MongoDB connection...');
     await mongoose.connection.close(false);
 
@@ -275,6 +285,8 @@ mongoose.connect(process.env.MONGO_URI)
   .then(async () => {
     console.log("MongoDB connected");
 
+       // ✅ Redis connect 
+    await cache.connect();
     await startAgenda();
     console.log("Agenda started");
 

@@ -189,7 +189,11 @@ DailyAttendanceSummarySchema.index({ date: -1 });
 DailyAttendanceSummarySchema.index({ user: 1, date: -1 });
 DailyAttendanceSummarySchema.index({ branch: 1, date: -1 });
 DailyAttendanceSummarySchema.index({ dayStatus: 1 });
-
+// في DailyAttendanceSummary model
+DailyAttendanceSummarySchema.index({ decisionType: 1, date: -1 });
+DailyAttendanceSummarySchema.index({ nonWorkingReason: 1 });
+DailyAttendanceSummarySchema.index({ branch: 1, decisionType: 1, date: -1 });
+DailyAttendanceSummarySchema.index({ user: 1, decisionType: 1, date: -1 });
 module.exports = mongoose.model(
   'DailyAttendanceSummary',
   DailyAttendanceSummarySchema

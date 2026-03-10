@@ -7,7 +7,8 @@ const {
   addExceptional,
   approveEntry,
   rejectEntry,
-  deleteEntry
+  deleteEntry,
+  getOvertimeStats
 } = require('../../controllers/overtimeBonus/overtimeEntry.controller');
 
 const { protect, adminOnly } = require('../../middleware/auth');
@@ -18,7 +19,14 @@ const adminScopeMiddleware = require('../../middleware/adminScope.middleware');
 
    Base: /api/overtime-entries
 ============================================== */
-
+// GET /api/overtime-entries/stats
+router.get(
+  '/stats',
+  protect,
+  adminOnly,
+  adminScopeMiddleware,
+  getOvertimeStats
+);
 // GET  /api/overtime-entries?userId=&type=&status=&dateFrom=&dateTo=
 router.get(
   '/',
@@ -27,6 +35,8 @@ router.get(
   adminScopeMiddleware,
   getEntries
 );
+
+
 
 // POST /api/overtime-entries/exceptional
 // ⚠️ قبل /:id عشان مش يتعامل معاه كـ id

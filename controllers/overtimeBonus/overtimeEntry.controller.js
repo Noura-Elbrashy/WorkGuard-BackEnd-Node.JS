@@ -923,3 +923,55 @@ message:'Failed to delete entry'
 }
 
 };
+
+exports.getOvertimeStats = async (req,res)=>{
+  try{
+
+    const scopedUsers = await scopeGuard.getScopedUserIds(req.user);
+
+    const match = {};
+
+    if(scopedUsers){
+      match.user = { $in: scopedUsers };
+    }
+
+    const stats = await OvertimeEntry.aggregate([
+
+      { $match: match },
+
+      {
+        $group:{
+          _id:"$type",
+          count:{ $sum:1 }
+        }
+      }
+
+    ]);
+
+    const result = {
+      total:0,
+      BEFORE_SHIFT:0,
+      AFTER_SHIFT_DAY:0,
+      AFTER_SHIFT_NIGHT:0,
+      WEEKLY_OFF:0,
+      HOLIDAY:0,
+      EXCEPTIONAL:0
+    };
+
+    stats.forEach(s=>{
+      result[s._id] = s.count;
+      result.total += s.count;
+    });
+
+    res.json(result);
+
+  }catch(err){
+
+    console.error(err);
+
+    res.status(500).json({
+      message:"Failed to fetch overtime stats"
+    });
+
+  }
+};

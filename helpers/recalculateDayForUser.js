@@ -3325,8 +3325,27 @@ if (dayStart > today) {
 
 
   // 🧑‍💼 User نجيب بيانات المستخدم
-  const user = await User.findById(userId).session(session);
+  // const user = await User.findById(userId).session(session);
  
+
+  //💼 User نجيب بيانات المستخدم-🏖️ Approved Leave-🔒 Admin Override: keep_leave
+  const [user, approvedLeave, existingSummary] = await Promise.all([
+  User.findById(userId).lean().session(session),
+
+  Leave.findOne({
+    user: userId,
+    status: 'approved',
+    startDate: { $lte: dayStart },
+    endDate: { $gte: dayStart }
+  }).lean().session(session),
+
+  DailyAttendanceSummary.findOne({
+    user: userId,
+    date: dayStart
+  }).lean().session(session)
+]);
+
+
 if (!user) {
   console.warn(
     '[recalculateDayForUser] user not found',
@@ -3335,21 +3354,21 @@ if (!user) {
   return null;
 }
 // 🏖️ Approved Leave
-const approvedLeave = await Leave.findOne({
-  user: userId,
-  status: 'approved',
-  startDate: { $lte: dayStart },
-  endDate: { $gte: dayStart }
-}).session(session);
+// const approvedLeave = await Leave.findOne({
+//   user: userId,
+//   status: 'approved',
+//   startDate: { $lte: dayStart },
+//   endDate: { $gte: dayStart }
+// }).session(session);
 
 
   // 🔒 Admin Override: keep_leave
 
 //Leave,Holiday,Absence كلهم مالهمش كلمة بعد قرار الأدمن
-const existingSummary = await DailyAttendanceSummary.findOne({
-  user: userId,
-  date: dayStart
-}).session(session);
+// const existingSummary = await DailyAttendanceSummary.findOne({
+//   user: userId,
+//   date: dayStart
+// }).session(session);
 
 if (
   existingSummary?.adminOverride?.applied &&
@@ -3990,7 +4009,8 @@ const lastRec = validWorkingRecords.reduce((acc, cur) => {
     )
   ];
 
-  const branches = await Branch.find({ _id: { $in: branchIds } }).session(session);
+  const branches = await Branch.find({ _id: { $in: branchIds } }).lean()
+.session(session);
   const branchMap = new Map();
   for (const b of branches) {
     branchMap.set(String(b._id), b);
@@ -4342,7 +4362,10 @@ if (overtimePolicy) {
   });
 
 }
- 
+
+//
+ const hasAnyInvalidRecord = dayAttendances.some(r => r.invalidated === true);
+
 
   // ===============================
   // 📦 calculatedData
@@ -4406,6 +4429,7 @@ absenceSnapshot
     earlyArrivalMinutes,
   lateDepartureMinutes,
 allInvalid,
+hasInvalidRecords: hasAnyInvalidRecord,
   dayStatus: finalDayStatus,
     attendedWhileNotWorking,
   attendanceInfo: attendedWhileNotWorking

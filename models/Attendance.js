@@ -94,7 +94,7 @@ attendanceSchema.index({ checkInTime: -1 });
 attendanceSchema.index({ dayStatus: 1 });
 attendanceSchema.index({ deviceFingerprint: 1 });
 attendanceSchema.index({ deviceId: 1 });
-
+attendanceSchema.index({ invalidated: 1 })
 attendanceSchema.index({ user: 1, checkInTime: 1 });
 attendanceSchema.index({ branch: 1, checkInTime: 1 });
 attendanceSchema.index({ createdAt: 1 });

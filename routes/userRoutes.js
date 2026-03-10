@@ -93,7 +93,7 @@ const enforceScopedAccess =require('../middleware/enforceScopedAccess')
 ===================== */
 router.post('/activate', activateAccount);
 router.post('/validate-token', validateToken);
-router.post('/register-device', protect,registerDevice);
+// router.post('/register-device', protect,registerDevice);
 
 
 /* =====================
@@ -121,7 +121,7 @@ router.get(
 // 🔍 lightweight search for selects (HR safe)
 router.get('/lookup',protect,adminOnly,adminScopeMiddleware,searchUsers);
 
-router.get('/pending-devices', protect, adminOnly, adminScopeMiddleware,getPendingDevices);
+// router.get('/pending-devices', protect, adminOnly, adminScopeMiddleware,getPendingDevices);
 
 /* =====================
    Users collection
@@ -130,56 +130,56 @@ router.get('/pending-devices', protect, adminOnly, adminScopeMiddleware,getPendi
 router.get('/', protect, adminOnly,adminScopeMiddleware, getAllUsers);
 router.post('/', protect, adminOnly,adminScopeMiddleware,canCreateUser, addUser);
 
-/* =====================
-   Device routes (specific before /:id)
-===================== */
-// ✅ approve device
-router.patch(
-  '/:userId/devices/:deviceId/approve',
-  protect,
-  adminOnly,
-   adminScopeMiddleware,
-  //  enforceScopedAccess,
-  approveUserDevice
-);
-
-// 📱 get all devices for user
-router.get(
-  '/:userId/devices',
-  protect,
-  adminOnly,
-  adminScopeMiddleware,
-  // enforceScopedAccess,
-  getUserDevices
-);
-
-
-
-// ❌ remove device
-router.delete(
-  '/:userId/devices/:deviceId',
-  protect,
-  adminOnly,
-  adminScopeMiddleware,
-  // enforceScopedAccess,
-  removeUserDevice
-);
-
-// 🔄 enable / disable device
+// /* =====================
+//    Device routes (specific before /:id)
+// ===================== */
+// // ✅ approve device
 // router.patch(
+//   '/:userId/devices/:deviceId/approve',
+//   protect,
+//   adminOnly,
+//    adminScopeMiddleware,
+//   //  enforceScopedAccess,
+//   approveUserDevice
+// );
+
+// // 📱 get all devices for user
+// router.get(
+//   '/:userId/devices',
+//   protect,
+//   adminOnly,
+//   adminScopeMiddleware,
+//   // enforceScopedAccess,
+//   getUserDevices
+// );
+
+
+
+// // ❌ remove device
+// router.delete(
 //   '/:userId/devices/:deviceId',
 //   protect,
 //   adminOnly,
+//   adminScopeMiddleware,
+//   // enforceScopedAccess,
+//   removeUserDevice
+// );
+
+// // 🔄 enable / disable device
+// // router.patch(
+// //   '/:userId/devices/:deviceId',
+// //   protect,
+// //   adminOnly,
+// //   toggleUserDeviceStatus
+// // );
+// router.put(
+//   '/:userId/devices/:deviceId',
+//   protect,
+//   adminOnly,
+//   adminScopeMiddleware,
+//   // enforceScopedAccess,
 //   toggleUserDeviceStatus
 // );
-router.put(
-  '/:userId/devices/:deviceId',
-  protect,
-  adminOnly,
-  adminScopeMiddleware,
-  // enforceScopedAccess,
-  toggleUserDeviceStatus
-);
 
 /* =====================
    Feedback
