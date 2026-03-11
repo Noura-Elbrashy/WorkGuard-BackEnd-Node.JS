@@ -1057,7 +1057,18 @@ if (leave.leaveType === 'unpaid') {
   }
 }
 
+    // const availablePaid =
+    //   leave.leaveType === 'annual'
+    //     ? yearDoc.annual.total - yearDoc.annual.usedPaid
+    //     : yearDoc.sick.total - yearDoc.sick.usedPaid;
 
+    // const paidDays = Math.min(availablePaid, daysToApply.length);
+    // const unpaidDays = daysToApply.length - paidDays;
+
+    
+    // if (unpaidDays > 0 && settings?.unpaidAllowed === false) {
+    //   throw new Error('Unpaid leave is not allowed by policy');
+    // }
 
     /* =========================
        6️⃣ Update Year Counters
@@ -1089,6 +1100,50 @@ if (unpaidDays > 0) {
     let paidLeft = paidDays;
 leave.metadata.effectiveDates = daysToApply.map(d => isoDate(d));
 
+//     for (const day of daysToApply) {
+//       const dayEnd = new Date(day);
+//       dayEnd.setHours(23, 59, 59, 999);
+
+//       const status = paidLeft > 0 ? 'leave_paid' : 'leave_unpaid';
+
+//       let att = await Attendance.findOne({
+//         user: user._id,
+//         checkInTime: { $gte: day, $lte: dayEnd },
+//         invalidated: { $ne: true }
+//       }).session(session);
+
+//       if (!att) {
+//         att = new Attendance({
+//           user: user._id,
+//           branch: branchId,
+//           checkInTime: day,
+//           dayStatus: status,
+//           deviceId: 'system',
+//           deviceFingerprint: 'system.leave',
+//           isRemoteCheckin: true,
+//           approved: true,
+//           notes: 'Auto-applied by approved leave'
+//         });
+//       } else {
+//         att.dayStatus = status;
+//         att.notes = 'Overridden by approved leave';
+//       }
+
+//       att.metadata = {
+//         ...(att.metadata || {}),
+//         overriddenByLeave: true,
+//         leaveId: leave._id
+//       };
+
+//       await att.save({ session });
+
+//       if (paidLeft > 0) {
+//         paidDates.push(isoDate(day));
+//         paidLeft--;
+//       } else {
+//         unpaidDates.push(isoDate(day));
+//       }
+//     }
 
     /* =========================
        8️⃣ Finalize Leave

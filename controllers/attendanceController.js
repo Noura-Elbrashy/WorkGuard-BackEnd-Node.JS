@@ -1904,6 +1904,1083 @@
 //  ✅ overrideDayDecision  — cache invalidation (summary.user بدل userId)
 // ════════════════════════════════════════════════════════════════
 
+// const { scheduleCheckoutReminder } = require('../jobs/agenda');
+// const recalculateDayForUser = require('../helpers/recalculateDayForUser');
+// const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
+// const Attendance = require("../models/Attendance");
+// const User = require("../models/User");
+// const Branch = require("../models/Branch");
+// const { isWithinRadius } = require("../helpers/location");
+// const Log = require("../models/Log");
+// const { sendAlert } = require("../config/nodemailer");
+// const mongoose = require('mongoose');
+// const Leave = require('../models/leave.model');
+// const notifyAdminsNewDevice = require('../helpers/notifyAdminsNewDevice');
+// const { handleBiometricsOnCheck } = require('../helpers/biometricsHelper');
+// const { applyAdminOverrideEffects } = require('../helpers/adminDayOverrideEffects');
+// const scopeGuard = require('../security/scopeGuard');
+// const normalizeDay = require('../helpers/normalizeDay');
+
+// // ✅ إضافة جديدة فقط — باقي الكود زي ما هو
+// const cache     = require('../services/cacheService');
+// const cacheKeys = require('../services/cacheKeys');
+
+// // ────────────────────────────────────────────────────────────────
+// // Helper مركّز للـ cache invalidation — بنستخدمه في كل write
+// // ────────────────────────────────────────────────────────────────
+// async function _invalidateUserCache(userId, dateStr = null) {
+//   const ops = [
+//     cache.delByPattern(cacheKeys.attSummaryPattern('*')),
+//     cache.delByPattern(cacheKeys.attByUserPattern(String(userId)))
+//   ];
+//   if (dateStr) {
+//     ops.push(cache.del(cacheKeys.attDayDetails(String(userId), dateStr)));
+//   }
+//   await Promise.all(ops).catch(err =>
+//     console.warn('[Cache] invalidation error:', err.message)
+//   );
+// }
+
+
+// // ══════════════════════════════════════════════════════════════
+// // verifyAndRegisterDevice — بدون تغيير
+// // ══════════════════════════════════════════════════════════════
+// const verifyAndRegisterDevice = async (user, deviceInfo, req) => {
+//   const { deviceId, browserFingerprint, userAgent, platform } = deviceInfo || {};
+
+//   if (!deviceId) {
+//     return { approved: false, isNewDevice: false, reason: 'missing_device_id' };
+//   }
+
+//   if (!Array.isArray(user.registeredDevices)) {
+//     user.registeredDevices = [];
+//   }
+
+//   const registeredDevice = user.registeredDevices.find(
+//     d => d.deviceId === deviceId
+//   );
+
+//   if (!registeredDevice) {
+//     const isFirstDevice = user.registeredDevices.length === 0;
+//     const newDevice = {
+//       deviceId, userAgent, platform,
+//       deviceFingerprint: browserFingerprint,
+//       approved: isFirstDevice,
+//       isActive: true,
+//       registeredAt: new Date(),
+//       lastUsed: new Date(),
+//       approvedAt: isFirstDevice ? new Date() : null,
+//       approvedBy: isFirstDevice ? req.user?._id : null
+//     };
+
+//     user.registeredDevices.push(newDevice);
+//     await user.save();
+
+//     if (!isFirstDevice) {
+//       Log.create({
+//         userId: user._id, action: 'newDevicePendingApproval',
+//         ip: req?.ip, deviceId, userAgent, status: 'pending'
+//       }).catch(() => {});
+//       notifyAdminsNewDevice(user, newDevice).catch(() => {});
+//     }
+
+//     return { approved: isFirstDevice, isNewDevice: true };
+//   }
+
+//   if (!registeredDevice.isActive) return { approved: false, status: 'disabled' };
+//   if (!registeredDevice.approved) return { approved: false, status: 'pending' };
+
+//   registeredDevice.lastUsed = new Date();
+//   registeredDevice.deviceFingerprint = browserFingerprint || registeredDevice.deviceFingerprint;
+//   await user.save().catch(() => {});
+//   return { approved: true, isNewDevice: false };
+// };
+
+
+// // ══════════════════════════════════════════════════════════════
+// // CHECK-IN
+// // ✅ تغيير واحد فقط: إضافة _invalidateUserCache بعد recalculate
+// // ══════════════════════════════════════════════════════════════
+// exports.checkIn = async (req, res) => {
+//   const session = await mongoose.startSession();
+//   const ip = req.ip;
+//   const now = new Date();
+//   const userId = req.user && req.user._id;
+//   const notifications = [];
+//   let createdAttendance = null;
+//   let notifyUser_missingCheckout = false;
+
+//   try {
+//     const { lat, lng, accuracy = 0, branchId, deviceInfo, biometricVerified } = req.body;
+
+//     if (!userId) return res.status(401).json({ message: 'User not registered' });
+//     if (!deviceInfo || !deviceInfo.deviceId) return res.status(400).json({ message: 'Device information is required' });
+//     if (!branchId || !mongoose.Types.ObjectId.isValid(branchId)) return res.status(400).json({ message: 'branchId is invalid' });
+
+//     const user = await User.findById(userId).populate('branches');
+
+//     if (!user || !user.branches || user.branches.length === 0)
+//       return res.status(400).json({ message: 'User not found or not linked to any branch' });
+
+//     if (!user.isActive)
+//       return res.status(403).json({ message: 'Account is not activated yet' });
+
+//     const lastEmployment = user.employmentHistory?.at(-1);
+//     if (lastEmployment?.status !== 'active')
+//       return res.status(403).json({ message: 'Employee is no longer active' });
+
+//     if (accuracy > 300) {
+//       await Log.create({ userId, action: 'checkIn', ip, lat, lng, accuracy, branchId,
+//         status: 'failed', reason: 'Location accuracy too low' }).catch(() => {});
+//       return res.status(400).json({ message: 'Location accuracy is too low. Please enable GPS or move outdoors.' });
+//     }
+
+//     const branch = await Branch.findById(branchId);
+//     if (!branch || !user.branches.some(b => String(b._id) === String(branchId)))
+//       return res.status(400).json({ message: 'Invalid branch or employee not assigned to this branch' });
+
+//     const deviceCheck = await verifyAndRegisterDevice(user, deviceInfo, req);
+//     if (!deviceCheck.approved)
+//       return res.status(403).json({ message: 'Device not approved', deviceStatus: deviceCheck });
+
+//     await handleBiometricsOnCheck({ user, biometricVerified, type: 'checkIn', req });
+
+//     const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
+//     const todayEnd   = new Date(); todayEnd.setHours(23, 59, 59, 999);
+
+//     const hasRemotePermission = (user.remotePermissions || []).some(p => {
+//       try {
+//         const pDate = new Date(p.date); pDate.setHours(0, 0, 0, 0);
+//         const branchMatches = !p.branchId || String(p.branchId) === String(branchId);
+//         return branchMatches && pDate.getTime() === todayStart.getTime();
+//       } catch (e) { return false; }
+//     });
+
+//     const isEmergencyMode = !!branch.allowRemoteCheckin;
+
+//     let isWithin = false;
+//     if (hasRemotePermission) {
+//       isWithin = true;
+//     } else {
+//       if (typeof lat === 'number' && typeof lng === 'number') {
+//         isWithin = isWithinRadius({ lat, lng }, branch.location, branch.radius, accuracy);
+//       } else {
+//         await Log.create({ userId, action: 'checkIn', ip, lat, lng,
+//           deviceId: deviceInfo.deviceId, deviceFingerprint: deviceInfo.browserFingerprint,
+//           branchId, status: 'failed', reason: 'Cannot verify location and no remote permission exists' }).catch(() => {});
+//         return res.status(400).json({ message: 'Location (GPS) activation required or obtain remote work permission.' });
+//       }
+//     }
+
+//     if (!isWithin && !hasRemotePermission) {
+//       await Log.create({ userId, action: 'checkIn', ip, lat, lng,
+//         deviceId: deviceInfo.deviceId, deviceFingerprint: deviceInfo.browserFingerprint,
+//         branchId, status: 'failed', reason: 'Outside branch radius' }).catch(() => {});
+//       return res.status(400).json({ message: 'You are outside the branch radius!' });
+//     }
+
+//     if (!hasRemotePermission && !isEmergencyMode) {
+//       if (!branch.allowedIPs || !branch.allowedIPs.includes(ip)) {
+//         await Log.create({ userId, action: 'checkIn', ip, lat, lng,
+//           deviceId: deviceInfo.deviceId, deviceFingerprint: deviceInfo.browserFingerprint,
+//           branchId, status: 'failed', reason: 'IP not allowed (WiFi not registered)' }).catch(() => {});
+//         return res.status(403).json({ message: 'Must connect to registered branch WiFi or obtain special permission.' });
+//       }
+//     }
+
+//     if (user.workStartTime && user.workEndTime) {
+//       const [startHour, startMin] = user.workStartTime.split(':').map(Number);
+//       const [endHour, endMin]     = user.workEndTime.split(':').map(Number);
+//       let workStart = new Date(now); workStart.setHours(startHour, startMin, 0, 0);
+//       let workEnd   = new Date(now); workEnd.setHours(endHour, endMin, 0, 0);
+//       if (endHour < startHour || user.isNightShift) {
+//         if (now.getHours() < startHour) workStart.setDate(workStart.getDate() - 1);
+//         workEnd = new Date(workStart); workEnd.setHours(endHour, endMin, 0, 0);
+//         if (endHour < startHour) workEnd.setDate(workEnd.getDate() + 1);
+//       }
+//       const workEndWithGrace = new Date(workEnd.getTime());
+//       if (now > workEndWithGrace)
+//         return res.status(400).json({ message: 'Cannot check in after official shift time has ended. Please refer to management.' });
+//     }
+
+//     await session.withTransaction(async () => {
+//       const openAttendance = await Attendance.findOne({
+//         user: userId,
+//         checkInTime: { $gte: todayStart, $lte: todayEnd },
+//         checkOutTime: { $exists: false },
+//         invalidated: { $ne: true }
+//       }).sort({ checkInTime: -1 }).session(session);
+
+//       const targetBranchId = branchId ? String(branchId) : null;
+//       let openBranchId = null;
+//       if (openAttendance?.branch) {
+//         openBranchId = String(openAttendance.branch._id || openAttendance.branch);
+//       }
+
+//       if (openAttendance && openBranchId && targetBranchId && openBranchId === targetBranchId) {
+//         const err = new Error('You already have an open check-in for this branch');
+//         err.isDuplicateOpen = true;
+//         throw err;
+//       }
+
+//       if (openAttendance && openBranchId && targetBranchId && openBranchId !== targetBranchId) {
+//         const prev = openAttendance;
+//         prev.invalidated       = true;
+//         prev.invalidatedAt     = now;
+//         prev.invalidatedBy     = 'system';
+//         prev.invalidatedReason = `auto_invalidate_before_new_checkin_in_branch_${branchId}`;
+//         prev.notes = (prev.notes || '') + ` | auto-invalidated at ${now.toISOString()}`;
+//         await prev.save({ session });
+//         notifyUser_missingCheckout = !!user.email;
+//         await Log.create([{
+//           userId, action: 'autoInvalidate_missingCheckout', status: 'success',
+//           reason: 'Previous open attendance invalidated before new check-in in another branch',
+//           metadata: { prevAttendanceId: prev._id, newBranchId: branchId }
+//         }], { session });
+//       }
+
+//       const hasValidAttendanceToday = await Attendance.exists({
+//         user: userId,
+//         checkInTime: { $gte: todayStart, $lte: todayEnd },
+//         $or: [{ invalidated: { $exists: false } }, { invalidated: false }]
+//       }).session(session);
+
+//       let lateMinutes = 0;
+//       if (user.workStartTime && user.workEndTime) {
+//         const [startHour, startMin] = user.workStartTime.split(':').map(Number);
+//         const [endHour, endMin]     = user.workEndTime.split(':').map(Number);
+//         let workStart = new Date(now); workStart.setHours(startHour, startMin, 0, 0);
+//         let workEnd   = new Date(now); workEnd.setHours(endHour, endMin, 0, 0);
+//         if (endHour < startHour || user.isNightShift) {
+//           if (now.getHours() < startHour) workStart.setDate(workStart.getDate() - 1);
+//           workEnd = new Date(workStart); workEnd.setHours(endHour, endMin, 0, 0);
+//           if (endHour < startHour) workEnd.setDate(workEnd.getDate() + 1);
+//         }
+//         const isAfterShift = now >= workEnd;
+//         if (!hasValidAttendanceToday && !isAfterShift)
+//           lateMinutes = now > workStart ? Math.floor((now - workStart) / 60000) : 0;
+//         else
+//           lateMinutes = 0;
+//       }
+
+//       const attendance = new Attendance({
+//         user: userId, branch: branchId, checkInTime: now,
+//         locationIn: (typeof lat === 'number' && typeof lng === 'number') ? { lat, lng } : undefined,
+//         dayStatus: 'working', lateMinutes,
+//         outOfLocation: !isWithin && !hasRemotePermission,
+//         deviceFingerprint: deviceInfo.browserFingerprint,
+//         deviceId: deviceInfo.deviceId,
+//         deviceInfo: { userAgent: deviceInfo.userAgent, platform: deviceInfo.platform,
+//           browserFingerprint: deviceInfo.browserFingerprint },
+//         ipAddress: ip,
+//         isRemoteCheckin: Boolean(hasRemotePermission),
+//         workMode: hasRemotePermission ? 'REMOTE' : 'ONSITE'
+//       });
+
+//       await attendance.save({ session });
+//       createdAttendance = attendance;
+
+//       const userDoc = await User.findById(userId).session(session);
+//       if (userDoc) {
+//         userDoc.stats = userDoc.stats || {};
+//         userDoc.stats.totalCheckIns    = (Number(userDoc.stats.totalCheckIns)    || 0) + 1;
+//         userDoc.stats.lastCheckIn      = now;
+//         userDoc.stats.totalLateMinutes = (Number(userDoc.stats.totalLateMinutes) || 0) + (lateMinutes || 0);
+//         await userDoc.save({ session });
+//       }
+
+//       await Log.create([{
+//         userId, action: 'checkIn', ip, lat, lng,
+//         deviceId: deviceInfo.deviceId, deviceFingerprint: deviceInfo.browserFingerprint,
+//         branchId, status: 'success',
+//         metadata: { isWithin, hasRemotePermission, isEmergencyMode,
+//           createdAttendanceId: attendance._id }
+//       }], { session });
+
+//     }, { readPreference: 'primary', readConcern: { level: 'local' }, writeConcern: { w: 'majority' } });
+
+//     if (createdAttendance) {
+//       await recalculateDayForUser(userId, createdAttendance.checkInTime);
+
+//       // ✅ Cache Invalidation
+//       const dateStr = createdAttendance.checkInTime.toISOString().slice(0, 10);
+//       await _invalidateUserCache(userId, dateStr);
+//     }
+
+//     if (createdAttendance && typeof scheduleCheckoutReminder === 'function') {
+//       try {
+//         await scheduleCheckoutReminder(createdAttendance._id, userId);
+//       } catch (e) {
+//         console.warn('failed to enqueue reminder (after commit):', e.message);
+//         await Log.create({ userId, action: 'checkoutReminder', status: 'warning',
+//           reason: `Failed to schedule agenda reminder after commit: ${e.message}`,
+//           metadata: { attendanceId: createdAttendance._id.toString() } }).catch(() => {});
+//       }
+//     }
+
+//     if (notifyUser_missingCheckout && createdAttendance) {
+//       notifications.push({
+//         to: user.email,
+//         subject: 'Alert: Attendance record needs review (check-out not recorded)',
+//         body: `A previous attendance record without check-out was detected before new check-in on ${now.toLocaleString()}. The previous record was automatically invalidated. Please refer to management if needed.`
+//       });
+//     }
+
+//     (async () => {
+//       for (const n of notifications) {
+//         try {
+//           if (n.to) await sendAlert(n.to, n.subject, n.body);
+//         } catch (e) {
+//           console.warn('notify failed:', e.message);
+//           await Log.create({ userId, action: 'systemNotification', status: 'warning',
+//             reason: `Failed to send notification to ${n.to}: ${e.message}`,
+//             metadata: { notification: n } }).catch(() => {});
+//         }
+//       }
+//     })();
+
+//     return res.json({
+//       message: 'Check-in recorded successfully',
+//       attendance: createdAttendance,
+//       lateMinutes: createdAttendance ? createdAttendance.lateMinutes : null
+//     });
+
+//   } catch (err) {
+//     console.error('Error in check-in:', err);
+//     try { await session.abortTransaction(); } catch (e) {}
+//     if (err && err.isDuplicateOpen) return res.status(409).json({ message: err.message });
+//     if (err.status) return res.status(err.status).json({ message: err.message });
+//     await Log.create({ userId: req.user ? req.user._id : null, action: 'checkIn',
+//       ip: req.ip, status: 'error', reason: err.message }).catch(() => {});
+//     return res.status(500).json({ message: 'Check-in failed' });
+//   } finally {
+//     try { await session.endSession(); } catch (e) {}
+//   }
+// };
+
+
+// // ══════════════════════════════════════════════════════════════
+// // CHECK-OUT
+// // ✅ تغيير واحد فقط: إضافة _invalidateUserCache
+// //    والمتغير الصح هو (attendance) مش (createdAttendance)
+// // ══════════════════════════════════════════════════════════════
+// exports.checkOut = async (req, res) => {
+//   const { lat, lng, accuracy = 0, branchId, deviceInfo, biometricVerified } = req.body;
+//   const userId = req.user._id;
+//   const ip     = req.ip;
+
+//   try {
+//     const user = await User.findById(userId).populate('branches');
+//     if (!user || !user.branches || user.branches.length === 0)
+//       return res.status(400).json({ message: 'User or branches not found' });
+
+//     if (accuracy > 300) {
+//       await Log.create({ userId, action: 'checkOut', ip, lat, lng, accuracy, branchId,
+//         status: 'failed', reason: 'Location accuracy too low' }).catch(() => {});
+//       return res.status(400).json({ message: 'Location accuracy is too low. Please enable GPS or move outdoors.' });
+//     }
+
+//     if (!branchId || !mongoose.Types.ObjectId.isValid(branchId))
+//       return res.status(400).json({ message: 'branchId is invalid' });
+
+//     const branch = await Branch.findById(branchId);
+//     if (!branch || !user.branches.some(b => b._id.toString() === branchId))
+//       return res.status(400).json({ message: 'Invalid branch or user not assigned to this branch' });
+
+//     if (!deviceInfo || !deviceInfo.deviceId)
+//       return res.status(400).json({ message: 'Device information is required' });
+
+//     const deviceCheck = await verifyAndRegisterDevice(user, deviceInfo, req);
+//     if (!deviceCheck.approved)
+//       return res.status(403).json({ message: 'Device not approved', deviceStatus: deviceCheck });
+
+//     await handleBiometricsOnCheck({ user, biometricVerified, type: 'checkOut', req });
+
+//     const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
+//     const todayEnd   = new Date(); todayEnd.setHours(23, 59, 59, 999);
+
+//     const attendance = await Attendance.findOne({
+//       user: userId, branch: branchId,
+//       checkInTime: { $gte: todayStart, $lte: todayEnd },
+//       checkOutTime: { $exists: false },
+//       invalidated: { $ne: true }
+//     });
+
+//     if (!attendance)
+//       return res.status(400).json({ message: 'No open attendance record today for this branch' });
+
+//     const hasRemotePermission = (user.remotePermissions || []).some(p => {
+//       try {
+//         const pDate = new Date(p.date); pDate.setHours(0, 0, 0, 0);
+//         const branchMatches = !p.branchId || p.branchId.toString() === branchId;
+//         return branchMatches && pDate.getTime() === todayStart.getTime();
+//       } catch (e) { return false; }
+//     });
+
+//     const isEmergencyMode = !!branch.allowRemoteCheckin;
+
+//     let isWithin = false;
+//     if (hasRemotePermission) {
+//       isWithin = true;
+//     } else {
+//       if (typeof lat === 'number' && typeof lng === 'number') {
+//         isWithin = isWithinRadius({ lat, lng }, branch.location, branch.radius, accuracy);
+//       } else {
+//         await Log.create({ userId, action: 'checkOut', ip, lat, lng,
+//           deviceId: deviceInfo.deviceId, deviceFingerprint: deviceInfo.browserFingerprint,
+//           branchId, status: 'failed', reason: 'Cannot verify location and no remote permission exists' }).catch(() => {});
+//         return res.status(400).json({ message: 'Location (GPS) activation required or obtain remote work permission.' });
+//       }
+//     }
+
+//     if (!isWithin && !hasRemotePermission) {
+//       await Log.create({ userId, action: 'checkOut', ip, lat, lng,
+//         deviceId: deviceInfo.deviceId, deviceFingerprint: deviceInfo.browserFingerprint,
+//         branchId, status: 'failed', reason: 'Outside branch radius and remote check-in not allowed' }).catch(() => {});
+//       return res.status(400).json({ message: 'You are outside the branch radius and remote check-out is not allowed!' });
+//     }
+
+//     if (!hasRemotePermission && !isEmergencyMode) {
+//       if (!branch.allowedIPs || !branch.allowedIPs.includes(ip)) {
+//         await Log.create({ userId, action: 'checkOut', ip, lat, lng,
+//           deviceId: deviceInfo.deviceId, deviceFingerprint: deviceInfo.browserFingerprint,
+//           branchId, status: 'failed', reason: 'IP not allowed (WiFi not registered)' }).catch(() => {});
+//         return res.status(403).json({ message: 'Must connect to registered branch WiFi or obtain special permission.' });
+//       }
+//     }
+
+//     const now             = new Date();
+//     const durationMs      = now - new Date(attendance.checkInTime);
+//     const durationMinutes = Math.max(0, Math.floor(durationMs / 60000));
+
+//     let earlyLeaveMinutes = 0;
+//     if (user.workEndTime && user.workStartTime) {
+//       const checkInDate = new Date(attendance.checkInTime);
+//       const weekdayName = checkInDate.toLocaleDateString('en-US', { weekday: 'long' });
+//       const isWorkingDay = user.workingDaysNames?.includes(weekdayName);
+//       if (isWorkingDay) {
+//         const [startHour, startMin] = user.workStartTime.split(':').map(Number);
+//         const [endHour, endMin]     = user.workEndTime.split(':').map(Number);
+//         let workStart = new Date(checkInDate); workStart.setHours(startHour, startMin, 0, 0);
+//         let workEnd   = new Date(checkInDate); workEnd.setHours(endHour, endMin, 0, 0);
+//         if (endHour < startHour || user.isNightShift) workEnd.setDate(workEnd.getDate() + 1);
+//         if (now <= workStart) earlyLeaveMinutes = 0;
+//         else if (now < workEnd) earlyLeaveMinutes = Math.floor((workEnd - now) / 60000);
+//         else earlyLeaveMinutes = 0;
+//       }
+//     }
+
+//     attendance.checkOutTime      = now;
+//     attendance.durationMinutes   = durationMinutes;
+//     attendance.locationOut       = (typeof lat === 'number' && typeof lng === 'number')
+//       ? { lat, lng } : attendance.locationOut || undefined;
+//     attendance.outOfLocation     = !isWithin && !hasRemotePermission;
+//     attendance.earlyLeaveMinutes = earlyLeaveMinutes;
+//     attendance.isRemoteCheckout  = Boolean(hasRemotePermission);
+//     if (hasRemotePermission) attendance.workMode = 'REMOTE';
+//     if (typeof attendance.calculateSecurityScore === 'function')
+//       attendance.calculateSecurityScore();
+
+//     await attendance.save();
+//     await recalculateDayForUser(userId, attendance.checkInTime);
+
+//     // ✅ Cache Invalidation — attendance (مش createdAttendance)
+//     const dateStr = new Date(attendance.checkInTime).toISOString().slice(0, 10);
+//     await _invalidateUserCache(userId, dateStr);
+
+//     await Log.create({
+//       userId, action: 'checkOut', ip, lat, lng,
+//       deviceId: deviceInfo.deviceId, deviceFingerprint: deviceInfo.browserFingerprint,
+//       branchId, status: 'success',
+//       metadata: { isWithin, hasRemotePermission, isEmergencyMode, durationMinutes, earlyLeaveMinutes }
+//     }).catch(() => {});
+
+//     user.stats = user.stats || {};
+//     user.stats.lastCheckOut    = now;
+//     user.stats.totalEarlyLeaves = (Number(user.stats.totalEarlyLeaves) || 0) + (earlyLeaveMinutes || 0);
+//     await user.save();
+
+//     return res.json({
+//       message: 'Check-out recorded successfully',
+//       attendance, durationMinutes,
+//       outOfLocation: attendance.outOfLocation,
+//       earlyLeaveMinutes: earlyLeaveMinutes > 0 ? earlyLeaveMinutes : null
+//     });
+
+//   } catch (err) {
+//     console.error('Error in check-out:', err);
+//     await Log.create({ userId, action: 'checkOut', ip: req.ip, status: 'error',
+//       reason: err.message }).catch(() => {});
+//     if (err.status) return res.status(err.status).json({ message: err.message });
+//     return res.status(500).json({ message: 'Check-out failed' });
+//   }
+// };
+
+
+// // ══════════════════════════════════════════════════════════════
+// // RECORD UNPAID ABSENCE
+// // ✅ إضافة _invalidateUserCache بعد recalculate
+// // ══════════════════════════════════════════════════════════════
+// exports.recordUnpaidAbsence = async (req, res) => {
+//   const { lat, lng, branchId, deviceInfo, biometricVerified } = req.body;
+//   const userId     = req.user._id;
+//   const ip         = req.ip;
+//   const session    = await mongoose.startSession();
+//   const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
+
+//   try {
+//     await session.withTransaction(async () => {
+//       const user = await User.findById(userId).session(session);
+//       if (!user) throw new Error('User not found');
+//       if (!user.allowRemoteAbsence)
+//         throw Object.assign(new Error('You are not authorized to record absence'), { status: 403 });
+
+//       const branch = await Branch.findById(branchId).session(session);
+//       if (!branch || !user.branches.some(b => b._id.toString() === branchId))
+//         throw Object.assign(new Error('Invalid branch'), { status: 400 });
+//       if (!deviceInfo || !deviceInfo.deviceId)
+//         throw Object.assign(new Error('Device information is required'), { status: 400 });
+
+//       const deviceCheck = await verifyAndRegisterDevice(user, deviceInfo, req);
+//       if (!deviceCheck.approved)
+//         throw Object.assign(new Error('Device not approved'), { status: 403 });
+
+//       await handleBiometricsOnCheck({ user, biometricVerified, type: 'recordUnpaidAbsence', req });
+
+//       const todayEnd = new Date(); todayEnd.setHours(23, 59, 59, 999);
+//       const existing = await Attendance.findOne({
+//         user: userId, branch: branchId,
+//         checkInTime: { $gte: todayStart, $lte: todayEnd }
+//       }).session(session);
+//       if (existing)
+//         throw Object.assign(new Error('A status has already been recorded for this day'), { status: 400 });
+
+//       const attendance = await Attendance.create([{
+//         user: userId, branch: branchId, checkInTime: todayStart,
+//         locationIn: { lat, lng }, dayStatus: 'absent',
+//         deviceFingerprint: deviceInfo.browserFingerprint,
+//         deviceId: deviceInfo.deviceId,
+//         deviceInfo: { userAgent: deviceInfo.userAgent, platform: deviceInfo.platform,
+//           browserFingerprint: deviceInfo.browserFingerprint },
+//         ipAddress: ip, isRemoteCheckin: true,
+//         notes: 'Self-reported unpaid absence',
+//         metadata: { selfReported: true, intendedDecision: 'LEAVE_UNPAID' }
+//       }], { session });
+
+//       await Log.create([{
+//         userId, action: 'recordAbsence', branchId, ip, status: 'success',
+//         reason: 'User reported unpaid absence',
+//         metadata: { attendanceId: attendance[0]._id }
+//       }], { session });
+
+//       res.__attendance = attendance[0];
+//     });
+
+//     await recalculateDayForUser(userId, todayStart);
+
+//     // ✅ Cache Invalidation
+//     const dateStr = todayStart.toISOString().slice(0, 10);
+//     await _invalidateUserCache(userId, dateStr);
+
+//     return res.json({ message: 'Absence recorded for today', attendance: res.__attendance });
+
+//   } catch (err) {
+//     console.error('recordUnpaidAbsence error:', err);
+//     if (err.status) return res.status(err.status).json({ message: err.message });
+//     return res.status(500).json({ message: 'Failed to record absence' });
+//   } finally {
+//     session.endSession();
+//   }
+// };
+
+
+// // ══════════════════════════════════════════════════════════════
+// // toggleEmergency — بدون تغيير
+// // ══════════════════════════════════════════════════════════════
+// exports.toggleEmergency = async (req, res) => {
+//   const { branchId, allowRemote } = req.body;
+//   try {
+//     if (!branchId) {
+//       if (!scopeGuard.isGlobalAdmin(req.user))
+//         return res.status(403).json({ message: 'Only global admin can toggle all branches' });
+//       await Branch.updateMany({}, { allowRemoteCheckin: allowRemote });
+//       return res.json({ message: `Emergency mode ${allowRemote ? 'enabled' : 'disabled'} for ALL branches` });
+//     }
+//     if (!await scopeGuard.canAccessBranch(req.user, branchId))
+//       return res.status(403).json({ message: 'Branch outside your scope' });
+//     const branch = await Branch.findById(branchId);
+//     if (!branch) return res.status(404).json({ message: 'Branch not found' });
+//     branch.allowRemoteCheckin = allowRemote;
+//     await branch.save();
+//     return res.json({ message: `Emergency mode ${allowRemote ? 'enabled' : 'disabled'} for branch ${branch.name}` });
+//   } catch (err) {
+//     console.error(err);
+//     res.status(500).json({ message: 'Failed to toggle emergency mode' });
+//   }
+// };
+
+
+// // ══════════════════════════════════════════════════════════════
+// // getUserAttendance — بدون تغيير
+// // ══════════════════════════════════════════════════════════════
+// exports.getUserAttendance = async (req, res) => {
+//   try {
+//     const userId = req.params.id;
+//     if (!userId) return res.status(400).json({ message: 'userId is required' });
+
+//     const isAdmin = req.user?.role === 'admin';
+//     const isOwner = String(req.user._id) === String(userId);
+//     if (!isOwner && !isAdmin) return res.status(403).json({ message: 'Not allowed' });
+//     if (isAdmin) {
+//       const allowed = await scopeGuard.canAccessUser(req.user, userId);
+//       if (!allowed) return res.status(403).json({ message: 'User outside your scope' });
+//     }
+
+//     let { page = 1, limit = 20, status, invalidated, branchId, absenceType, from, to, period, date } = req.query;
+//     page  = Number(page)  || 1;
+//     limit = Number(limit) || 20;
+//     const query = { user: userId };
+
+//     if (invalidated === 'true') query.invalidated = true;
+//     else if (invalidated === 'false')
+//       query.$or = [{ invalidated: { $exists: false } }, { invalidated: false }];
+
+//     if (status) {
+//       const statuses = status.split(',').map(s => s.trim()).filter(Boolean);
+//       if (statuses.length) query.dayStatus = { $in: statuses };
+//     }
+//     if (branchId && branchId !== 'all') query.branch = branchId;
+//     if (absenceType) query.absenceType = absenceType;
+
+//     let startDate = null, endDate = null;
+//     if (from || to) {
+//       if (from) { startDate = new Date(from); startDate.setHours(0, 0, 0, 0); }
+//       if (to)   { endDate   = new Date(to);   endDate.setHours(23, 59, 59, 999); }
+//     } else if (period && date) {
+//       const ref = new Date(date); ref.setHours(0, 0, 0, 0);
+//       if (period === 'week') {
+//         const day = ref.getDay();
+//         const diffToMonday = (day + 6) % 7;
+//         startDate = new Date(ref); startDate.setDate(ref.getDate() - diffToMonday); startDate.setHours(0,0,0,0);
+//         endDate   = new Date(startDate); endDate.setDate(startDate.getDate() + 6); endDate.setHours(23,59,59,999);
+//       } else if (period === 'month') {
+//         startDate = new Date(ref.getFullYear(), ref.getMonth(), 1, 0, 0, 0, 0);
+//         endDate   = new Date(ref.getFullYear(), ref.getMonth() + 1, 0, 23, 59, 59, 999);
+//       }
+//     }
+//     if (startDate || endDate) {
+//       query.checkInTime = {};
+//       if (startDate) query.checkInTime.$gte = startDate;
+//       if (endDate)   query.checkInTime.$lte = endDate;
+//     }
+
+//     const skip = (page - 1) * limit;
+//     const [records, total] = await Promise.all([
+//       Attendance.find(query).populate('branch', 'name').sort({ checkInTime: -1 }).skip(skip).limit(limit),
+//       Attendance.countDocuments(query)
+//     ]);
+
+//     return res.json({ page, limit, total, pages: Math.ceil(total / limit), data: records });
+//   } catch (error) {
+//     console.error('Error in getUserAttendance:', error);
+//     res.status(500).json({ message: 'Failed to fetch attendance records' });
+//   }
+// };
+
+
+// // ══════════════════════════════════════════════════════════════
+// // getCurrentAttendanceByBranch — بدون تغيير
+// // ══════════════════════════════════════════════════════════════
+// exports.getCurrentAttendanceByBranch = async (req, res) => {
+//   try {
+//     const { branchId } = req.params;
+//     if (req.scopeFilter?.branch) {
+//       if (!await scopeGuard.canAccessBranch(req.user, branchId))
+//         return res.status(403).json({ message: 'Branch outside your scope' });
+//     }
+
+//     let { page = 1, limit = 10 } = req.query;
+//     if (!branchId || !mongoose.Types.ObjectId.isValid(branchId))
+//       return res.status(400).json({ message: 'Invalid branchId' });
+
+//     page  = Number(page);
+//     limit = Number(limit);
+//     const skip     = (page - 1) * limit;
+//     const startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0);
+//     const endOfDay   = new Date(); endOfDay.setHours(23, 59, 59, 999);
+
+//     const query = {
+//       branch: branchId,
+//       checkInTime: { $gte: startOfDay, $lte: endOfDay },
+//       checkOutTime: { $exists: false },
+//       $or: [{ invalidated: { $exists: false } }, { invalidated: false }]
+//     };
+
+//     const [records, total] = await Promise.all([
+//       Attendance.find(query)
+//         .populate({ path: 'user', select: 'name email departments',
+//           populate: { path: 'departments', select: 'name' } })
+//         .sort({ checkInTime: 1 }).skip(skip).limit(limit),
+//       Attendance.countDocuments(query)
+//     ]);
+
+//     return res.json({ branchId, date: startOfDay.toISOString().slice(0, 10),
+//       page, limit, total, pages: Math.ceil(total / limit), data: records });
+//   } catch (error) {
+//     console.error('Error in getCurrentAttendanceByBranch:', error);
+//     return res.status(500).json({ message: 'Failed to fetch current attendance' });
+//   }
+// };
+
+
+// // ══════════════════════════════════════════════════════════════
+// // getAttendanceReports — بدون تغيير
+// // ══════════════════════════════════════════════════════════════
+// exports.getAttendanceReports = async (req, res) => {
+//   try {
+//     const { branchId } = req.params;
+//     const { startDate, endDate, userId } = req.query;
+
+//     if (req.scopeFilter?.branch && branchId !== 'all') {
+//       if (!await scopeGuard.canAccessBranch(req.user, branchId))
+//         return res.status(403).json({ message: 'Branch outside your scope' });
+//     }
+
+//     let query = {};
+//     if (branchId !== 'all') query.branch = branchId;
+//     if (userId) query.user = userId;
+//     if (startDate && endDate)
+//       query.checkInTime = { $gte: new Date(startDate), $lte: new Date(endDate) };
+//     if (!req.query.includeInvalid)
+//       query.$or = [{ invalidated: { $exists: false } }, { invalidated: false }];
+
+//     const records = await Attendance.find(query)
+//       .populate('user', 'name email').populate('branch', 'name')
+//       .sort({ checkInTime: -1 }).limit(1000);
+
+//     res.json(records);
+//   } catch (error) {
+//     res.status(500).json({ message: 'Failed to fetch attendance reports' });
+//   }
+// };
+
+
+// // ══════════════════════════════════════════════════════════════
+// // getSecurityLogs — بدون تغيير
+// // ══════════════════════════════════════════════════════════════
+// exports.getSecurityLogs = async (req, res) => {
+//   try {
+//     const { page = 1, limit = 100, securityLevel, status } = req.query;
+//     let query = {};
+//     if (securityLevel) query.securityLevel = securityLevel;
+//     if (status)        query.status        = status;
+
+//     const logs = await Log.find(query)
+//       .populate('userId', 'name email').populate('branchId', 'name')
+//       .sort({ timestamp: -1 }).limit(limit * 1).skip((page - 1) * limit);
+
+//     const total = await Log.countDocuments(query);
+//     res.json({ logs, currentPage: page, totalPages: Math.ceil(total / limit), totalLogs: total });
+//   } catch (error) {
+//     res.status(500).json({ message: 'Failed to fetch security logs' });
+//   }
+// };
+
+
+// // ══════════════════════════════════════════════════════════════
+// // ADMIN UPDATE ATTENDANCE
+// // ✅ تغييران:
+// //    1. aggregate خارج الـ transaction (بعد withTransaction)
+// //    2. _invalidateUserCache في الآخر
+// // ══════════════════════════════════════════════════════════════
+// exports.adminUpdateAttendance = async (req, res) => {
+//   const session = await mongoose.startSession();
+
+//   // نحتاجهم بعد الـ transaction عشان aggregate + cache
+//   let targetUserId = null;
+//   let targetDate   = null;
+
+//   try {
+//     const { id } = req.params;
+//     const rawUpdates = req.body || {};
+
+//     const ALLOWED_FIELDS = ['checkInTime', 'checkOutTime', 'notes', 'branch',
+//       'locationIn', 'locationOut', 'deviceInfo', 'invalidated', 'invalidatedReason'];
+
+//     const updates = {};
+//     for (const key of ALLOWED_FIELDS)
+//       if (Object.prototype.hasOwnProperty.call(rawUpdates, key))
+//         updates[key] = rawUpdates[key];
+
+//     let recalculatedSummary = null;
+
+//     await session.withTransaction(async () => {
+//       const attendance = await Attendance.findById(id).populate('user').session(session);
+//       if (!attendance) {
+//         const err = new Error('Attendance record not found'); err.status = 404; throw err;
+//       }
+//       const user = attendance.user;
+//       if (!user) throw new Error('Related user not found');
+
+//       if (!await scopeGuard.canAccessScopedResource(req.user, attendance)) {
+//         const err = new Error('Not allowed to manage this attendance'); err.status = 403; throw err;
+//       }
+
+//       // نحفظ للاستخدام بعد الـ transaction
+//       targetUserId = user._id;
+
+//       const before = {
+//         checkInTime: attendance.checkInTime, checkOutTime: attendance.checkOutTime,
+//         branch: attendance.branch, invalidated: attendance.invalidated,
+//         lateMinutes: attendance.lateMinutes || 0,
+//         earlyLeaveMinutes: attendance.earlyLeaveMinutes || 0,
+//         transitDeductionMinutes: attendance.transitDeductionMinutes || 0
+//       };
+
+//       if (updates.checkInTime) {
+//         const d = new Date(updates.checkInTime);
+//         if (isNaN(d.getTime())) throw new Error('Invalid checkInTime');
+//         attendance.checkInTime = d;
+//       }
+//       if (updates.checkOutTime) {
+//         const d = new Date(updates.checkOutTime);
+//         if (isNaN(d.getTime())) throw new Error('Invalid checkOutTime');
+//         attendance.checkOutTime = d;
+//       }
+//       if (updates.branch) {
+//         if (!user.branches.some(b => String(b._id) === String(updates.branch)))
+//           throw new Error('User is not assigned to this branch');
+//         attendance.branch = updates.branch;
+//       }
+//       if (updates.locationIn)  attendance.locationIn  = updates.locationIn;
+//       if (updates.locationOut) attendance.locationOut = updates.locationOut;
+//       if (updates.deviceInfo)  attendance.deviceInfo  = updates.deviceInfo;
+//       if (updates.notes !== undefined) attendance.notes = updates.notes;
+
+//       if (typeof updates.invalidated === 'boolean') {
+//         attendance.invalidated = updates.invalidated;
+//         if (updates.invalidated) {
+//           attendance.invalidatedAt     = attendance.invalidatedAt || new Date();
+//           attendance.invalidatedReason = updates.invalidatedReason || attendance.invalidatedReason;
+//         } else {
+//           attendance.invalidatedAt = null; attendance.invalidatedBy = null;
+//           attendance.invalidatedReason = null;
+//         }
+//       }
+
+//       if (attendance.checkInTime && attendance.checkOutTime) {
+//         const diff = new Date(attendance.checkOutTime) - new Date(attendance.checkInTime);
+//         attendance.durationMinutes = Math.max(0, Math.floor(diff / 60000));
+//       } else {
+//         attendance.durationMinutes = undefined;
+//       }
+
+//       await attendance.save({ session });
+
+//       if (!attendance.checkInTime && !attendance.checkOutTime)
+//         throw new Error('Cannot determine day for recalculation');
+
+//       const baseDate = normalizeDay(attendance.checkInTime || attendance.checkOutTime);
+//       targetDate = baseDate.toISOString().slice(0, 10);
+
+//       if (!attendance.metadata?.overriddenByLeave) {
+//         recalculatedSummary = await recalculateDayForUser(user._id, baseDate, session);
+//       }
+
+//       await Log.create([{
+//         userId: req.user._id, action: 'adminEditAttendance', status: 'success',
+//         metadata: { attendanceId: attendance._id, before, after: attendance,
+//           daySummary: recalculatedSummary }
+//       }], { session });
+//     });
+
+//     // ✅ aggregate خارج الـ transaction تماماً (مش بيحجز lock)
+//     if (targetUserId) {
+//       const agg = await Attendance.aggregate([
+//         { $match: { user: targetUserId,
+//             $or: [{ invalidated: { $exists: false } }, { invalidated: false }] } },
+//         { $group: { _id: null,
+//             totalLate:    { $sum: { $ifNull: ['$lateMinutes', 0] } },
+//             totalEarly:   { $sum: { $ifNull: ['$earlyLeaveMinutes', 0] } },
+//             totalTransit: { $sum: { $ifNull: ['$transitDeductionMinutes', 0] } } } }
+//       ]);
+//       const stats   = agg[0] || {};
+//       const userDoc = await User.findById(targetUserId);
+//       if (userDoc) {
+//         userDoc.stats = userDoc.stats || {};
+//         userDoc.stats.totalLateMinutes             = stats.totalLate    || 0;
+//         userDoc.stats.totalEarlyLeaves             = stats.totalEarly   || 0;
+//         userDoc.stats.totalTransitDeductionMinutes = stats.totalTransit || 0;
+//         await userDoc.save();
+//       }
+//     }
+
+//     // ✅ Cache Invalidation
+//     if (targetUserId) {
+//       await _invalidateUserCache(targetUserId, targetDate);
+//     }
+
+//     const updated = await Attendance.findById(id).populate('user branch');
+//     return res.json({ message: 'Attendance updated and day recalculated', attendance: updated });
+
+//   } catch (err) {
+//     console.error('adminUpdateAttendance error:', err);
+//     return res.status(err.status || 500).json({ message: 'Failed to update attendance' });
+//   } finally {
+//     await session.endSession();
+//   }
+// };
+
+
+// // ══════════════════════════════════════════════════════════════
+// // GET MONTHLY / YEARLY ABSENCE — بدون تغيير
+// // ══════════════════════════════════════════════════════════════
+// exports.getMonthlyAbsence = async (req, res) => {
+//   try {
+//     const { userId, year, month } = req.query;
+//     const allowed = await scopeGuard.canAccessUser(req.user, userId);
+//     if (!allowed) return res.status(403).json({ message: 'User outside your scope' });
+//     if (!userId || !year || !month)
+//       return res.status(400).json({ message: 'userId, year and month are required' });
+
+//     const y = Number(year), m = Number(month) - 1;
+//     const start = new Date(y, m, 1);
+//     const end   = new Date(y, m + 1, 0, 23, 59, 59, 999);
+
+//     const days = await DailyAttendanceSummary.find({
+//       user: userId, date: { $gte: start, $lte: end },
+//       decisionType: { $in: ['ABSENT_NO_PERMISSION', 'LEAVE_UNPAID'] }
+//     }).sort({ date: 1 }).lean();
+
+//     const absentWithoutPermission = days.filter(d => d.decisionType === 'ABSENT_NO_PERMISSION');
+//     const unpaidLeaveDays         = days.filter(d => d.decisionType === 'LEAVE_UNPAID');
+
+//     return res.json({
+//       userId, year: y, month: m + 1,
+//       summary: {
+//         absentWithoutPermissionDays: absentWithoutPermission.length,
+//         unpaidLeaveDays:             unpaidLeaveDays.length,
+//         totalDeductedDays:           absentWithoutPermission.length + unpaidLeaveDays.length
+//       },
+//       days: days.map(d => ({
+//         date: d.date, dayStatus: d.dayStatus, effectiveWorkingDay: d.effectiveWorkingDay,
+//         absenceType: d.decisionType === 'ABSENT_NO_PERMISSION' ? 'without_permission' : 'approved_unpaid_leave',
+//         absenceSnapshot: d.absenceSnapshot || null,
+//         adminOverride: d.adminOverride || null, adminNotes: d.adminNotes || []
+//       }))
+//     });
+//   } catch (err) {
+//     console.error('getMonthlyAbsence error:', err);
+//     return res.status(500).json({ message: 'Failed to load monthly absence' });
+//   }
+// };
+
+// exports.getYearlyAbsence = async (req, res) => {
+//   try {
+//     const { userId, year } = req.query;
+//     const allowed = await scopeGuard.canAccessUser(req.user, userId);
+//     if (!allowed) return res.status(403).json({ message: 'User outside your scope' });
+//     if (!userId || !year)
+//       return res.status(400).json({ message: 'userId and year are required' });
+
+//     const y     = Number(year);
+//     const start = new Date(y, 0, 1);
+//     const end   = new Date(y, 11, 31, 23, 59, 59, 999);
+
+//     const days = await DailyAttendanceSummary.find({
+//       user: userId, date: { $gte: start, $lte: end },
+//       decisionType: { $in: ['ABSENT_NO_PERMISSION', 'LEAVE_UNPAID'] }
+//     }).lean();
+
+//     const absentWithoutPermission = days.filter(d => d.decisionType === 'ABSENT_NO_PERMISSION');
+//     const unpaidLeaveDays         = days.filter(d => d.decisionType === 'LEAVE_UNPAID');
+
+//     return res.json({
+//       userId, year: y,
+//       summary: {
+//         absentWithoutPermissionDays: absentWithoutPermission.length,
+//         unpaidLeaveDays:             unpaidLeaveDays.length,
+//         totalDeductedDays:           absentWithoutPermission.length + unpaidLeaveDays.length
+//       }
+//     });
+//   } catch (err) {
+//     console.error('getYearlyAbsence error:', err);
+//     return res.status(500).json({ message: 'Failed to load yearly absence' });
+//   }
+// };
+
+
+// // ══════════════════════════════════════════════════════════════
+// // OVERRIDE DAY DECISION
+// // ✅ تغيير واحد فقط: إصلاح المتغيرات في cache invalidation
+// //    summary.user بدل userId (غير موجود هنا)
+// //    summary.date بدل createdAttendance (غير موجود هنا)
+// // ══════════════════════════════════════════════════════════════
+// exports.overrideDayDecision = async (req, res) => {
+//   const adminId       = req.user._id;
+//   const { summaryId } = req.params;
+//   const { decision, reason } = req.body;
+
+//   const summary = await DailyAttendanceSummary.findById(summaryId);
+//   if (!summary) return res.status(404).json({ message: 'Day summary not found' });
+
+//   if (!await scopeGuard.canAccessScopedResource(req.user, { user: summary.user }))
+//     return res.status(403).json({ message: 'User outside your scope' });
+
+//   if (summary.payrollLocked)
+//     return res.status(400).json({ message: 'Payroll already approved for this period' });
+
+//   summary.adminOverride = {
+//     applied: true, decision, decidedBy: adminId, decidedAt: new Date(), reason
+//   };
+
+//   if (decision === 'count_as_working') {
+//     summary.decisionType            = 'WORKING_DAY';
+//     summary.dayStatus               = 'working';
+//     summary.absenceSnapshot         = null;
+//     summary.attendedWhileNotWorking = false;
+//     summary.hasConflict             = false;
+//   }
+//   if (decision === 'keep_leave') summary.hasConflict = false;
+
+//   await summary.save();
+
+//   try {
+//     await applyAdminOverrideEffects(summary, decision);
+//     await recalculateDayForUser(summary.user, summary.date);
+//   } catch (e) {
+//     return res.status(500).json({ message: 'Decision saved but recalculation failed' });
+//   }
+
+//   // ✅ الإصلاح: summary.user و summary.date (مش userId/createdAttendance اللي مش موجودين)
+//   const dateStr = new Date(summary.date).toISOString().slice(0, 10);
+//   await _invalidateUserCache(summary.user, dateStr);
+
+//   await Log.create({
+//     userId: adminId, action: 'adminOverrideDay',
+//     metadata: { employee: summary.user, date: summary.date, decision, reason }
+//   });
+
+//   res.json({ message: 'Decision applied', summary });
+// };
+
+
+
+
+
+
+
+// controllers/attendanceController.js
+// ════════════════════════════════════════════════════════════════
+// التغييرات عن الـ original:
+//  ✅ إضافة cache + cacheKeys imports
+//  ✅ checkIn    — cache invalidation (attendance متغير صح)
+//  ✅ checkOut   — cache invalidation (attendance بدل createdAttendance)
+//  ✅ recordUnpaidAbsence — cache invalidation
+//  ✅ adminUpdateAttendance — cache invalidation + aggregate خارج transaction
+//  ✅ overrideDayDecision  — cache invalidation (summary.user بدل userId)
+// ════════════════════════════════════════════════════════════════
+
 const { scheduleCheckoutReminder } = require('../jobs/agenda');
 const recalculateDayForUser = require('../helpers/recalculateDayForUser');
 const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
@@ -1940,6 +3017,17 @@ async function _invalidateUserCache(userId, dateStr = null) {
     console.warn('[Cache] invalidation error:', err.message)
   );
 }
+
+// ✅ local date string — يطابق الـ date اللي الفرونت بيبعته (بدون UTC offset)
+function _localDateStr(value) {
+  const d = new Date(value);
+  return [
+    d.getFullYear(),
+    String(d.getMonth() + 1).padStart(2, '0'),
+    String(d.getDate()).padStart(2, '0')
+  ].join('-');
+}
+
 
 
 // ══════════════════════════════════════════════════════════════
@@ -2203,7 +3291,7 @@ exports.checkIn = async (req, res) => {
       await recalculateDayForUser(userId, createdAttendance.checkInTime);
 
       // ✅ Cache Invalidation
-      const dateStr = createdAttendance.checkInTime.toISOString().slice(0, 10);
+      const dateStr = _localDateStr(createdAttendance.checkInTime);
       await _invalidateUserCache(userId, dateStr);
     }
 
@@ -2385,7 +3473,7 @@ exports.checkOut = async (req, res) => {
     await recalculateDayForUser(userId, attendance.checkInTime);
 
     // ✅ Cache Invalidation — attendance (مش createdAttendance)
-    const dateStr = new Date(attendance.checkInTime).toISOString().slice(0, 10);
+    const dateStr = _localDateStr(attendance.checkInTime);
     await _invalidateUserCache(userId, dateStr);
 
     await Log.create({
@@ -2479,7 +3567,7 @@ exports.recordUnpaidAbsence = async (req, res) => {
     await recalculateDayForUser(userId, todayStart);
 
     // ✅ Cache Invalidation
-    const dateStr = todayStart.toISOString().slice(0, 10);
+    const dateStr = _localDateStr(todayStart);
     await _invalidateUserCache(userId, dateStr);
 
     return res.json({ message: 'Absence recorded for today', attendance: res.__attendance });
@@ -2698,7 +3786,7 @@ exports.adminUpdateAttendance = async (req, res) => {
 
   // نحتاجهم بعد الـ transaction عشان aggregate + cache
   let targetUserId = null;
-  let targetDate   = null;
+  let targetDate   = null;  // بنبنيه بـ local date methods عشان يطابق الـ frontend
 
   try {
     const { id } = req.params;
@@ -2781,7 +3869,15 @@ exports.adminUpdateAttendance = async (req, res) => {
         throw new Error('Cannot determine day for recalculation');
 
       const baseDate = normalizeDay(attendance.checkInTime || attendance.checkOutTime);
-      targetDate = baseDate.toISOString().slice(0, 10);
+
+      // ✅ استخدم local date methods عشان يطابق الـ date اللي الفرونت بيبعته
+      // toISOString() بيرجع UTC وممكن يختلف عن local date بسبب الـ timezone
+      const d = new Date(attendance.checkInTime || attendance.checkOutTime);
+      targetDate = [
+        d.getFullYear(),
+        String(d.getMonth() + 1).padStart(2, '0'),
+        String(d.getDate()).padStart(2, '0')
+      ].join('-');
 
       if (!attendance.metadata?.overriddenByLeave) {
         recalculatedSummary = await recalculateDayForUser(user._id, baseDate, session);
@@ -2953,7 +4049,7 @@ exports.overrideDayDecision = async (req, res) => {
   }
 
   // ✅ الإصلاح: summary.user و summary.date (مش userId/createdAttendance اللي مش موجودين)
-  const dateStr = new Date(summary.date).toISOString().slice(0, 10);
+  const dateStr = _localDateStr(summary.date);
   await _invalidateUserCache(summary.user, dateStr);
 
   await Log.create({
@@ -2963,10 +4059,3 @@ exports.overrideDayDecision = async (req, res) => {
 
   res.json({ message: 'Decision applied', summary });
 };
-
-
-
-
-
-
-

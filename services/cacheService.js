@@ -138,7 +138,7 @@
 //  - ✅ Upstash TLS support (rediss://)
 // ════════════════════════════════════════════════════════════════
 
-'use strict';
+
 
 const { createClient } = require('redis');
 

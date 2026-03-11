@@ -1917,7 +1917,7 @@ exports.updateUser = async (req, res) => {
     if (!user) return res.status(404).json({ message: 'User not found' });
 
     // ✅ 4. Invalidate cache after write
-    scopeGuard.invalidateUserCache(id);
+    // scopeGuard.invalidateUserCache(id);
 
     // ── Fire & Forget recalculation ───────────────────────────
     setImmediate(async () => {
@@ -1976,7 +1976,7 @@ exports.deleteUser = async (req, res) => {
     await User.findByIdAndDelete(id);
 
     // ✅ 4. Invalidate cache after delete
-    scopeGuard.invalidateUserCache(id);
+    // scopeGuard.invalidateUserCache(id);
 
     res.json({ message: 'User deleted' });
 
@@ -2670,7 +2670,7 @@ exports.updateEmploymentStatus = async (req, res) => {
     await user.save();
 
     // ✅ 4. Invalidate cache after write
-    scopeGuard.invalidateUserCache(id);
+    // scopeGuard.invalidateUserCache(id);
 
     res.json({ message: 'Employment status updated', user });
 
