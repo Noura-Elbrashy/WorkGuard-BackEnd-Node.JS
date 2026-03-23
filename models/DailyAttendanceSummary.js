@@ -1,7 +1,14 @@
 const mongoose = require('mongoose');
+const tenantPlugin = require('../plugins/tenant.plugin');
+
 
 const DailyAttendanceSummarySchema = new mongoose.Schema({
-  user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', index: true ,  required: false},
+    tenantId: { type: mongoose.Schema.Types.ObjectId, 
+      ref: 'Tenant', 
+      required: true, 
+      index: true },
+
+  user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', index: true ,  required: true,},
  
   branch: { type: mongoose.Schema.Types.ObjectId, ref: 'Branch', index: true },
 branchesVisited: [
@@ -11,7 +18,7 @@ branchesVisited: [
   }
 ]
 ,
-  date: { type: Date, index: true }, // 2025-09-01 00:00
+  date: { type: Date,required: true, index: true }, // 2025-09-01 00:00
 
 decisionType: {
   type: String,
@@ -103,7 +110,8 @@ nonWorkingReason: {
   role: { type: String, enum: ['admin', 'staff'] },  
   capturedAt: {
     type: Date,
-    default: Date.now
+    default: Date.now,
+    index:true
   }
 }
 ,
@@ -184,16 +192,26 @@ adminOverride: {
 
 }, { timestamps: true });
 
-DailyAttendanceSummarySchema.index({ user: 1, date: 1 }, { unique: true });
-DailyAttendanceSummarySchema.index({ date: -1 });
-DailyAttendanceSummarySchema.index({ user: 1, date: -1 });
-DailyAttendanceSummarySchema.index({ branch: 1, date: -1 });
-DailyAttendanceSummarySchema.index({ dayStatus: 1 });
+// DailyAttendanceSummarySchema.index({ user: 1, date: 1 }, { unique: true });
+DailyAttendanceSummarySchema.index({ tenantId: 1, user: 1, date: 1 }, { unique: true });
+
+
+DailyAttendanceSummarySchema.index({tenantId: 1, date: -1 });
+DailyAttendanceSummarySchema.index({ tenantId: 1,user: 1, date: -1 });
+DailyAttendanceSummarySchema.index({ tenantId: 1,branch: 1, date: -1 });
+DailyAttendanceSummarySchema.index({ tenantId: 1,dayStatus: 1 });
 // في DailyAttendanceSummary model
-DailyAttendanceSummarySchema.index({ decisionType: 1, date: -1 });
-DailyAttendanceSummarySchema.index({ nonWorkingReason: 1 });
-DailyAttendanceSummarySchema.index({ branch: 1, decisionType: 1, date: -1 });
-DailyAttendanceSummarySchema.index({ user: 1, decisionType: 1, date: -1 });
+DailyAttendanceSummarySchema.index({ tenantId: 1,decisionType: 1, date: -1 });
+DailyAttendanceSummarySchema.index({ tenantId: 1,nonWorkingReason: 1 });
+DailyAttendanceSummarySchema.index({ tenantId: 1,branch: 1, decisionType: 1, date: -1 });
+DailyAttendanceSummarySchema.index({ tenantId: 1,user: 1, decisionType: 1, date: -1 });
+DailyAttendanceSummarySchema.index({
+  tenantId: 1,
+  "branchesVisited.branch": 1
+});
+
+DailyAttendanceSummarySchema.plugin(tenantPlugin);
+
 module.exports = mongoose.model(
   'DailyAttendanceSummary',
   DailyAttendanceSummarySchema

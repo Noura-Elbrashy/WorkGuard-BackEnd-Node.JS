@@ -79,6 +79,7 @@ const {
    approveUserDevice,
   getUserDevices,
   searchUsers,
+  getProfile
 } = require('../controllers/userController');
 
 const { protect, adminOnly } = require('../middleware/auth');
@@ -95,7 +96,7 @@ router.post('/activate', activateAccount);
 router.post('/validate-token', validateToken);
 // router.post('/register-device', protect,registerDevice);
 
-
+router.get("/profile", protect, getProfile);
 /* =====================
    Static/specific routes FIRST
 ===================== */

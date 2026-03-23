@@ -1,6 +1,14 @@
 const mongoose = require('mongoose');
+const tenantPlugin = require('../plugins/tenant.plugin');
+
 
 const HolidaySchema = new mongoose.Schema({
+
+    tenantId: { type: mongoose.Schema.Types.ObjectId, 
+      ref: 'Tenant', 
+      required: true, 
+      index: true },
+      
   name: {
     type: String,
     required: true,
@@ -52,16 +60,61 @@ plan: {
   cancelledAt: Date
 }, { timestamps: true });
 
-HolidaySchema.index({ startDate: 1, endDate: 1, scope: 1, branch: 1, user: 1 });
-HolidaySchema.index({ scope: 1, startDate: 1 });
-HolidaySchema.index({ branch: 1, startDate: 1 });
-HolidaySchema.index({ user: 1, startDate: 1 });
-HolidaySchema.index({ status: 1 });
-HolidaySchema.index({ startDate: 1, endDate: 1 });
-HolidaySchema.index({ scope: 1, branch: 1, user: 1 });
+HolidaySchema.index({tenantId: 1, startDate: 1, endDate: 1, scope: 1, branch: 1, user: 1 });
+
+// scope filtering
+HolidaySchema.index({tenantId: 1, scope: 1, startDate: 1 });
+// branch filtering
+HolidaySchema.index({tenantId: 1, branch: 1, startDate: 1 });
+// user filtering
+HolidaySchema.index({ tenantId: 1,user: 1, startDate: 1 });
+// status
+HolidaySchema.index({tenantId: 1, status: 1 });
+//(range queries)
+HolidaySchema.index({ tenantId: 1,startDate: 1, endDate: 1 });
+
+HolidaySchema.index({ tenantId: 1,scope: 1, branch: 1, user: 1 });
 
 // Pagination
-HolidaySchema.index({ startDate: 1, _id: 1 });
+HolidaySchema.index({ tenantId: 1,startDate: 1, _id: 1 });
+HolidaySchema.index(
+  {
+    tenantId: 1,
+    name: 1,
+    startDate: 1,
+    endDate: 1
+  },
+  { unique: true }
+);
 
+
+//validation /endDate < startDate ❌
+HolidaySchema.pre('validate', function(next) {
+  if (this.endDate < this.startDate) {
+    return next(new Error('endDate must be after startDate'));
+  }
+  next();
+});
+
+//
+HolidaySchema.pre('validate', function(next) {
+
+  if (this.scope === 'branch' && !this.branch) {
+    return next(new Error('Branch is required for branch scope'));
+  }
+
+  if (this.scope === 'user' && !this.user) {
+    return next(new Error('User is required for user scope'));
+  }
+
+  if (this.scope === 'global') {
+    this.branch = null;
+    this.user = null;
+  }
+
+  next();
+});
+
+HolidaySchema.plugin(tenantPlugin);
 
 module.exports = mongoose.model('Holiday', HolidaySchema);

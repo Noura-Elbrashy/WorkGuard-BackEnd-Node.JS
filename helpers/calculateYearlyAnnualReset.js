@@ -59,93 +59,151 @@
 //   };
 // };
 
-// helpers/calculateYearlyAnnualReset.js
 
-const Leave = require('../models/leave.model');
+//=====================================================================================================
+
+
+// // helpers/calculateYearlyAnnualReset.js
+
+// const Leave = require('../models/leave.model');
+// const getEffectiveLeaveSettings = require('./getEffectiveLeaveSettings');
+
+// /**
+//  * 🧮 Calculate Annual Leave Reset for a User-Year
+//  *
+//  * ✔ Respects policy priority
+//  * ✔ Applies carryoverLimit
+//  * ✔ NO DB writes (pure calculation)
+//  * ✔ Output is UserLeaveYear-ready
+//  */
+// module.exports = async function calculateYearlyAnnualReset({
+//   user,
+//   targetYear,
+//   session
+// }) {
+//   if (!user || !targetYear) {
+//     throw new Error('user and targetYear are required');
+//   }
+
+//   const lastYear = targetYear - 1;
+
+//   /* =========================
+//      Resolve effective policy
+//   ========================= */
+//   const settings = await getEffectiveLeaveSettings({
+//     userId: user._id,
+//     role: user.role || null,
+//     branchId: user.branch || null
+//   });
+
+//   const annualBase = Number(settings?.annualDays ?? 0);
+//   const carryoverLimit = Number(settings?.carryoverLimit ?? 0);
+
+//   /* =========================
+//      Sum last year usage
+//   ========================= */
+//   const lastYearLeaves = await Leave.find({
+//     user: user._id,
+//     leaveType: 'annual',
+//     status: 'approved',
+//     leaveYear: lastYear
+//   })
+//     .session(session || null)
+//     .lean();
+
+//   const usedPaidDays = lastYearLeaves.reduce(
+//     (sum, leave) => sum + Number(leave.metadata?.paidDays || 0),
+//     0
+//   );
+
+//   /* =========================
+//      Carryover calculation
+//   ========================= */
+//   const remainingFromLastYear = Math.max(
+//     0,
+//     annualBase - usedPaidDays
+//   );
+
+//   const carriedOverDays = Math.min(
+//     remainingFromLastYear,
+//     carryoverLimit
+//   );
+
+//   const finalAnnualBalance = annualBase + carriedOverDays;
+
+//   /* =========================
+//      Return UserLeaveYear payload
+//   ========================= */
+//   return {
+//     year: targetYear,
+
+//     annual: {
+//       total: finalAnnualBalance,
+//       usedPaid: 0,
+//       // usedUnpaid: 0
+//     },
+
+//     meta: {
+//       annualBase,
+//       usedPaidLastYear: usedPaidDays,
+//       remainingFromLastYear,
+//       carryoverLimit,
+//       carriedOverDays,
+//       policySnapshot: settings
+//     }
+//   };
+// };
+
+//----------------------------------------------------------------------------------------------
+
+// helpers/calculateYearlyAnnualReset.js
+// ✅ tenantId في كل query — بنحسب داخل الشركة بس
+
+const Leave  = require('../models/leave.model');
 const getEffectiveLeaveSettings = require('./getEffectiveLeaveSettings');
 
-/**
- * 🧮 Calculate Annual Leave Reset for a User-Year
- *
- * ✔ Respects policy priority
- * ✔ Applies carryoverLimit
- * ✔ NO DB writes (pure calculation)
- * ✔ Output is UserLeaveYear-ready
- */
-module.exports = async function calculateYearlyAnnualReset({
-  user,
-  targetYear,
-  session
-}) {
-  if (!user || !targetYear) {
-    throw new Error('user and targetYear are required');
-  }
+module.exports = async function calculateYearlyAnnualReset({ user, targetYear, session, tenantId }) {
+  if (!user || !targetYear) throw new Error('user and targetYear are required');
 
   const lastYear = targetYear - 1;
 
-  /* =========================
-     Resolve effective policy
-  ========================= */
+  // ✅ tenantId ممرر لـ getEffectiveLeaveSettings
   const settings = await getEffectiveLeaveSettings({
-    userId: user._id,
-    role: user.role || null,
-    branchId: user.branch || null
+    tenantId,
+    userId:   user._id,
+    role:     user.role   || null,
+    branchId: user.branch || null,
   });
 
-  const annualBase = Number(settings?.annualDays ?? 0);
+  const annualBase     = Number(settings?.annualDays    ?? 0);
   const carryoverLimit = Number(settings?.carryoverLimit ?? 0);
 
-  /* =========================
-     Sum last year usage
-  ========================= */
-  const lastYearLeaves = await Leave.find({
-    user: user._id,
+  // ✅ tenantId في الـ Leave.find
+  const leaveQuery = {
+    user:      user._id,
     leaveType: 'annual',
-    status: 'approved',
-    leaveYear: lastYear
-  })
-    .session(session || null)
-    .lean();
+    status:    'approved',
+    leaveYear: lastYear,
+  };
+  if (tenantId) leaveQuery.tenantId = tenantId;
+
+  const lastYearLeaves = await Leave.find(leaveQuery).session(session || null).lean();
 
   const usedPaidDays = lastYearLeaves.reduce(
-    (sum, leave) => sum + Number(leave.metadata?.paidDays || 0),
-    0
+    (sum, leave) => sum + Number(leave.metadata?.paidDays || 0), 0
   );
 
-  /* =========================
-     Carryover calculation
-  ========================= */
-  const remainingFromLastYear = Math.max(
-    0,
-    annualBase - usedPaidDays
-  );
+  const remainingFromLastYear = Math.max(0, annualBase - usedPaidDays);
+  const carriedOverDays       = Math.min(remainingFromLastYear, carryoverLimit);
+  const finalAnnualBalance    = annualBase + carriedOverDays;
 
-  const carriedOverDays = Math.min(
-    remainingFromLastYear,
-    carryoverLimit
-  );
-
-  const finalAnnualBalance = annualBase + carriedOverDays;
-
-  /* =========================
-     Return UserLeaveYear payload
-  ========================= */
   return {
-    year: targetYear,
-
-    annual: {
-      total: finalAnnualBalance,
-      usedPaid: 0,
-      // usedUnpaid: 0
-    },
-
+    year:   targetYear,
+    annual: { total: finalAnnualBalance, usedPaid: 0 },
     meta: {
-      annualBase,
-      usedPaidLastYear: usedPaidDays,
-      remainingFromLastYear,
-      carryoverLimit,
-      carriedOverDays,
-      policySnapshot: settings
-    }
+      annualBase, usedPaidLastYear: usedPaidDays,
+      remainingFromLastYear, carryoverLimit, carriedOverDays,
+      policySnapshot: settings,
+    },
   };
 };

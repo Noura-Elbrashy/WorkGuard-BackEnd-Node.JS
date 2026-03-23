@@ -82,8 +82,15 @@
 
 
 const mongoose = require('mongoose');
+const tenantPlugin = require('../plugins/tenant.plugin');
+
 
 const leaveSchema = new mongoose.Schema({
+    tenantId: { type: mongoose.Schema.Types.ObjectId, 
+      ref: 'Tenant', 
+      required: true, 
+      index: true },
+      
   user: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
@@ -177,8 +184,22 @@ const leaveSchema = new mongoose.Schema({
 
 
 // Indexes
-leaveSchema.index({ user: 1, startDate: -1 });
-leaveSchema.index({ user: 1, status: 1 });
-leaveSchema.index({ leaveType: 1 });
+leaveSchema.index({ tenantId: 1,user: 1, startDate: -1 });
+leaveSchema.index({tenantId: 1, user: 1, status: 1 });
+leaveSchema.index({tenantId: 1, leaveType: 1 });
+leaveSchema.index({
+  tenantId: 1,
+  startDate: 1,
+  endDate: 1
+});
+
+leaveSchema.pre('validate', function(next) {
+  if (this.endDate < this.startDate) {
+    return next(new Error('endDate must be after startDate'));
+  }
+  next();
+});
+
+leaveSchema.plugin(tenantPlugin);
 
 module.exports = mongoose.model('Leave', leaveSchema);

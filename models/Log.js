@@ -1,13 +1,16 @@
 
 const mongoose = require('mongoose');
 
+const tenantPlugin = require('../plugins/tenant.plugin');
+
+
 const LOG_ACTIONS = [
 'adminYearlyLeaveReset',
 
   // Attendance actions
   'checkIn',
   'checkOut',
-  'systemNotification',
+  
   'transitRecorded',
   'transitExceededThreshold',
   'autoInvalidate_missingCheckout',
@@ -15,10 +18,9 @@ const LOG_ACTIONS = [
   'checkoutReminderSent',
   'adminEditAttendance',
 'adminUpdateAttendance',
-'ensure_daily_attendance_summary',
 'yearlyLeaveReset',
 'yearlySickReset',
-'auto_invalidate_open_attendances',
+
 'ensure_daily_attendance_summary',
 'auto_recalculate_day_after_invalidate',
   // Absence / Leave
@@ -104,6 +106,15 @@ const LOG_ACTIONS = [
 ];
 
 const logSchema = new mongoose.Schema({
+
+tenantId: { 
+  type: mongoose.Schema.Types.ObjectId, 
+  ref: 'Tenant',
+   required: true, 
+   index: true },
+
+
+
   // userId optional because some logs are system-generated
   userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: false },
 
@@ -113,7 +124,8 @@ const logSchema = new mongoose.Schema({
     enum: LOG_ACTIONS
   },
 
-  timestamp: { type: Date, default: Date.now },
+  timestamp: { type: Date, default: Date.now,index: true },
+
   ip: { type: String },
   lat: { type: Number },
   lng: { type: Number },
@@ -145,12 +157,18 @@ const logSchema = new mongoose.Schema({
   },
 
   requiresAttention: { type: Boolean, default: false },
-  metadata: { type: mongoose.Schema.Types.Mixed },
+  metadata: { type: mongoose.Schema.Types.Mixed,
+    select: false
+   },
 
   errorDetails: {
     code: String,
     message: String,
-    stack: String,
+    // stack: String,
+    stack: {
+  type: String,
+  select: false
+}
   },
 
   sessionId: String,
@@ -169,16 +187,22 @@ const logSchema = new mongoose.Schema({
   resolvedAt: Date,
 });
 
-logSchema.index({ userId: 1, timestamp: -1 });
-logSchema.index({ action: 1, timestamp: -1 });
-logSchema.index({ status: 1, timestamp: -1 });
-logSchema.index({ securityLevel: 1, timestamp: -1 });
-logSchema.index({ requiresAttention: 1, timestamp: -1 });
-logSchema.index({ branchId: 1, timestamp: -1 });
-logSchema.index({ deviceFingerprint: 1 });
-logSchema.index({ deviceId: 1 });
-logSchema.index({ timestamp: -1 });
-logSchema.index({ followUpStatus: 1 });
+
+//تمسح logs بعد 90 يوم
+logSchema.index({ timestamp: 1 }, { expireAfterSeconds: 60 * 60 * 24 * 90 });
+logSchema.index({ tenantId: 1, userId: 1, timestamp: -1 });
+logSchema.index({ tenantId: 1, action: 1, timestamp: -1 });
+
+
+
+logSchema.index({tenantId: 1, status: 1, timestamp: -1 });
+logSchema.index({ tenantId: 1,securityLevel: 1, timestamp: -1 });
+logSchema.index({ tenantId: 1,requiresAttention: 1, timestamp: -1 });
+logSchema.index({tenantId: 1, branchId: 1, timestamp: -1 });
+logSchema.index({tenantId: 1, deviceFingerprint: 1 });
+logSchema.index({tenantId: 1, deviceId: 1 });
+logSchema.index({ tenantId: 1,timestamp: -1 });
+logSchema.index({ tenantId: 1,followUpStatus: 1 });
 
 logSchema.pre('save', function(next) {
   const highSecurityActions = [
@@ -208,6 +232,9 @@ logSchema.pre('save', function(next) {
   }
   next();
 });
+
+
+logSchema.plugin(tenantPlugin);
 
 module.exports = mongoose.model('Log', logSchema);
 module.exports.LOG_ACTIONS = LOG_ACTIONS;

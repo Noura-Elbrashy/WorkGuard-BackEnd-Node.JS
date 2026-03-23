@@ -109,60 +109,103 @@
 //   handleBiometricsOnCheck
 // };
 
+
+//==================================================================================================
+
+
+
+// const Log = require('../models/Log');
+
+// /**
+//  * handleBiometricsOnCheck
+//  *
+//  * Backend trusts OS-level biometric verification.
+//  * No biometric data is stored or compared.
+//  */
+// async function handleBiometricsOnCheck({
+//   user,
+//   biometricVerified,
+//   type,
+//   req
+// }) {
+//   // 1️⃣ هل البصمة مطلوبة للموظف؟
+//   const requireBiometrics =
+//     user.securitySettings?.requireBiometrics === true;
+
+//   if (!requireBiometrics) {
+//     return { ok: true, mode: 'skipped' };
+//   }
+
+//   // 2️⃣ لازم الفرونت يقول verified = true
+//   if (biometricVerified !== true) {
+//     const err = new Error('Biometric verification required');
+//     err.status = 403;
+//     throw err;
+//   }
+
+//   // 3️⃣ تحديث حالة المستخدم
+//   user.biometricsEnabled = true;
+//   user.biometricsLastVerifiedAt = new Date();
+
+//   if (!user.biometricsRegisteredAt) {
+//     user.biometricsRegisteredAt = new Date();
+//   }
+
+//   await user.save();
+
+//   // 4️⃣ Log
+//   await Log.create({
+//     userId: user._id,
+//     action: 'biometricsVerification',
+//     status: 'success',
+//     reason: `Biometrics verified on ${type}`,
+//     metadata: {
+//       ip: req.ip,
+//       type
+//     }
+//   }).catch(() => {});
+
+//   return { ok: true, mode: 'verified' };
+// }
+
+// module.exports = {
+//   handleBiometricsOnCheck
+// };
+
+
+//-----------------------------------------------------------------
+
+// helpers/biometricsHelper.js
+// ✅ tenantId في الـ Log.create
+
 const Log = require('../models/Log');
 
-/**
- * handleBiometricsOnCheck
- *
- * Backend trusts OS-level biometric verification.
- * No biometric data is stored or compared.
- */
-async function handleBiometricsOnCheck({
-  user,
-  biometricVerified,
-  type,
-  req
-}) {
-  // 1️⃣ هل البصمة مطلوبة للموظف؟
-  const requireBiometrics =
-    user.securitySettings?.requireBiometrics === true;
+async function handleBiometricsOnCheck({ user, biometricVerified, type, req }) {
+  const requireBiometrics = user.securitySettings?.requireBiometrics === true;
+  if (!requireBiometrics) return { ok: true, mode: 'skipped' };
 
-  if (!requireBiometrics) {
-    return { ok: true, mode: 'skipped' };
-  }
-
-  // 2️⃣ لازم الفرونت يقول verified = true
   if (biometricVerified !== true) {
     const err = new Error('Biometric verification required');
     err.status = 403;
     throw err;
   }
 
-  // 3️⃣ تحديث حالة المستخدم
-  user.biometricsEnabled = true;
-  user.biometricsLastVerifiedAt = new Date();
-
-  if (!user.biometricsRegisteredAt) {
-    user.biometricsRegisteredAt = new Date();
-  }
-
+  user.biometricsEnabled          = true;
+  user.biometricsLastVerifiedAt   = new Date();
+  if (!user.biometricsRegisteredAt) user.biometricsRegisteredAt = new Date();
   await user.save();
 
-  // 4️⃣ Log
-  await Log.create({
-    userId: user._id,
-    action: 'biometricsVerification',
-    status: 'success',
-    reason: `Biometrics verified on ${type}`,
-    metadata: {
-      ip: req.ip,
-      type
-    }
+  // ✅ tenantId في الـ Log.create — بنجيبه من الـ user object
+  Log.create({
+    tenantId: user.tenantId,
+    userId:   user._id,
+    action:   'biometricsVerification',
+    status:   'success',
+    reason:   `Biometrics verified on ${type}`,
+    metadata: { ip: req.ip, type },
   }).catch(() => {});
 
   return { ok: true, mode: 'verified' };
 }
 
-module.exports = {
-  handleBiometricsOnCheck
-};
+module.exports = { handleBiometricsOnCheck };

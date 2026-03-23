@@ -601,455 +601,535 @@
 //   }
 // };
 
-const OvertimePolicy = require('../../models/OvertimePolicy');
-const Branch = require('../../models/Branch');
-const Department = require('../../models/Department');
-const User = require('../../models/User');
-const mongoose = require('mongoose');
 
-const scopeGuard = require('../../security/scopeGuard');
-const buildPolicyScopeFilter = require('../../security/policyScopeFilter');
-const canManagePolicy = require('../../security/policyGuard');
 
-const VALID_SCOPES = ['global','branch','department','role','user'];
+//==================================================================================================
 
-/* =========================================================
-   Helpers
-========================================================= */
 
-function validateTimeFormat(time, field){
+// const OvertimePolicy = require('../../models/OvertimePolicy');
+// const Branch = require('../../models/Branch');
+// const Department = require('../../models/Department');
+// const User = require('../../models/User');
+// const mongoose = require('mongoose');
 
-  if(!time) return null;
+// const scopeGuard = require('../../security/scopeGuard');
+// const buildPolicyScopeFilter = require('../../security/policyScopeFilter');
+// const canManagePolicy = require('../../security/policyGuard');
 
-  const regex=/^([01]\d|2[0-3]):([0-5]\d)$/;
+// const VALID_SCOPES = ['global','branch','department','role','user'];
 
-  if(!regex.test(time)){
-    return `${field} must be in HH:mm format (example: 22:00)`;
-  }
+// /* =========================================================
+//    Helpers
+// ========================================================= */
 
-  return null;
-}
+// function validateTimeFormat(time, field){
 
-function validateOTRule(rule, field){
+//   if(!time) return null;
 
-  if(!rule || typeof rule !== 'object') return null;
+//   const regex=/^([01]\d|2[0-3]):([0-5]\d)$/;
 
-  if(rule.enabled){
+//   if(!regex.test(time)){
+//     return `${field} must be in HH:mm format (example: 22:00)`;
+//   }
 
-    if(!['multiplier','fixed'].includes(rule.rateType)){
-      return `${field}.rateType must be multiplier or fixed`;
-    }
+//   return null;
+// }
 
-    if(rule.rateType==='multiplier'){
-      if(typeof rule.multiplier!=='number' || rule.multiplier<1){
-        return `${field}.multiplier must be >= 1`;
-      }
-    }
+// function validateOTRule(rule, field){
 
-    if(rule.rateType==='fixed'){
-      if(!rule.fixedRatePerHour || rule.fixedRatePerHour<=0){
-        return `${field}.fixedRatePerHour must be > 0`;
-      }
-    }
+//   if(!rule || typeof rule !== 'object') return null;
 
-    if(rule.minMinutes!=null && rule.maxMinutes!=null){
-      if(rule.maxMinutes < rule.minMinutes){
-        return `${field}.maxMinutes must be >= minMinutes`;
-      }
-    }
+//   if(rule.enabled){
 
-  }
+//     if(!['multiplier','fixed'].includes(rule.rateType)){
+//       return `${field}.rateType must be multiplier or fixed`;
+//     }
 
-  return null;
-}
+//     if(rule.rateType==='multiplier'){
+//       if(typeof rule.multiplier!=='number' || rule.multiplier<1){
+//         return `${field}.multiplier must be >= 1`;
+//       }
+//     }
 
-function validateRules(rules){
+//     if(rule.rateType==='fixed'){
+//       if(!rule.fixedRatePerHour || rule.fixedRatePerHour<=0){
+//         return `${field}.fixedRatePerHour must be > 0`;
+//       }
+//     }
 
-  if(!rules) return null;
+//     if(rule.minMinutes!=null && rule.maxMinutes!=null){
+//       if(rule.maxMinutes < rule.minMinutes){
+//         return `${field}.maxMinutes must be >= minMinutes`;
+//       }
+//     }
 
-  const minuteRules=['beforeShift','afterShiftDay','afterShiftNight'];
+//   }
 
-  for(const r of minuteRules){
+//   return null;
+// }
 
-    const err=validateOTRule(rules[r],`rules.${r}`);
+// function validateRules(rules){
 
-    if(err) return err;
+//   if(!rules) return null;
 
-  }
+//   const minuteRules=['beforeShift','afterShiftDay','afterShiftNight'];
 
-  const hourRules=['weeklyOff','holiday'];
+//   for(const r of minuteRules){
 
-  for(const r of hourRules){
+//     const err=validateOTRule(rules[r],`rules.${r}`);
 
-    const rule=rules[r];
+//     if(err) return err;
 
-    if(rule?.enabled){
+//   }
 
-      if(!['multiplier','fixed'].includes(rule.rateType)){
-        return `rules.${r}.rateType must be multiplier or fixed`;
-      }
+//   const hourRules=['weeklyOff','holiday'];
 
-      if(rule.rateType==='multiplier'){
-        if(typeof rule.multiplier!=='number' || rule.multiplier<1){
-          return `rules.${r}.multiplier must be >= 1`;
-        }
-      }
+//   for(const r of hourRules){
 
-      if(rule.rateType==='fixed'){
-        if(!rule.fixedRatePerHour || rule.fixedRatePerHour<=0){
-          return `rules.${r}.fixedRatePerHour must be > 0`;
-        }
-      }
+//     const rule=rules[r];
 
-      if(rule.maxHours!=null && rule.maxHours<=0){
-        return `rules.${r}.maxHours must be > 0`;
-      }
+//     if(rule?.enabled){
 
-    }
+//       if(!['multiplier','fixed'].includes(rule.rateType)){
+//         return `rules.${r}.rateType must be multiplier or fixed`;
+//       }
 
-  }
+//       if(rule.rateType==='multiplier'){
+//         if(typeof rule.multiplier!=='number' || rule.multiplier<1){
+//           return `rules.${r}.multiplier must be >= 1`;
+//         }
+//       }
 
-  return null;
-}
+//       if(rule.rateType==='fixed'){
+//         if(!rule.fixedRatePerHour || rule.fixedRatePerHour<=0){
+//           return `rules.${r}.fixedRatePerHour must be > 0`;
+//         }
+//       }
 
-/* =========================================================
-   GET policies
-========================================================= */
+//       if(rule.maxHours!=null && rule.maxHours<=0){
+//         return `rules.${r}.maxHours must be > 0`;
+//       }
 
-exports.getAllPolicies = async (req,res)=>{
+//     }
 
-  try{
+//   }
 
-    const {page=1,limit=20,scope,isActive}=req.query;
+//   return null;
+// }
 
-    const pageNum=Math.max(parseInt(page)||1,1);
-    const limitNum=Math.min(parseInt(limit)||20,100);
-    const skip=(pageNum-1)*limitNum;
+// /* =========================================================
+//    GET policies
+// ========================================================= */
 
-    // const query={
-    //   ...buildPolicyScopeFilter(req.user)
-    // };
-const query = await buildPolicyScopeFilter(req.user);
-console.log("QUERY USED:", JSON.stringify(query,null,2));
-    if(scope){
+// exports.getAllPolicies = async (req,res)=>{
 
-      if(!VALID_SCOPES.includes(scope)){
-        return res.status(400).json({
-          message:`scope must be one of: ${VALID_SCOPES.join(', ')}`
-        });
-      }
+//   try{
 
-      query.scope=scope;
+//     const {page=1,limit=20,scope,isActive}=req.query;
 
-    }
+//     const pageNum=Math.max(parseInt(page)||1,1);
+//     const limitNum=Math.min(parseInt(limit)||20,100);
+//     const skip=(pageNum-1)*limitNum;
 
-    if(isActive!==undefined){
-      query.isActive=isActive==='true';
-    }
+//     // const query={
+//     //   ...buildPolicyScopeFilter(req.user)
+//     // };
+// const query = await buildPolicyScopeFilter(req.user);
+// console.log("QUERY USED:", JSON.stringify(query,null,2));
+//     if(scope){
 
-    const [policies,total]=await Promise.all([
+//       if(!VALID_SCOPES.includes(scope)){
+//         return res.status(400).json({
+//           message:`scope must be one of: ${VALID_SCOPES.join(', ')}`
+//         });
+//       }
 
-      OvertimePolicy.find(query)
-      .sort({createdAt:-1})
-      .skip(skip)
-      .limit(limitNum)
-      .lean(),
+//       query.scope=scope;
 
-      OvertimePolicy.countDocuments(query)
+//     }
 
-    ]);
+//     if(isActive!==undefined){
+//       query.isActive=isActive==='true';
+//     }
 
-    const branchIds=[];
-    const departmentIds=[];
-    const userIds=[];
+//     const [policies,total]=await Promise.all([
 
-    for(const p of policies){
+//       OvertimePolicy.find(query)
+//       .sort({createdAt:-1})
+//       .skip(skip)
+//       .limit(limitNum)
+//       .lean(),
 
-      if(p.scope==='branch') branchIds.push(p.scopeId);
-      if(p.scope==='department') departmentIds.push(p.scopeId);
-      if(p.scope==='user') userIds.push(p.scopeId);
+//       OvertimePolicy.countDocuments(query)
 
-    }
+//     ]);
 
-    const [branches,depts,users]=await Promise.all([
+//     const branchIds=[];
+//     const departmentIds=[];
+//     const userIds=[];
 
-      branchIds.length
-        ? Branch.find({_id:{$in:branchIds}}).select('name').lean()
-        : [],
+//     for(const p of policies){
 
-      departmentIds.length
-        ? Department.find({_id:{$in:departmentIds}}).select('name').lean()
-        : [],
+//       if(p.scope==='branch') branchIds.push(p.scopeId);
+//       if(p.scope==='department') departmentIds.push(p.scopeId);
+//       if(p.scope==='user') userIds.push(p.scopeId);
 
-      userIds.length
-        ? User.find({_id:{$in:userIds}}).select('name').lean()
-        : []
+//     }
 
-    ]);
+//     const [branches,depts,users]=await Promise.all([
 
-    const branchMap=new Map(branches.map(b=>[String(b._id),b.name]));
-    const deptMap=new Map(depts.map(d=>[String(d._id),d.name]));
-    const userMap=new Map(users.map(u=>[String(u._id),u.name]));
+//       branchIds.length
+//         ? Branch.find({_id:{$in:branchIds}}).select('name').lean()
+//         : [],
 
-    for(const p of policies){
+//       departmentIds.length
+//         ? Department.find({_id:{$in:departmentIds}}).select('name').lean()
+//         : [],
 
-      if(p.scope==='branch'){
-        p.scopeName=branchMap.get(String(p.scopeId)) || null;
-      }
+//       userIds.length
+//         ? User.find({_id:{$in:userIds}}).select('name').lean()
+//         : []
 
-      if(p.scope==='department'){
-        p.scopeName=deptMap.get(String(p.scopeId)) || null;
-      }
+//     ]);
 
-      if(p.scope==='user'){
-        p.scopeName=userMap.get(String(p.scopeId)) || null;
-      }
+//     const branchMap=new Map(branches.map(b=>[String(b._id),b.name]));
+//     const deptMap=new Map(depts.map(d=>[String(d._id),d.name]));
+//     const userMap=new Map(users.map(u=>[String(u._id),u.name]));
 
-      if(p.scope==='role'){
-        p.scopeName=p.scopeId;
-      }
+//     for(const p of policies){
 
-    }
+//       if(p.scope==='branch'){
+//         p.scopeName=branchMap.get(String(p.scopeId)) || null;
+//       }
 
-    res.json({
+//       if(p.scope==='department'){
+//         p.scopeName=deptMap.get(String(p.scopeId)) || null;
+//       }
 
-      data:policies,
+//       if(p.scope==='user'){
+//         p.scopeName=userMap.get(String(p.scopeId)) || null;
+//       }
 
-      pagination:{
-        page:pageNum,
-        limit:limitNum,
-        total,
-        pages:Math.ceil(total/limitNum)
-      }
+//       if(p.scope==='role'){
+//         p.scopeName=p.scopeId;
+//       }
 
-    });
+//     }
 
-  }catch(err){
+//     res.json({
 
-    console.error('GET OVERTIME POLICIES ERROR:',err);
+//       data:policies,
 
-    res.status(500).json({
-      message:'Failed to fetch overtime policies'
-    });
+//       pagination:{
+//         page:pageNum,
+//         limit:limitNum,
+//         total,
+//         pages:Math.ceil(total/limitNum)
+//       }
 
-  }
+//     });
 
-};
+//   }catch(err){
 
-/* =========================================================
-   GET policy by ID
-========================================================= */
+//     console.error('GET OVERTIME POLICIES ERROR:',err);
 
-exports.getPolicyById = async (req,res)=>{
+//     res.status(500).json({
+//       message:'Failed to fetch overtime policies'
+//     });
 
-  try{
+//   }
 
-    if(!mongoose.Types.ObjectId.isValid(req.params.id)){
-      return res.status(400).json({message:'Invalid id'});
-    }
+// };
 
-    const policy=await OvertimePolicy.findById(req.params.id).lean();
+// /* =========================================================
+//    GET policy by ID
+// ========================================================= */
 
-    if(!policy){
-      return res.status(404).json({message:'Policy not found'});
-    }
+// exports.getPolicyById = async (req,res)=>{
 
-    if(!await canManagePolicy(req.user,policy)){
-      return res.status(403).json({
-        message:'You are not allowed to view this policy'
-      });
-    }
+//   try{
 
-    res.json({data:policy});
+//     if(!mongoose.Types.ObjectId.isValid(req.params.id)){
+//       return res.status(400).json({message:'Invalid id'});
+//     }
 
-  }catch(err){
+//     const policy=await OvertimePolicy.findById(req.params.id).lean();
 
-    console.error(err);
+//     if(!policy){
+//       return res.status(404).json({message:'Policy not found'});
+//     }
 
-    res.status(500).json({
-      message:'Failed to fetch policy'
-    });
+//     if(!await canManagePolicy(req.user,policy)){
+//       return res.status(403).json({
+//         message:'You are not allowed to view this policy'
+//       });
+//     }
 
-  }
+//     res.json({data:policy});
 
-};
+//   }catch(err){
 
-/* =========================================================
-   CREATE
-========================================================= */
+//     console.error(err);
 
-exports.createPolicy = async (req,res)=>{
+//     res.status(500).json({
+//       message:'Failed to fetch policy'
+//     });
 
-  try{
+//   }
 
-    const {name,scope,scopeId,nightShift,rules,monthlyCap}=req.body;
-console.log('ADMIN BRANCHES', req.user.adminScope?.branches);
-console.log('REQUEST BRANCH', scopeId);
+// };
 
-    if(!name?.trim()){
-      return res.status(400).json({message:'name is required'});
-    }
+// /* =========================================================
+//    CREATE
+// ========================================================= */
 
-    if(!scope || !VALID_SCOPES.includes(scope)){
-      return res.status(400).json({
-        message:`scope must be one of: ${VALID_SCOPES.join(', ')}`
-      });
-    }
-// منع branch admin من إنشاء role policy
-if (scope === 'role') {
-  if (req.user.adminScope?.type !== 'GLOBAL') {
-    return res.status(403).json({
-      message: 'Only GLOBAL admin can create role policies'
-    });
-  }
-}
+// exports.createPolicy = async (req,res)=>{
 
+//   try{
 
-    if(scope!=='global' && !scopeId){
-      return res.status(400).json({message:'scopeId is required'});
-    }
+//     const {name,scope,scopeId,nightShift,rules,monthlyCap}=req.body;
+// console.log('ADMIN BRANCHES', req.user.adminScope?.branches);
+// console.log('REQUEST BRANCH', scopeId);
 
-    /* SECURITY */
+//     if(!name?.trim()){
+//       return res.status(400).json({message:'name is required'});
+//     }
 
-    if(scope==='branch'){
-      if(!await scopeGuard.canAccessBranch(req.user,scopeId)){
-        return res.status(403).json({
-          message:'Branch outside your scope'
-        });
-      }
-    }
+//     if(!scope || !VALID_SCOPES.includes(scope)){
+//       return res.status(400).json({
+//         message:`scope must be one of: ${VALID_SCOPES.join(', ')}`
+//       });
+//     }
+// // منع branch admin من إنشاء role policy
+// if (scope === 'role') {
+//   if (req.user.adminScope?.type !== 'GLOBAL') {
+//     return res.status(403).json({
+//       message: 'Only GLOBAL admin can create role policies'
+//     });
+//   }
+// }
 
-    if(scope==='user'){
-      if(!await scopeGuard.canAccessUser(req.user,scopeId)){
-        return res.status(403).json({
-          message:'User outside your scope'
-        });
-      }
-    }
 
-    if(scope==='department'){
+//     if(scope!=='global' && !scopeId){
+//       return res.status(400).json({message:'scopeId is required'});
+//     }
 
-      const dept=await Department.findById(scopeId)
-        .select('branch')
-        .lean();
+//     /* SECURITY */
+
+//     if(scope==='branch'){
+//       if(!await scopeGuard.canAccessBranch(req.user,scopeId)){
+//         return res.status(403).json({
+//           message:'Branch outside your scope'
+//         });
+//       }
+//     }
+
+//     if(scope==='user'){
+//       if(!await scopeGuard.canAccessUser(req.user,scopeId)){
+//         return res.status(403).json({
+//           message:'User outside your scope'
+//         });
+//       }
+//     }
+
+//     if(scope==='department'){
+
+//       const dept=await Department.findById(scopeId)
+//         .select('branch')
+//         .lean();
 
 
         
-      if(!dept){
-        return res.status(400).json({
-          message:'Department not found'
-        });
-      }
+//       if(!dept){
+//         return res.status(400).json({
+//           message:'Department not found'
+//         });
+//       }
 
-      if(!await scopeGuard.canAccessBranch(req.user,dept.branch)){
-        return res.status(403).json({
-          message:'Department outside your scope'
-        });
-      }
+//       if(!await scopeGuard.canAccessBranch(req.user,dept.branch)){
+//         return res.status(403).json({
+//           message:'Department outside your scope'
+//         });
+//       }
 
-    }
+//     }
 
-    /* VALIDATION */
+//     /* VALIDATION */
 
-    if(nightShift){
+//     if(nightShift){
 
-      const startErr=validateTimeFormat(
-        nightShift.startTime,
-        'nightShift.startTime'
-      );
+//       const startErr=validateTimeFormat(
+//         nightShift.startTime,
+//         'nightShift.startTime'
+//       );
 
-      const endErr=validateTimeFormat(
-        nightShift.endTime,
-        'nightShift.endTime'
-      );
+//       const endErr=validateTimeFormat(
+//         nightShift.endTime,
+//         'nightShift.endTime'
+//       );
 
-      if(startErr) return res.status(400).json({message:startErr});
-      if(endErr) return res.status(400).json({message:endErr});
+//       if(startErr) return res.status(400).json({message:startErr});
+//       if(endErr) return res.status(400).json({message:endErr});
 
-    }
+//     }
 
-    const rulesErr=validateRules(rules);
+//     const rulesErr=validateRules(rules);
 
-    if(rulesErr){
-      return res.status(400).json({message:rulesErr});
-    }
+//     if(rulesErr){
+//       return res.status(400).json({message:rulesErr});
+//     }
 
-    if(monthlyCap?.enabled){
+//     if(monthlyCap?.enabled){
 
-      if(!monthlyCap.maxHours || monthlyCap.maxHours<=0){
-        return res.status(400).json({
-          message:'monthlyCap.maxHours must be > 0'
-        });
-      }
+//       if(!monthlyCap.maxHours || monthlyCap.maxHours<=0){
+//         return res.status(400).json({
+//           message:'monthlyCap.maxHours must be > 0'
+//         });
+//       }
 
-    }
+//     }
 
-    const existing=await OvertimePolicy.findOne({
-      scope,
-      scopeId:scopeId || null,
-      isActive:true
-    });
+//     const existing=await OvertimePolicy.findOne({
+//       scope,
+//       scopeId:scopeId || null,
+//       isActive:true
+//     });
 
-    if(existing){
-      return res.status(409).json({
-        message:'Active policy already exists',
-        existingId:existing._id
-      });
-    }
+//     if(existing){
+//       return res.status(409).json({
+//         message:'Active policy already exists',
+//         existingId:existing._id
+//       });
+//     }
 
-    const policy=await OvertimePolicy.create({
+//     const policy=await OvertimePolicy.create({
 
-      name:name.trim(),
-      scope,
-  //     scopeId: scopeId
-  // ? new mongoose.Types.ObjectId(scopeId)
-  // : null,
+//       name:name.trim(),
+//       scope,
+//   //     scopeId: scopeId
+//   // ? new mongoose.Types.ObjectId(scopeId)
+//   // : null,
 
-scopeId:
-  scope === 'role'
-    ? scopeId
-    : scopeId
-      ? new mongoose.Types.ObjectId(scopeId)
-      : null,
+// scopeId:
+//   scope === 'role'
+//     ? scopeId
+//     : scopeId
+//       ? new mongoose.Types.ObjectId(scopeId)
+//       : null,
 
-      nightShift,
-      rules,
-      monthlyCap,
-      createdBy:req.user._id
+//       nightShift,
+//       rules,
+//       monthlyCap,
+//       createdBy:req.user._id
 
-    });
+//     });
 
-    res.status(201).json({data:policy});
+//     res.status(201).json({data:policy});
 
-  }catch(err){
+//   }catch(err){
 
-    console.error('CREATE OVERTIME POLICY ERROR:',err);
+//     console.error('CREATE OVERTIME POLICY ERROR:',err);
 
-    res.status(500).json({
-      message:'Failed to create overtime policy'
-    });
+//     res.status(500).json({
+//       message:'Failed to create overtime policy'
+//     });
 
-  }
+//   }
 
-};
+// };
 
-/* =========================================================
-   UPDATE
-========================================================= */
+// /* =========================================================
+//    UPDATE
+// ========================================================= */
 
+// // exports.updatePolicy = async (req,res)=>{
+
+// //   try{
+
+// //     const policy=await OvertimePolicy.findById(req.params.id);
+
+// //     if(!policy){
+// //       return res.status(404).json({
+// //         message:'Policy not found'
+// //       });
+// //     }
+
+// //     if(!await canManagePolicy(req.user,policy)){
+// //       return res.status(403).json({
+// //         message:'You are not allowed to manage this policy'
+// //       });
+// //     }
+
+// //     delete req.body.scope;
+// //     delete req.body.scopeId;
+
+// //     const rulesErr=validateRules(req.body.rules);
+
+// //     if(rulesErr){
+// //       return res.status(400).json({message:rulesErr});
+// //     }
+
+// // نتحقق هل هناك تغيير فعلي
+// // const incoming = JSON.stringify(req.body);
+// // const current = JSON.stringify({
+// //   name: policy.name,
+// //   nightShift: policy.nightShift,
+// //   rules: policy.rules,
+// //   monthlyCap: policy.monthlyCap
+// // });
+
+// // if (incoming === current) {
+// //   return res.status(200).json({
+// //     data: policy,
+// //     message: "No changes detected"
+// //   });
+// // }
+
+// // Object.assign(policy, req.body);
+
+// // policy.version = (policy.version || 1) + 1;
+
+// // await policy.save();
+
+// //     res.json({data:policy});
+
+// //   }catch(err){
+
+// //     console.error('UPDATE OVERTIME POLICY ERROR:',err);
+
+// //     res.status(500).json({
+// //       message:'Failed to update overtime policy'
+// //     });
+
+// //   }
+
+// // };
 // exports.updatePolicy = async (req,res)=>{
 
 //   try{
 
-//     const policy=await OvertimePolicy.findById(req.params.id);
+//     console.log("==== UPDATE POLICY START ====");
+//     console.log("USER:", req.user?._id);
+//     console.log("ADMIN TYPE:", req.user?.adminScope?.type);
+//     console.log("BODY:", req.body);
+
+//     const policy = await OvertimePolicy.findById(req.params.id);
+
+//     console.log("POLICY FOUND:", policy);
 
 //     if(!policy){
+//       console.log("POLICY NOT FOUND");
 //       return res.status(404).json({
 //         message:'Policy not found'
 //       });
 //     }
 
-//     if(!await canManagePolicy(req.user,policy)){
+//     const allowed = await canManagePolicy(req.user,policy);
+
+//     console.log("CAN MANAGE POLICY:", allowed);
+
+//     if(!allowed){
+//       console.log("ACCESS DENIED");
 //       return res.status(403).json({
 //         message:'You are not allowed to manage this policy'
 //       });
@@ -1058,13 +1138,15 @@ scopeId:
 //     delete req.body.scope;
 //     delete req.body.scopeId;
 
-//     const rulesErr=validateRules(req.body.rules);
+//     const rulesErr = validateRules(req.body.rules);
+
+//     console.log("RULE VALIDATION:", rulesErr);
 
 //     if(rulesErr){
 //       return res.status(400).json({message:rulesErr});
 //     }
 
-// نتحقق هل هناك تغيير فعلي
+//     // نتحقق هل هناك تغيير فعلي
 // const incoming = JSON.stringify(req.body);
 // const current = JSON.stringify({
 //   name: policy.name,
@@ -1086,6 +1168,8 @@ scopeId:
 
 // await policy.save();
 
+//     console.log("POLICY UPDATED SUCCESS");
+
 //     res.json({data:policy});
 
 //   }catch(err){
@@ -1099,223 +1183,505 @@ scopeId:
 //   }
 
 // };
-exports.updatePolicy = async (req,res)=>{
+// /* =========================================================
+//    DELETE (soft)
+// ========================================================= */
 
-  try{
+// exports.deletePolicy = async (req,res)=>{
 
-    console.log("==== UPDATE POLICY START ====");
-    console.log("USER:", req.user?._id);
-    console.log("ADMIN TYPE:", req.user?.adminScope?.type);
-    console.log("BODY:", req.body);
+//   try{
 
-    const policy = await OvertimePolicy.findById(req.params.id);
+//     const policy=await OvertimePolicy.findById(req.params.id);
 
-    console.log("POLICY FOUND:", policy);
+//     if(!policy){
+//       return res.status(404).json({
+//         message:'Policy not found'
+//       });
+//     }
 
-    if(!policy){
-      console.log("POLICY NOT FOUND");
-      return res.status(404).json({
-        message:'Policy not found'
-      });
+//     if(!await canManagePolicy(req.user,policy)){
+//       return res.status(403).json({
+//         message:'You are not allowed to manage this policy'
+//       });
+//     }
+
+//     policy.isActive=false;
+
+//     await policy.save();
+
+//     res.json({success:true});
+
+//   }catch(err){
+
+//     console.error(err);
+
+//     res.status(500).json({
+//       message:'Failed to delete overtime policy'
+//     });
+
+//   }
+
+// };
+
+// /* =========================================================
+//    ACTIVATE
+// ========================================================= */
+
+// exports.activatePolicy = async (req,res)=>{
+
+//   try{
+
+//     if(!mongoose.Types.ObjectId.isValid(req.params.id)){
+//       return res.status(400).json({message:'Invalid id'});
+//     }
+
+//     const policy = await OvertimePolicy.findById(req.params.id);
+
+//     if(!policy){
+//       return res.status(404).json({
+//         message:'Policy not found'
+//       });
+//     }
+
+//     if(!await canManagePolicy(req.user,policy)){
+//       return res.status(403).json({
+//         message:'You are not allowed to manage this policy'
+//       });
+//     }
+
+//     if(policy.isActive){
+//       return res.status(400).json({
+//         message:'Policy already active'
+//       });
+//     }
+
+//     const conflict = await OvertimePolicy.findOne({
+//       _id: { $ne: policy._id },
+//       scope: policy.scope,
+//       scopeId: policy.scopeId,
+//       isActive: true
+//     });
+
+//     if(conflict){
+//       return res.status(409).json({
+//         message:'Another active policy exists',
+//         conflictId: conflict._id
+//       });
+//     }
+
+//     policy.isActive = true;
+
+//     await policy.save();
+
+//     res.json({data:policy});
+
+//   }catch(err){
+
+//     console.error(err);
+
+//     res.status(500).json({
+//       message:'Failed to activate policy'
+//     });
+
+//   }
+
+// };
+
+// /* =========================================================
+//    HARD DELETE
+// ========================================================= */
+
+// exports.hardDeletePolicy = async (req,res)=>{
+
+//   try{
+
+//     if(!mongoose.Types.ObjectId.isValid(req.params.id)){
+//       return res.status(400).json({message:'Invalid id'});
+//     }
+
+//     const policy = await OvertimePolicy.findById(req.params.id);
+
+//     if(!policy){
+//       return res.status(404).json({
+//         message:'Policy not found'
+//       });
+//     }
+
+//     await policy.deleteOne();
+
+//     res.json({
+//       success:true
+//     });
+
+//   }catch(err){
+
+//     console.error(err);
+
+//     res.status(500).json({
+//       message:'Failed to hard delete policy'
+//     });
+
+//   }
+
+// };
+
+//-----------------------------------------------------------------------------------------------------
+
+/* ============================================================
+   controllers/overtimeBonus/overtimePolicyController.js
+   ✅ Multi-tenant SaaS — tenantId في كل query بدون استثناء
+   ✅ المنطق الأصلي محفوظ 100%
+   ============================================================ */
+
+const OvertimePolicy = require('../../models/OvertimePolicy');
+const Branch         = require('../../models/Branch');
+const Department     = require('../../models/Department');
+const User           = require('../../models/User');
+const mongoose       = require('mongoose');
+
+const scopeGuard             = require('../../security/scopeGuard');
+const buildPolicyScopeFilter = require('../../security/policyScopeFilter');
+const canManagePolicy        = require('../../security/policyGuard');
+
+const VALID_SCOPES = ['global', 'branch', 'department', 'role', 'user'];
+
+/* =========================================================
+   Helpers — pure functions, مش محتاجين تغيير
+========================================================= */
+function validateTimeFormat(time, field) {
+  if (!time) return null;
+  if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(time))
+    return `${field} must be in HH:mm format (example: 22:00)`;
+  return null;
+}
+
+function validateOTRule(rule, field) {
+  if (!rule || typeof rule !== 'object') return null;
+  if (rule.enabled) {
+    if (!['multiplier', 'fixed'].includes(rule.rateType))
+      return `${field}.rateType must be multiplier or fixed`;
+    if (rule.rateType === 'multiplier' && (typeof rule.multiplier !== 'number' || rule.multiplier < 1))
+      return `${field}.multiplier must be >= 1`;
+    if (rule.rateType === 'fixed' && (!rule.fixedRatePerHour || rule.fixedRatePerHour <= 0))
+      return `${field}.fixedRatePerHour must be > 0`;
+    if (rule.minMinutes != null && rule.maxMinutes != null && rule.maxMinutes < rule.minMinutes)
+      return `${field}.maxMinutes must be >= minMinutes`;
+  }
+  return null;
+}
+
+function validateRules(rules) {
+  if (!rules) return null;
+  for (const r of ['beforeShift', 'afterShiftDay', 'afterShiftNight']) {
+    const err = validateOTRule(rules[r], `rules.${r}`);
+    if (err) return err;
+  }
+  for (const r of ['weeklyOff', 'holiday']) {
+    const rule = rules[r];
+    if (rule?.enabled) {
+      if (!['multiplier', 'fixed'].includes(rule.rateType)) return `rules.${r}.rateType must be multiplier or fixed`;
+      if (rule.rateType === 'multiplier' && (typeof rule.multiplier !== 'number' || rule.multiplier < 1)) return `rules.${r}.multiplier must be >= 1`;
+      if (rule.rateType === 'fixed' && (!rule.fixedRatePerHour || rule.fixedRatePerHour <= 0)) return `rules.${r}.fixedRatePerHour must be > 0`;
+      if (rule.maxHours != null && rule.maxHours <= 0) return `rules.${r}.maxHours must be > 0`;
+    }
+  }
+  return null;
+}
+
+
+/* =========================================================
+   GET ALL POLICIES
+========================================================= */
+exports.getAllPolicies = async (req, res) => {
+  try {
+    const { page = 1, limit = 20, scope, isActive } = req.query;
+    const pageNum  = Math.max(parseInt(page) || 1, 1);
+    const limitNum = Math.min(parseInt(limit) || 20, 100);
+    const skip     = (pageNum - 1) * limitNum;
+
+    // ✅ scopeFilter أول — tenantId آخر
+    const scopeQuery = await buildPolicyScopeFilter(req.user);
+    const query      = { ...scopeQuery, tenantId: req.tenantId };
+
+    console.log('QUERY USED:', JSON.stringify(query, null, 2));
+
+    if (scope) {
+      if (!VALID_SCOPES.includes(scope))
+        return res.status(400).json({ message: `scope must be one of: ${VALID_SCOPES.join(', ')}` });
+      query.scope = scope;
+    }
+    if (isActive !== undefined) query.isActive = isActive === 'true';
+
+    const [policies, total] = await Promise.all([
+      OvertimePolicy.find(query).sort({ createdAt: -1 }).skip(skip).limit(limitNum).lean(),
+      OvertimePolicy.countDocuments(query),
+    ]);
+
+    const branchIds = [], departmentIds = [], userIds = [];
+    for (const p of policies) {
+      if (p.scope === 'branch')     branchIds.push(p.scopeId);
+      if (p.scope === 'department') departmentIds.push(p.scopeId);
+      if (p.scope === 'user')       userIds.push(p.scopeId);
     }
 
-    const allowed = await canManagePolicy(req.user,policy);
+    // ✅ tenantId في الـ sub-queries
+    const [branches, depts, users] = await Promise.all([
+      branchIds.length     ? Branch.find({ _id: { $in: branchIds }, tenantId: req.tenantId }).select('name').lean()         : [],
+      departmentIds.length ? Department.find({ _id: { $in: departmentIds }, tenantId: req.tenantId }).select('name').lean() : [],
+      userIds.length       ? User.find({ _id: { $in: userIds }, tenantId: req.tenantId }).select('name').lean()             : [],
+    ]);
 
-    console.log("CAN MANAGE POLICY:", allowed);
+    const branchMap = new Map(branches.map(b => [String(b._id), b.name]));
+    const deptMap   = new Map(depts.map(d => [String(d._id), d.name]));
+    const userMap   = new Map(users.map(u => [String(u._id), u.name]));
 
-    if(!allowed){
-      console.log("ACCESS DENIED");
-      return res.status(403).json({
-        message:'You are not allowed to manage this policy'
-      });
+    for (const p of policies) {
+      if (p.scope === 'branch')     p.scopeName = branchMap.get(String(p.scopeId)) || null;
+      if (p.scope === 'department') p.scopeName = deptMap.get(String(p.scopeId))   || null;
+      if (p.scope === 'user')       p.scopeName = userMap.get(String(p.scopeId))   || null;
+      if (p.scope === 'role')       p.scopeName = p.scopeId;
     }
+
+    res.json({ data: policies, pagination: { page: pageNum, limit: limitNum, total, pages: Math.ceil(total / limitNum) } });
+
+  } catch (err) {
+    console.error('GET OVERTIME POLICIES ERROR:', err);
+    res.status(500).json({ message: 'Failed to fetch overtime policies' });
+  }
+};
+
+
+/* =========================================================
+   GET POLICY BY ID
+========================================================= */
+exports.getPolicyById = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id))
+      return res.status(400).json({ message: 'Invalid id' });
+
+    // ✅ tenantId في الـ findOne
+    const policy = await OvertimePolicy.findOne({ _id: req.params.id, tenantId: req.tenantId }).lean();
+    if (!policy) return res.status(404).json({ message: 'Policy not found' });
+
+    if (!await canManagePolicy(req.user, policy))
+      return res.status(403).json({ message: 'You are not allowed to view this policy' });
+
+    res.json({ data: policy });
+
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ message: 'Failed to fetch policy' });
+  }
+};
+
+
+/* =========================================================
+   CREATE
+========================================================= */
+exports.createPolicy = async (req, res) => {
+  try {
+    const { name, scope, scopeId, nightShift, rules, monthlyCap } = req.body;
+
+    console.log('ADMIN BRANCHES', req.user.adminScope?.branches);
+    console.log('REQUEST BRANCH', scopeId);
+
+    if (!name?.trim())
+      return res.status(400).json({ message: 'name is required' });
+    if (!scope || !VALID_SCOPES.includes(scope))
+      return res.status(400).json({ message: `scope must be one of: ${VALID_SCOPES.join(', ')}` });
+
+    if (scope === 'role' && req.user.adminScope?.type !== 'GLOBAL')
+      return res.status(403).json({ message: 'Only GLOBAL admin can create role policies' });
+
+    if (scope !== 'global' && !scopeId)
+      return res.status(400).json({ message: 'scopeId is required' });
+
+    // Security checks
+    if (scope === 'branch' && !await scopeGuard.canAccessBranch(req.user, scopeId))
+      return res.status(403).json({ message: 'Branch outside your scope' });
+
+    if (scope === 'user' && !await scopeGuard.canAccessUser(req.user, scopeId))
+      return res.status(403).json({ message: 'User outside your scope' });
+
+    if (scope === 'department') {
+      // ✅ tenantId في الـ Department query
+      const dept = await Department.findOne({ _id: scopeId, tenantId: req.tenantId }).select('branch').lean();
+      if (!dept) return res.status(400).json({ message: 'Department not found' });
+      if (!await scopeGuard.canAccessBranch(req.user, dept.branch))
+        return res.status(403).json({ message: 'Department outside your scope' });
+    }
+
+    // Validation
+    if (nightShift) {
+      const startErr = validateTimeFormat(nightShift.startTime, 'nightShift.startTime');
+      const endErr   = validateTimeFormat(nightShift.endTime,   'nightShift.endTime');
+      if (startErr) return res.status(400).json({ message: startErr });
+      if (endErr)   return res.status(400).json({ message: endErr });
+    }
+
+    const rulesErr = validateRules(rules);
+    if (rulesErr) return res.status(400).json({ message: rulesErr });
+
+    if (monthlyCap?.enabled && (!monthlyCap.maxHours || monthlyCap.maxHours <= 0))
+      return res.status(400).json({ message: 'monthlyCap.maxHours must be > 0' });
+
+    // ✅ tenantId في الـ duplicate check
+    const existing = await OvertimePolicy.findOne({
+      tenantId: req.tenantId,
+      scope,
+      scopeId:  scopeId || null,
+      isActive: true,
+    });
+    if (existing)
+      return res.status(409).json({ message: 'Active policy already exists', existingId: existing._id });
+
+    // ✅ tenantId في الـ create
+    const policy = await OvertimePolicy.create({
+      tenantId:  req.tenantId,
+      name:      name.trim(),
+      scope,
+      scopeId:   scope === 'role' ? scopeId : scopeId ? new mongoose.Types.ObjectId(scopeId) : null,
+      nightShift, rules, monthlyCap,
+      createdBy: req.user._id,
+    });
+
+    res.status(201).json({ data: policy });
+
+  } catch (err) {
+    console.error('CREATE OVERTIME POLICY ERROR:', err);
+    res.status(500).json({ message: 'Failed to create overtime policy' });
+  }
+};
+
+
+/* =========================================================
+   UPDATE
+========================================================= */
+exports.updatePolicy = async (req, res) => {
+  try {
+    console.log('==== UPDATE POLICY START ====');
+    console.log('USER:', req.user?._id);
+    console.log('ADMIN TYPE:', req.user?.adminScope?.type);
+    console.log('BODY:', req.body);
+
+    // ✅ tenantId في الـ findOne
+    const policy = await OvertimePolicy.findOne({ _id: req.params.id, tenantId: req.tenantId });
+    console.log('POLICY FOUND:', policy);
+
+    if (!policy) return res.status(404).json({ message: 'Policy not found' });
+
+    const allowed = await canManagePolicy(req.user, policy);
+    console.log('CAN MANAGE POLICY:', allowed);
+
+    if (!allowed) return res.status(403).json({ message: 'You are not allowed to manage this policy' });
 
     delete req.body.scope;
     delete req.body.scopeId;
 
     const rulesErr = validateRules(req.body.rules);
+    console.log('RULE VALIDATION:', rulesErr);
+    if (rulesErr) return res.status(400).json({ message: rulesErr });
 
-    console.log("RULE VALIDATION:", rulesErr);
+    const incoming = JSON.stringify(req.body);
+    const current  = JSON.stringify({ name: policy.name, nightShift: policy.nightShift, rules: policy.rules, monthlyCap: policy.monthlyCap });
 
-    if(rulesErr){
-      return res.status(400).json({message:rulesErr});
-    }
+    if (incoming === current)
+      return res.status(200).json({ data: policy, message: 'No changes detected' });
 
-    // نتحقق هل هناك تغيير فعلي
-const incoming = JSON.stringify(req.body);
-const current = JSON.stringify({
-  name: policy.name,
-  nightShift: policy.nightShift,
-  rules: policy.rules,
-  monthlyCap: policy.monthlyCap
-});
+    Object.assign(policy, req.body);
+    policy.version = (policy.version || 1) + 1;
+    await policy.save();
 
-if (incoming === current) {
-  return res.status(200).json({
-    data: policy,
-    message: "No changes detected"
-  });
-}
+    console.log('POLICY UPDATED SUCCESS');
+    res.json({ data: policy });
 
-Object.assign(policy, req.body);
-
-policy.version = (policy.version || 1) + 1;
-
-await policy.save();
-
-    console.log("POLICY UPDATED SUCCESS");
-
-    res.json({data:policy});
-
-  }catch(err){
-
-    console.error('UPDATE OVERTIME POLICY ERROR:',err);
-
-    res.status(500).json({
-      message:'Failed to update overtime policy'
-    });
-
+  } catch (err) {
+    console.error('UPDATE OVERTIME POLICY ERROR:', err);
+    res.status(500).json({ message: 'Failed to update overtime policy' });
   }
-
 };
+
+
 /* =========================================================
    DELETE (soft)
 ========================================================= */
+exports.deletePolicy = async (req, res) => {
+  try {
+    // ✅ tenantId في الـ findOne
+    const policy = await OvertimePolicy.findOne({ _id: req.params.id, tenantId: req.tenantId });
+    if (!policy) return res.status(404).json({ message: 'Policy not found' });
 
-exports.deletePolicy = async (req,res)=>{
+    if (!await canManagePolicy(req.user, policy))
+      return res.status(403).json({ message: 'You are not allowed to manage this policy' });
 
-  try{
-
-    const policy=await OvertimePolicy.findById(req.params.id);
-
-    if(!policy){
-      return res.status(404).json({
-        message:'Policy not found'
-      });
-    }
-
-    if(!await canManagePolicy(req.user,policy)){
-      return res.status(403).json({
-        message:'You are not allowed to manage this policy'
-      });
-    }
-
-    policy.isActive=false;
-
+    policy.isActive = false;
     await policy.save();
+    res.json({ success: true });
 
-    res.json({success:true});
-
-  }catch(err){
-
+  } catch (err) {
     console.error(err);
-
-    res.status(500).json({
-      message:'Failed to delete overtime policy'
-    });
-
+    res.status(500).json({ message: 'Failed to delete overtime policy' });
   }
-
 };
+
 
 /* =========================================================
    ACTIVATE
 ========================================================= */
+exports.activatePolicy = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id))
+      return res.status(400).json({ message: 'Invalid id' });
 
-exports.activatePolicy = async (req,res)=>{
+    // ✅ tenantId في الـ findOne
+    const policy = await OvertimePolicy.findOne({ _id: req.params.id, tenantId: req.tenantId });
+    if (!policy) return res.status(404).json({ message: 'Policy not found' });
 
-  try{
+    if (!await canManagePolicy(req.user, policy))
+      return res.status(403).json({ message: 'You are not allowed to manage this policy' });
 
-    if(!mongoose.Types.ObjectId.isValid(req.params.id)){
-      return res.status(400).json({message:'Invalid id'});
-    }
+    if (policy.isActive)
+      return res.status(400).json({ message: 'Policy already active' });
 
-    const policy = await OvertimePolicy.findById(req.params.id);
-
-    if(!policy){
-      return res.status(404).json({
-        message:'Policy not found'
-      });
-    }
-
-    if(!await canManagePolicy(req.user,policy)){
-      return res.status(403).json({
-        message:'You are not allowed to manage this policy'
-      });
-    }
-
-    if(policy.isActive){
-      return res.status(400).json({
-        message:'Policy already active'
-      });
-    }
-
+    // ✅ tenantId في الـ conflict check
     const conflict = await OvertimePolicy.findOne({
-      _id: { $ne: policy._id },
-      scope: policy.scope,
-      scopeId: policy.scopeId,
-      isActive: true
+      tenantId: req.tenantId,
+      _id:      { $ne: policy._id },
+      scope:    policy.scope,
+      scopeId:  policy.scopeId,
+      isActive: true,
     });
-
-    if(conflict){
-      return res.status(409).json({
-        message:'Another active policy exists',
-        conflictId: conflict._id
-      });
-    }
+    if (conflict)
+      return res.status(409).json({ message: 'Another active policy exists', conflictId: conflict._id });
 
     policy.isActive = true;
-
     await policy.save();
+    res.json({ data: policy });
 
-    res.json({data:policy});
-
-  }catch(err){
-
+  } catch (err) {
     console.error(err);
-
-    res.status(500).json({
-      message:'Failed to activate policy'
-    });
-
+    res.status(500).json({ message: 'Failed to activate policy' });
   }
-
 };
+
 
 /* =========================================================
    HARD DELETE
 ========================================================= */
+exports.hardDeletePolicy = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id))
+      return res.status(400).json({ message: 'Invalid id' });
 
-exports.hardDeletePolicy = async (req,res)=>{
-
-  try{
-
-    if(!mongoose.Types.ObjectId.isValid(req.params.id)){
-      return res.status(400).json({message:'Invalid id'});
-    }
-
-    const policy = await OvertimePolicy.findById(req.params.id);
-
-    if(!policy){
-      return res.status(404).json({
-        message:'Policy not found'
-      });
-    }
+    // ✅ tenantId في الـ findOne
+    const policy = await OvertimePolicy.findOne({ _id: req.params.id, tenantId: req.tenantId });
+    if (!policy) return res.status(404).json({ message: 'Policy not found' });
 
     await policy.deleteOne();
+    res.json({ success: true });
 
-    res.json({
-      success:true
-    });
-
-  }catch(err){
-
+  } catch (err) {
     console.error(err);
-
-    res.status(500).json({
-      message:'Failed to hard delete policy'
-    });
-
+    res.status(500).json({ message: 'Failed to hard delete policy' });
   }
-
 };

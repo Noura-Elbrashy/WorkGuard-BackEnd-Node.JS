@@ -1,6 +1,13 @@
 const mongoose = require('mongoose');
+const tenantPlugin = require('../plugins/tenant.plugin');
+
 
 const UserLeaveYearSchema = new mongoose.Schema({
+  tenantId: { type: mongoose.Schema.Types.ObjectId, 
+    ref: 'Tenant', 
+    required: true, 
+    index: true },
+
   user: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
@@ -58,6 +65,30 @@ policySnapshot: {
   }
 }, { timestamps: true });
 
-UserLeaveYearSchema.index({ user: 1, year: 1 }, { unique: true });
+UserLeaveYearSchema.index({ tenantId: 1,user: 1, year: 1 }, { unique: true });
+
+UserLeaveYearSchema.index({
+  tenantId: 1,
+  year: 1
+});
+UserLeaveYearSchema.index({
+  tenantId: 1,
+  'policySnapshot.source': 1
+});
+
+UserLeaveYearSchema.pre('save', function(next) {
+
+  if (this.annual.usedPaid > this.annual.total) {
+    return next(new Error('Annual used exceeds total'));
+  }
+
+  if (this.sick.usedPaid > this.sick.total) {
+    return next(new Error('Sick used exceeds total'));
+  }
+
+  next();
+});
+
+UserLeaveYearSchema.plugin(tenantPlugin);
 
 module.exports = mongoose.model('UserLeaveYear', UserLeaveYearSchema);

@@ -1,6 +1,6 @@
 const mongoose = require('mongoose');
 const { Schema } = mongoose;
-
+const tenantPlugin = require('../plugins/tenant.plugin');
 /* ==============================================
    📜 BonusPolicy Schema
 
@@ -22,6 +22,12 @@ const { Schema } = mongoose;
 // -----------------------------------------------
 const AttendanceBonusConditionSchema = new Schema(
   {
+
+      // tenantId: { type: mongoose.Schema.Types.ObjectId, 
+      //   ref: 'Tenant', 
+      //   required: true, 
+      //   index: true },
+        
     // أقصى عدد أيام غياب مسموح بيها (0 = لازم يكون ماجاش)
     maxAbsences: {
       type: Number,
@@ -140,6 +146,13 @@ const FixedBonusRuleSchema = new Schema(
 // -----------------------------------------------
 const BonusPolicySchema = new Schema(
   {
+tenantId: {
+  type: mongoose.Schema.Types.ObjectId,
+  ref: 'Tenant',
+  required: true,
+  index: true
+},
+
     name: {
       type: String,
       required: true,
@@ -162,7 +175,11 @@ const BonusPolicySchema = new Schema(
         set: v => typeof v === 'string' ? v.trim() : v
 
     },
-
+role: {
+  type: String,
+  enum: ['admin', 'staff'],
+  default: null
+},
     isActive: {
       type: Boolean,
       default: true,
@@ -225,16 +242,24 @@ const BonusPolicySchema = new Schema(
 // -----------------------------------------------
 // 🔍 Indexes
 // -----------------------------------------------
-BonusPolicySchema.index({ scope: 1, scopeId: 1, isActive: 1 });
-BonusPolicySchema.index({ scope: 1, isActive: 1 });
-BonusPolicySchema.index({ createdAt: -1 });
+// BonusPolicySchema.index({tenantId: 1, scope: 1, scopeId: 1, isActive: 1 });
 BonusPolicySchema.index(
-  { scope: 1, scopeId: 1, isActive: 1 },
+  {
+    tenantId: 1,
+    scope: 1,
+    scopeId: 1,
+    role: 1,
+    isActive: 1
+  },
   {
     unique: true,
     partialFilterExpression: { isActive: true }
   }
 );
+
+BonusPolicySchema.index({tenantId: 1, scope: 1, isActive: 1 });
+BonusPolicySchema.index({ tenantId: 1,createdAt: -1 });
+
 // -----------------------------------------------
 // 🛡️ Validation: scopeId مطلوب لو scope مش global
 // -----------------------------------------------
@@ -251,17 +276,23 @@ BonusPolicySchema.pre('save', function (next) {
   /* ===============================
      ROLE POLICY
   =============================== */
+  // if (this.scope === 'role') {
+
+  //   if (!this.scopeId || typeof this.scopeId !== 'string') {
+  //     return next(
+  //       new Error('Role policy requires role name as scopeId')
+  //     );
+  //   }
+//  return next();
+//   }
   if (this.scope === 'role') {
-
-    if (!this.scopeId || typeof this.scopeId !== 'string') {
-      return next(
-        new Error('Role policy requires role name as scopeId')
-      );
-    }
-
-    return next();
+  if (!this.role) {
+    return next(new Error('Role policy requires role field'));
   }
-
+  this.scopeId = null;
+}
+ 
+  
   /* ===============================
      BRANCH / DEPARTMENT / USER
   =============================== */
@@ -278,6 +309,8 @@ BonusPolicySchema.pre('save', function (next) {
         new Error(`${this.scope} policy requires valid ObjectId scopeId`)
       );
     }
+this.role = null;
+
 
     return next();
   }
@@ -285,5 +318,7 @@ BonusPolicySchema.pre('save', function (next) {
   next();
 
 });
+
+BonusPolicySchema.plugin(tenantPlugin);
 
 module.exports = mongoose.model('BonusPolicy', BonusPolicySchema);

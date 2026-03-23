@@ -12,74 +12,167 @@
 // router.get('/:id',protect, adminOnly, getPayrollRunById);
 // module.exports = router;
 
-const express = require('express');
-const router = express.Router();
+
+
+//----------------------------------------------------------------------
+
+
+
+
+// const express = require('express');
+// const router = express.Router();
+
+// const {
+//   previewPayroll,
+//   generatePayroll,
+//   approvePayroll,
+//   listPayrollRuns,
+//   getPayrollRunById
+// } = require('../controllers/payroll.controller');
+
+// const { protect, adminOnly } = require('../middleware/auth');
+// const adminScopeMiddleware = require('../middleware/adminScope.middleware');
+
+// /* =========================
+//    👀 Preview Payroll
+// ========================= */
+// router.get(
+//   '/preview',
+//   protect,
+//   adminOnly,
+//   adminScopeMiddleware,
+//   previewPayroll
+// );
+
+// /* =========================
+//    📋 List Payroll Runs
+// ========================= */
+// router.get(
+//   '/',
+//   protect,
+//   adminOnly,
+//   adminScopeMiddleware,
+//   listPayrollRuns
+// );
+
+// /* =========================
+//    🧾 Generate Payroll
+// ========================= */
+// router.post(
+//   '/generate',
+//   protect,
+//   adminOnly,
+//   adminScopeMiddleware,
+//   generatePayroll
+// );
+
+// /* =========================
+//    🔒 Approve Payroll
+// ========================= */
+// router.post(
+//   '/:id/approve',
+//   protect,
+//   adminOnly,
+//   adminScopeMiddleware,
+//   approvePayroll
+// );
+
+
+
+// /* =========================
+//    👁️ Get Payroll Run By ID
+// ========================= */
+// router.get(
+//   '/:id',
+//   protect,
+//   adminOnly,
+//   adminScopeMiddleware,
+//   getPayrollRunById
+// );
+
+// module.exports = router;
+
+
+
+//---------------------------------------------------------------
+
+
+// routes/payroll.routes.js
+
+
+const express             = require('express');
+const router              = express.Router();
+const { protect, adminOnly } = require('../middleware/auth');
+const adminScopeMiddleware   = require('../middleware/adminScope.middleware');
 
 const {
   previewPayroll,
   generatePayroll,
+  bulkGeneratePayroll,
   approvePayroll,
+  bulkApprovePayroll,
   listPayrollRuns,
-  getPayrollRunById
+  getPayrollRunById,
+  getPayrollStats,
 } = require('../controllers/payroll.controller');
 
-const { protect, adminOnly } = require('../middleware/auth');
-const adminScopeMiddleware = require('../middleware/adminScope.middleware');
+/* ── Stats ──────────────────────────────────────────── */
+router.get(
+  '/stats',
+  protect, adminOnly, adminScopeMiddleware,
+  getPayrollStats
+);
 
-/* =========================
-   👀 Preview Payroll
-========================= */
+/* ── Preview ─────────────────────────────────────────── */
 router.get(
   '/preview',
-  protect,
-  adminOnly,
-  adminScopeMiddleware,
+  protect, adminOnly, adminScopeMiddleware,
   previewPayroll
 );
 
-/* =========================
-   📋 List Payroll Runs
-========================= */
+/* ── List ────────────────────────────────────────────── */
 router.get(
   '/',
-  protect,
-  adminOnly,
-  adminScopeMiddleware,
+  protect, adminOnly, adminScopeMiddleware,
   listPayrollRuns
 );
 
-/* =========================
-   🧾 Generate Payroll
-========================= */
+/* ── Generate (single) ───────────────────────────────── */
 router.post(
   '/generate',
-  protect,
-  adminOnly,
-  adminScopeMiddleware,
+  protect, adminOnly, adminScopeMiddleware,
   generatePayroll
 );
 
-/* =========================
-   🔒 Approve Payroll
-========================= */
+/* ── Bulk Generate ───────────────────────────────────── */
+// POST /payroll/bulk-generate
+// body: { year, month, branchId?, departmentId?, page?, limit? }
+router.post(
+  '/bulk-generate',
+  protect, adminOnly, adminScopeMiddleware,
+  bulkGeneratePayroll
+);
+
+/* ── Bulk Approve ────────────────────────────────────── */
+// POST /payroll/bulk-approve
+// body: { year, month, branchId?, departmentId?, page?, limit? }
+router.post(
+  '/bulk-approve',
+  protect, adminOnly, adminScopeMiddleware,
+  bulkApprovePayroll
+);
+
+/* ── Approve (single) ────────────────────────────────── */
 router.post(
   '/:id/approve',
-  protect,
-  adminOnly,
-  adminScopeMiddleware,
+  protect, adminOnly, adminScopeMiddleware,
   approvePayroll
 );
 
-
-
-/* =========================
-   👁️ Get Payroll Run By ID
-========================= */
+/* ── Get by ID ───────────────────────────────────────── */
 router.get(
   '/:id',
-  protect,
-  adminOnly,
-  adminScopeMiddleware,
+  protect, adminOnly, adminScopeMiddleware,
   getPayrollRunById
 );
 

@@ -1,6 +1,12 @@
 const mongoose = require('mongoose');
+const tenantPlugin = require('../plugins/tenant.plugin');
+
 
 const PayrollRunSchema = new mongoose.Schema({
+    tenantId: { type: mongoose.Schema.Types.ObjectId, 
+      ref: 'Tenant', 
+      required: true, 
+      index: true },
   user: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
@@ -10,9 +16,30 @@ const PayrollRunSchema = new mongoose.Schema({
 
   period: {
     year: { type: Number, required: true },
-    month: { type: Number, required: true }
+    month: { type: Number, min: 1, max: 12 ,required: true }
   },
 
+
+   //
+employeeSnapshot: {
+  name:                String,
+  email:               String,
+  phone:               String,
+  role:                String,
+  salary:              Number,
+  workStartTime:       String,
+  workEndTime:         String,
+  workingDaysNames:    [String],
+  workingHoursPerDay:  Number,
+  requiredWorkingDays: Number,
+  isNightShift:        Boolean,
+  employmentStartDate: Date,
+  employmentHistory:   [mongoose.Schema.Types.Mixed],
+  branches:    [{ _id: mongoose.Schema.Types.ObjectId, name: String }],
+  departments: [{ _id: mongoose.Schema.Types.ObjectId, name: String }],
+  adminScope:  mongoose.Schema.Types.Mixed,
+},
+ 
   /* =========================
      Salary Snapshot
   ========================= */
@@ -63,6 +90,9 @@ details: {
   absences:           { type: Number, default: 0 },
   lateDeductionDays:  { type: Number, default: 0 }
 },
+
+
+
   /* =========================
      Meta
   ========================= */
@@ -158,9 +188,31 @@ audit: {
 
 }, { timestamps: true });
 
-PayrollRunSchema.index(
-  { user: 1, 'period.year': 1, 'period.month': 1 },
-  { unique: true }
-);
+// PayrollRunSchema.index(
+//   { user: 1, 'period.year': 1, 'period.month': 1 },
+//   { unique: true }
+// );
+PayrollRunSchema.index({ tenantId: 1, user: 1, 'period.year': 1, 'period.month': 1 }, { unique: true });
+
+PayrollRunSchema.index({
+  tenantId: 1,
+  'period.year': 1,
+  'period.month': 1
+});
+PayrollRunSchema.index({
+  tenantId: 1,
+  status: 1,
+  'period.year': 1,
+  'period.month': 1
+});
+
+PayrollRunSchema.pre('save', function(next) {
+  if (!this.isNew && this.status === 'approved') {
+    return next(new Error('Approved payroll cannot be modified'));
+  }
+  next();
+});
+
+PayrollRunSchema.plugin(tenantPlugin);
 
 module.exports = mongoose.model('PayrollRun', PayrollRunSchema);

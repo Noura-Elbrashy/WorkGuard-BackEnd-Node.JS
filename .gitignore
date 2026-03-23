@@ -7,6 +7,9 @@ node_modules/
 .env.development
 .env.production
 
+
+
+scripts/
 # ملفات الـ logs
 logs/
 *.log

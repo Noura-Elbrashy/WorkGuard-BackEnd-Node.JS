@@ -1,6 +1,13 @@
 const mongoose = require('mongoose');
+const tenantPlugin = require('../plugins/tenant.plugin');
+
 
 const remotePermissionSchema = new mongoose.Schema({
+    tenantId: { type: mongoose.Schema.Types.ObjectId, 
+      ref: 'Tenant', 
+      required: true, 
+      index: true },
+      
   user: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
@@ -68,19 +75,22 @@ const remotePermissionSchema = new mongoose.Schema({
 // Unique constraint: one active permission per user/branch/date
 
 remotePermissionSchema.index(
-  { user: 1, branch: 1, date: 1 },
+  {tenantId: 1, user: 1, branch: 1, date: 1 },
   {
     unique: true,
     partialFilterExpression: { isActive: true }   // only enforce on active docs
   }
 );
 
-remotePermissionSchema.index({ user: 1, date: -1 });
-remotePermissionSchema.index({ branch: 1, date: 1 });
-remotePermissionSchema.index({ date: 1, isActive: 1 });
-remotePermissionSchema.index({ grantedBy: 1 });
+remotePermissionSchema.index({tenantId: 1, user: 1, date: -1 });
+remotePermissionSchema.index({tenantId: 1, branch: 1, date: 1 });
+remotePermissionSchema.index({tenantId: 1, date: 1, isActive: 1 });
+remotePermissionSchema.index({ tenantId: 1, grantedBy: 1 });
 
-
+remotePermissionSchema.index({
+  tenantId: 1,
+  date: -1
+});
 
 /* ─────────────────────────────────────────
    VIRTUALS
@@ -166,7 +176,12 @@ remotePermissionSchema.methods.revoke = async function (adminId, reason) {
  * Find the active permission for a user on a specific date/branch.
  * branchId = null  →  global permission
  */
-remotePermissionSchema.statics.findActive = function (userId, date, branchId = null) {
+remotePermissionSchema.statics.findActive = function (
+  tenantId,
+  userId,
+  date,
+  branchId = null
+) {
   const d = new Date(date);
   d.setHours(0, 0, 0, 0);
 
@@ -174,10 +189,16 @@ remotePermissionSchema.statics.findActive = function (userId, date, branchId = n
   next.setDate(next.getDate() + 1);
 
   return this.findOne({
+    tenantId, 
     user: userId,
     branch: branchId,
     date: { $gte: d, $lt: next },
     isActive: true
   });
 };
+
+
+
+remotePermissionSchema.plugin(tenantPlugin);
+
 module.exports = mongoose.model('RemotePermission', remotePermissionSchema);

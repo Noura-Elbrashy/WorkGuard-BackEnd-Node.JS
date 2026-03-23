@@ -31,17 +31,17 @@ router.get(
 
 router.get('/', controller.getPolicies);
 router.post('/',
-  // adminScopeMiddleware,
+  adminScopeMiddleware,
     controller.createPolicy);
 
 router.put('/:id/active',
-  // adminScopeMiddleware, 
+  adminScopeMiddleware, 
   controller.setActive);
   router.put('/:id',
-  // adminScopeMiddleware,
+  adminScopeMiddleware,
    controller.updatePolicy);
 router.delete('/:id',
-  // adminScopeMiddleware,
+  adminScopeMiddleware,
    controller.deletePolicy);
 
 

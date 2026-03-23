@@ -125,81 +125,185 @@
 // module.exports = getEffectiveBonusPolicy;
 
 
-///* ==============================================
 
-//preformance optimization
+
+
+
+///* ==================================================================================
+
+
+
+// //preformance optimization
+// const mongoose = require('mongoose');
+// const BonusPolicy = require('../../models/BonusPolicy');
+
+// /* ==============================================
+//    📜 getEffectiveBonusPolicy Helper
+
+//    Scope Priority:
+//    1. user
+//    2. role
+//    3. department
+//    4. branch
+//    5. global
+// ============================================== */
+
+// async function getEffectiveBonusPolicy({
+//   userId,
+//   role,
+//   departmentId,
+//   branchId
+// }) {
+
+//   if (!userId) {
+//     console.warn('[getEffectiveBonusPolicy] userId is required');
+//     return null;
+//   }
+
+//   const userObjectId = new mongoose.Types.ObjectId(userId);
+//   // -----------------------------------------------
+//   // 🎯 Build conditions
+//   // -----------------------------------------------
+//   const conditions = [
+//     { scope: 'user', scopeId: userObjectId},
+//     role && { scope: 'role',scopeId: String(role) },
+//     departmentId && { scope: 'department', scopeId: departmentId },
+//     branchId && { scope: 'branch', scopeId: branchId },
+//     { scope: 'global' }
+//   ].filter(Boolean);
+
+//   // -----------------------------------------------
+//   // 🔍 Fetch possible policies
+//   // -----------------------------------------------
+//   const policies = await BonusPolicy.find({
+//     isActive: true,
+//     $or: conditions
+//   }).lean();
+
+//   if (!policies.length) {
+//     console.warn('[getEffectiveBonusPolicy] No active BonusPolicy found for:', {
+//       userId: userId?.toString(),
+//       role,
+//       departmentId: departmentId?.toString(),
+//       branchId: branchId?.toString(),
+//     });
+
+//     return null;
+//   }
+
+//   // -----------------------------------------------
+//   // 🧠 Priority Resolution
+//   // -----------------------------------------------
+//   const priority = ['user','role','department','branch','global'];
+
+// //   for (const scope of priority) {
+// //    const policy = policies.find(
+// //   p => p.scope === scope && p.isActive === true
+// // );
+
+// //     if (policy) {
+// //       policy._resolvedScope = scope;
+// //       return policy;
+// //     }
+// //   }
+// for (const scope of priority) {
+
+//   const policy = policies.find(p => {
+
+//     if (p.scope !== scope) return false;
+
+//     if (scope === 'user')
+//       return String(p.scopeId) === String(userId);
+
+//     if (scope === 'role')
+//       return String(p.scopeId) === String(role);
+
+//     if (scope === 'department')
+//       return String(p.scopeId) === String(departmentId);
+
+//     if (scope === 'branch')
+//       return String(p.scopeId) === String(branchId);
+
+//     if (scope === 'global')
+//       return true;
+
+//     return false;
+//   });
+
+//   if (policy) {
+//     policy._resolvedScope = scope;
+//     return policy;
+//   }
+// }
+//   return null;
+// }
+
+// module.exports = getEffectiveBonusPolicy;
+
+//--------------------------------------------------------------
+
+
+
+
+
+
+
+
+// helpers/overtimeBonus/getEffectiveBonusPolicy.js
+// ✅ tenantId في الـ BonusPolicy query — بنجيب policies الشركة بس
+
+const mongoose    = require('mongoose');
 const BonusPolicy = require('../../models/BonusPolicy');
 
-/* ==============================================
-   📜 getEffectiveBonusPolicy Helper
-
-   Scope Priority:
-   1. user
-   2. role
-   3. department
-   4. branch
-   5. global
-============================================== */
-
-async function getEffectiveBonusPolicy({
-  userId,
-  role,
-  departmentId,
-  branchId
-}) {
-
+async function getEffectiveBonusPolicy({ tenantId, userId, role, departmentId, branchId }) {
   if (!userId) {
     console.warn('[getEffectiveBonusPolicy] userId is required');
     return null;
   }
 
-  // -----------------------------------------------
-  // 🎯 Build conditions
-  // -----------------------------------------------
+  const userObjectId = new mongoose.Types.ObjectId(userId);
+
   const conditions = [
-    { scope: 'user', scopeId: userId },
-    role && { scope: 'role',scopeId: String(role) },
+    { scope: 'user',       scopeId: userObjectId },
+    role         && { scope: 'role',       scopeId: String(role) },
     departmentId && { scope: 'department', scopeId: departmentId },
-    branchId && { scope: 'branch', scopeId: branchId },
-    { scope: 'global' }
+    branchId     && { scope: 'branch',     scopeId: branchId },
+    { scope: 'global' },
   ].filter(Boolean);
 
-  // -----------------------------------------------
-  // 🔍 Fetch possible policies
-  // -----------------------------------------------
-  const policies = await BonusPolicy.find({
-    isActive: true,
-    $or: conditions
-  }).lean();
+  // ✅ tenantId في الـ BonusPolicy query
+  const query = { isActive: true, $or: conditions };
+  if (tenantId) query.tenantId = tenantId;
+
+  const policies = await BonusPolicy.find(query).lean();
 
   if (!policies.length) {
     console.warn('[getEffectiveBonusPolicy] No active BonusPolicy found for:', {
-      userId: userId?.toString(),
-      role,
-      departmentId: departmentId?.toString(),
-      branchId: branchId?.toString(),
+      userId: userId?.toString(), role,
+      departmentId: departmentId?.toString(), branchId: branchId?.toString(),
     });
-
     return null;
   }
 
-  // -----------------------------------------------
-  // 🧠 Priority Resolution
-  // -----------------------------------------------
-  const priority = ['user','role','department','branch','global'];
+  const priority = ['user', 'role', 'department', 'branch', 'global'];
 
   for (const scope of priority) {
-   const policy = policies.find(
-  p => p.scope === scope && p.isActive === true
-);
-
-    if (policy) {
-      policy._resolvedScope = scope;
-      return policy;
-    }
+    const policy = policies.find(p => {
+      if (p.scope !== scope) return false;
+      if (scope === 'user')       return String(p.scopeId) === String(userId);
+      if (scope === 'role')       return String(p.scopeId) === String(role);
+      if (scope === 'department') return String(p.scopeId) === String(departmentId);
+      if (scope === 'branch')     return String(p.scopeId) === String(branchId);
+      if (scope === 'global')     return true;
+      return false;
+    });
+    if (policy) { policy._resolvedScope = scope; return policy; }
   }
 
   return null;
 }
 
 module.exports = getEffectiveBonusPolicy;
+
+
+

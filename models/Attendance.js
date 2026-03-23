@@ -1,7 +1,16 @@
 
 const mongoose = require('mongoose');
+const tenantPlugin = require('../plugins/tenant.plugin');
+
 
 const attendanceSchema = new mongoose.Schema({
+
+    tenantId: { type: mongoose.Schema.Types.ObjectId, 
+      ref: 'Tenant', 
+      required: true, 
+      index: true },
+
+
   user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   branch: { type: mongoose.Schema.Types.ObjectId, ref: 'Branch', required: true },
 
@@ -63,6 +72,10 @@ workMode: {
   default: 'ONSITE'
 }
 ,
+date: {
+  type: String,
+  index: true
+},
   verificationMethods: [{
     method: { type: String, enum: ['location', 'wifi', 'biometrics', 'device', 'emergency'] },
     verified: { type: Boolean, default: false },
@@ -81,29 +94,48 @@ autoInvalidated: {
 
   securityScore: { type: Number, min: 0, max: 100, default: 100 },
 
-  metadata: { type: mongoose.Schema.Types.Mixed, default: {} }
+
+metadata: { 
+  type: mongoose.Schema.Types.Mixed, 
+  default: {},
+  select: false
+}
+  // metadata: { type: mongoose.Schema.Types.Mixed, default: {} }
 
 }, {
   timestamps: true
 });
 
 // Indexes مفيدة
-attendanceSchema.index({ user: 1, checkInTime: -1 });
-attendanceSchema.index({ branch: 1, checkInTime: -1 });
-attendanceSchema.index({ checkInTime: -1 });
-attendanceSchema.index({ dayStatus: 1 });
-attendanceSchema.index({ deviceFingerprint: 1 });
-attendanceSchema.index({ deviceId: 1 });
-attendanceSchema.index({ invalidated: 1 })
-attendanceSchema.index({ user: 1, checkInTime: 1 });
-attendanceSchema.index({ branch: 1, checkInTime: 1 });
-attendanceSchema.index({ createdAt: 1 });
+attendanceSchema.index({ tenantId: 1, user: 1, checkInTime: -1 });
+
+// attendanceSchema.index({ branch: 1, checkInTime: -1 });
+attendanceSchema.index({ tenantId: 1, branch: 1, checkInTime: -1 });
+// attendanceSchema.index({  tenantId: 1,checkInTime: -1 });
+attendanceSchema.index({  tenantId: 1,dayStatus: 1 });
+// attendanceSchema.index({  tenantId: 1,deviceFingerprint: 1 });
+attendanceSchema.index({ tenantId: 1, deviceId: 1 });
+attendanceSchema.index({ tenantId: 1, invalidated: 1 })
+
+// attendanceSchema.index({  tenantId: 1,branch: 1, checkInTime: 1 });
+attendanceSchema.index({ tenantId: 1, createdAt: 1 });
+attendanceSchema.index({
+  tenantId: 1,
+  date: 1
+});
 
 
 
 // partial index للي لسه معملهمش checkout
-attendanceSchema.index({ user: 1 }, { partialFilterExpression: { checkOutTime: { $exists: false } } });
-
+attendanceSchema.index(
+  { tenantId: 1, user: 1 },
+  { partialFilterExpression: { checkOutTime: { $exists: false } } }
+);
+attendanceSchema.index({
+  tenantId: 1,
+  user: 1,
+  date: 1
+});
 // Methods
 attendanceSchema.methods.calculateWorkDuration = function() {
   if (this.checkInTime && this.checkOutTime) {
@@ -130,5 +162,16 @@ attendanceSchema.methods.calculateSecurityScore = function() {
   this.securityScore = score;
   return score;
 };
+
+
+attendanceSchema.pre('save', function(next) {
+  if (this.checkInTime) {
+    const d = new Date(this.checkInTime);
+    this.date = d.toISOString().slice(0, 10);
+  }
+  next();
+});
+
+attendanceSchema.plugin(tenantPlugin);
 
 module.exports = mongoose.model('Attendance', attendanceSchema);

@@ -250,36 +250,393 @@
 
 
 
-// controllers/departmentController.js
-const mongoose = require('mongoose');
+// // controllers/departmentController.js
+// const mongoose = require('mongoose');
+// const Department = require('../models/Department');
+// const User = require('../models/User');
+// const scopeGuard = require('../security/scopeGuard');
+
+// // ── CREATE ──────────────────────────────────────────────
+// exports.createDepartment = async (req, res) => {
+//   try {
+//     const { name, description, branches, manager } = req.body;
+
+//     if (!name) {
+//       return res.status(400).json({ message: 'Department name is required' });
+//     }
+
+//     // Branch scope check
+//     if (branches?.length) {
+//       for (const branchId of branches) {
+//         if (!await scopeGuard.canAccessBranch(req.user, branchId)) {
+//           return res.status(403).json({ message: 'Branch outside your scope' });
+//         }
+//       }
+//     }
+
+//     const dept = await Department.create({
+//       name,
+//       description,
+//       branches: branches || [],
+//       manager: manager || null,
+//       createdBy: req.user._id
+//     });
+
+//     return res.status(201).json({ message: 'Department created', department: dept });
+
+//   } catch (err) {
+//     console.error('[createDepartment]', err);
+//     return res.status(500).json({ message: 'Failed to create department' });
+//   }
+// };
+
+// // ── GET ALL ─────────────────────────────────────────────
+// exports.getDepartments = async (req, res) => {
+//   try {
+//     const { page = 1, limit = 10, branchId, search } = req.query;
+
+//     const pageNum  = Math.max(Number(page), 1);
+//     const limitNum = Math.min(Number(limit) || 10, 50);
+//     const skip     = (pageNum - 1) * limitNum;
+//  const filter = {}; 
+//     // const filter = { isActive: true };
+
+//     // Scope filter
+//     if (req.user.adminScope?.type === 'BRANCH') {
+//       filter.branches = { $in: req.user.adminScope.branches };
+//     }
+
+//     if (branchId) {
+//       if (!mongoose.Types.ObjectId.isValid(branchId)) {
+//         return res.status(400).json({ message: 'Invalid branchId' });
+//       }
+//       if (!await scopeGuard.canAccessBranch(req.user, branchId)) {
+//         return res.status(403).json({ message: 'Branch outside your scope' });
+//       }
+//       filter.branches = mongoose.Types.ObjectId.createFromHexString(branchId);
+//     }
+
+//     if (search) {
+//       filter.name = { $regex: search, $options: 'i' };
+//     }
+
+//     const [departments, total] = await Promise.all([
+//       Department.find(filter)
+//         .populate('branches', 'name')
+//         .populate('manager', 'name email')
+//         .skip(skip)
+//         .limit(limitNum)
+//         .lean(),
+//       Department.countDocuments(filter)
+//     ]);
+
+//     // أضيفي عدد الموظفين لكل قسم
+//     const deptIds = departments.map(d => d._id);
+//     const userCounts = await User.aggregate([
+//       { $match: { departments: { $in: deptIds }, employmentStatus: 'active' } },
+//       { $unwind: '$departments' },
+//       { $group: { _id: '$departments', count: { $sum: 1 } } }
+//     ]);
+
+//     const countMap = Object.fromEntries(userCounts.map(u => [String(u._id), u.count]));
+
+//     const result = departments.map(d => ({
+//       ...d,
+//       employeeCount: countMap[String(d._id)] || 0
+//     }));
+
+//     return res.json({
+//       departments: result,
+//       pagination: { page: pageNum, limit: limitNum, total, pages: Math.ceil(total / limitNum) }
+//     });
+
+//   } catch (err) {
+//     console.error('[getDepartments]', err);
+//     return res.status(500).json({ message: 'Failed to fetch departments' });
+//   }
+// };
+
+// // ── GET BY ID ────────────────────────────────────────────
+// exports.getDepartmentById = async (req, res) => {
+//   try {
+//     const { id } = req.params;
+
+//     if (!mongoose.Types.ObjectId.isValid(id)) {
+//       return res.status(400).json({ message: 'Invalid id' });
+//     }
+
+//     const dept = await Department.findById(id)
+//       .populate('branches', 'name')
+//       .populate('manager', 'name email')
+//       .lean();
+
+//     if (!dept) return res.status(404).json({ message: 'Department not found' });
+
+//     // Scope check
+//     if (req.user.adminScope?.type === 'BRANCH') {
+//       const allowed = dept.branches.some(b =>
+//         req.user.adminScope.branches.map(String).includes(String(b._id))
+//       );
+//       if (!allowed) return res.status(403).json({ message: 'Department outside your scope' });
+//     }
+
+//     // عدد الموظفين
+//     const employeeCount = await User.countDocuments({
+//       departments: id,
+//       employmentStatus: 'active'
+//     });
+
+//     return res.json({ department: { ...dept, employeeCount } });
+
+//   } catch (err) {
+//     console.error('[getDepartmentById]', err);
+//     return res.status(500).json({ message: 'Failed to fetch department' });
+//   }
+// };
+
+// // ── UPDATE ───────────────────────────────────────────────
+// exports.updateDepartment = async (req, res) => {
+//   try {
+//     const { id } = req.params;
+//     const { name, description, branches, manager, isActive } = req.body;
+
+//     if (!mongoose.Types.ObjectId.isValid(id)) {
+//       return res.status(400).json({ message: 'Invalid id' });
+//     }
+
+//     const dept = await Department.findById(id);
+//     if (!dept) return res.status(404).json({ message: 'Department not found' });
+
+//     // Scope check
+//     if (req.user.adminScope?.type === 'BRANCH') {
+//       const allowed = dept.branches.some(b =>
+//         req.user.adminScope.branches.map(String).includes(String(b))
+//       );
+//       if (!allowed) return res.status(403).json({ message: 'Department outside your scope' });
+//     }
+
+//     if (name)        dept.name        = name;
+//     if (description) dept.description = description;
+//     if (branches)    dept.branches    = branches;
+//     if (manager !== undefined) dept.manager = manager;
+//     if (typeof isActive === 'boolean') dept.isActive = isActive;
+
+//     await dept.save();
+
+//     return res.json({ message: 'Department updated', department: dept });
+
+//   } catch (err) {
+//     console.error('[updateDepartment]', err);
+//     return res.status(500).json({ message: 'Failed to update department' });
+//   }
+// };
+
+// // ── DELETE ───────────────────────────────────────────────
+// exports.deleteDepartment = async (req, res) => {
+//   try {
+//     const { id } = req.params;
+
+//     if (!mongoose.Types.ObjectId.isValid(id)) {
+//       return res.status(400).json({ message: 'Invalid id' });
+//     }
+
+//     const dept = await Department.findById(id);
+//     if (!dept) return res.status(404).json({ message: 'Department not found' });
+
+//     // Scope check
+//     if (req.user.adminScope?.type === 'BRANCH') {
+//       const allowed = dept.branches.some(b =>
+//         req.user.adminScope.branches.map(String).includes(String(b))
+//       );
+//       if (!allowed) return res.status(403).json({ message: 'Department outside your scope' });
+//     }
+
+//     // شيلي الموظفين من القسم
+//     await User.updateMany(
+//       { departments: id },
+//       { $pull: { departments: mongoose.Types.ObjectId.createFromHexString(id) } }
+//     );
+
+//     await dept.deleteOne();
+
+//     return res.json({ message: 'Department deleted' });
+
+//   } catch (err) {
+//     console.error('[deleteDepartment]', err);
+//     return res.status(500).json({ message: 'Failed to delete department' });
+//   }
+// };
+
+// // ── ASSIGN EMPLOYEES ─────────────────────────────────────
+// exports.assignEmployees = async (req, res) => {
+//   try {
+//     const { id } = req.params;
+//     const { userIds } = req.body; // array of user IDs
+
+//     if (!mongoose.Types.ObjectId.isValid(id)) {
+//       return res.status(400).json({ message: 'Invalid department id' });
+//     }
+
+//     const dept = await Department.findById(id);
+//     if (!dept) return res.status(404).json({ message: 'Department not found' });
+
+//     // Scope check على كل موظف
+//     for (const userId of userIds) {
+//       if (!await scopeGuard.canAccessUser(req.user, userId)) {
+//         return res.status(403).json({ message: `User ${userId} outside your scope` });
+//       }
+//     }
+
+//     await User.updateMany(
+//       { _id: { $in: userIds } },
+//       { $addToSet: { departments: mongoose.Types.ObjectId.createFromHexString(id) } }
+//     );
+
+//     return res.json({ message: `${userIds.length} employees assigned to department` });
+
+//   } catch (err) {
+//     console.error('[assignEmployees]', err);
+//     return res.status(500).json({ message: 'Failed to assign employees' });
+//   }
+// };
+
+// // ── REMOVE EMPLOYEE ──────────────────────────────────────
+// exports.removeEmployee = async (req, res) => {
+//   try {
+//     const { id, userId } = req.params;
+
+//     if (!mongoose.Types.ObjectId.isValid(id) || !mongoose.Types.ObjectId.isValid(userId)) {
+//       return res.status(400).json({ message: 'Invalid id' });
+//     }
+
+//     if (!await scopeGuard.canAccessUser(req.user, userId)) {
+//       return res.status(403).json({ message: 'User outside your scope' });
+//     }
+
+//     await User.findByIdAndUpdate(userId, {
+//       $pull: { departments: mongoose.Types.ObjectId.createFromHexString(id) }
+//     });
+
+//     return res.json({ message: 'Employee removed from department' });
+
+//   } catch (err) {
+//     console.error('[removeEmployee]', err);
+//     return res.status(500).json({ message: 'Failed to remove employee' });
+//   }
+// };
+
+// // ── DEACTIVATE (Soft Delete) ──────────────────────────────────────────────────
+// exports.deactivateDepartment = async (req, res) => {
+//   try {
+//     const { id } = req.params;
+
+//     if (!mongoose.Types.ObjectId.isValid(id)) {
+//       return res.status(400).json({ message: 'Invalid id' });
+//     }
+
+//     const dept = await Department.findById(id);
+//     if (!dept) return res.status(404).json({ message: 'Department not found' });
+
+//     if (!dept.isActive) {
+//       return res.status(400).json({ message: 'Department already deactivated' });
+//     }
+
+//     // Scope check
+//     if (req.user.adminScope?.type === 'BRANCH') {
+//       const allowed = dept.branches.some(b =>
+//         req.user.adminScope.branches.map(String).includes(String(b))
+//       );
+//       if (!allowed) return res.status(403).json({ message: 'Department outside your scope' });
+//     }
+
+//     dept.isActive = false;
+//     await dept.save();
+
+//     return res.json({ message: 'Department deactivated successfully' });
+
+//   } catch (err) {
+//     console.error('[deactivateDepartment]', err);
+//     return res.status(500).json({ message: 'Failed to deactivate department' });
+//   }
+// };
+
+// exports.reactivateDepartment = async (req, res) => {
+//   try {
+//     const { id } = req.params;
+
+//     if (!mongoose.Types.ObjectId.isValid(id)) {
+//       return res.status(400).json({ message: 'Invalid id' });
+//     }
+
+//     const dept = await Department.findById(id);
+//     if (!dept) return res.status(404).json({ message: 'Department not found' });
+
+//     if (dept.isActive) {
+//       return res.status(400).json({ message: 'Department already active' });
+//     }
+
+//     // Scope check
+//     if (req.user.adminScope?.type === 'BRANCH') {
+//       const allowed = dept.branches.some(b =>
+//         req.user.adminScope.branches.map(String).includes(String(b))
+//       );
+//       if (!allowed) return res.status(403).json({ message: 'Department outside your scope' });
+//     }
+
+//     dept.isActive = true;
+//     await dept.save();
+
+//     return res.json({ message: 'Department reactivated successfully' });
+
+//   } catch (err) {
+//     console.error('[reactivateDepartment]', err);
+//     return res.status(500).json({ message: 'Failed to reactivate department' });
+//   }
+// };
+
+
+
+//----------------------------------------------------------------------------------------------------------------
+
+/* ============================================================
+   controllers/departmentController.js
+   ✅ Multi-tenant SaaS — tenantId في كل query بدون استثناء
+   ✅ المنطق الأصلي محفوظ 100%
+   ============================================================ */
+
+const mongoose   = require('mongoose');
 const Department = require('../models/Department');
-const User = require('../models/User');
+const User       = require('../models/User');
 const scopeGuard = require('../security/scopeGuard');
 
-// ── CREATE ──────────────────────────────────────────────
+const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
+
+
+/* ============================================================
+   CREATE DEPARTMENT
+   ============================================================ */
 exports.createDepartment = async (req, res) => {
   try {
     const { name, description, branches, manager } = req.body;
 
-    if (!name) {
+    if (!name)
       return res.status(400).json({ message: 'Department name is required' });
-    }
 
-    // Branch scope check
     if (branches?.length) {
       for (const branchId of branches) {
-        if (!await scopeGuard.canAccessBranch(req.user, branchId)) {
+        if (!await scopeGuard.canAccessBranch(req.user, branchId))
           return res.status(403).json({ message: 'Branch outside your scope' });
-        }
       }
     }
 
+    // ✅ tenantId في الـ create
     const dept = await Department.create({
+      tenantId:    req.tenantId,
       name,
       description,
-      branches: branches || [],
-      manager: manager || null,
-      createdBy: req.user._id
+      branches:    branches || [],
+      manager:     manager  || null,
+      createdBy:   req.user._id,
     });
 
     return res.status(201).json({ message: 'Department created', department: dept });
@@ -290,7 +647,10 @@ exports.createDepartment = async (req, res) => {
   }
 };
 
-// ── GET ALL ─────────────────────────────────────────────
+
+/* ============================================================
+   GET ALL DEPARTMENTS
+   ============================================================ */
 exports.getDepartments = async (req, res) => {
   try {
     const { page = 1, limit = 10, branchId, search } = req.query;
@@ -298,56 +658,79 @@ exports.getDepartments = async (req, res) => {
     const pageNum  = Math.max(Number(page), 1);
     const limitNum = Math.min(Number(limit) || 10, 50);
     const skip     = (pageNum - 1) * limitNum;
- const filter = {}; 
-    // const filter = { isActive: true };
 
-    // Scope filter
-    if (req.user.adminScope?.type === 'BRANCH') {
+    // ✅ tenantId أول حاجة دايماً
+    const filter = { tenantId: req.tenantId };
+
+    if (req.user.adminScope?.type === 'BRANCH')
       filter.branches = { $in: req.user.adminScope.branches };
-    }
+
+    // if (branchId) {
+    //   if (!isValidId(branchId))
+    //     return res.status(400).json({ message: 'Invalid branchId' });
+    //   if (!await scopeGuard.canAccessBranch(req.user, branchId))
+    //     return res.status(403).json({ message: 'Branch outside your scope' });
+    //   filter.branches = mongoose.Types.ObjectId.createFromHexString(branchId);
+    // }
 
     if (branchId) {
-      if (!mongoose.Types.ObjectId.isValid(branchId)) {
-        return res.status(400).json({ message: 'Invalid branchId' });
-      }
-      if (!await scopeGuard.canAccessBranch(req.user, branchId)) {
-        return res.status(403).json({ message: 'Branch outside your scope' });
-      }
-      filter.branches = mongoose.Types.ObjectId.createFromHexString(branchId);
-    }
+  if (!isValidId(branchId))
+    return res.status(400).json({ message: 'Invalid branchId' });
 
-    if (search) {
-      filter.name = { $regex: search, $options: 'i' };
-    }
+  if (!await scopeGuard.canAccessBranch(req.user, branchId))
+    return res.status(403).json({ message: 'Branch outside your scope' });
+
+  filter.branches = {
+    $in: [mongoose.Types.ObjectId.createFromHexString(branchId)]
+  };
+}
+
+    if (search) filter.name = { $regex: search, $options: 'i' };
 
     const [departments, total] = await Promise.all([
       Department.find(filter)
         .populate('branches', 'name')
         .populate('manager', 'name email')
-        .skip(skip)
-        .limit(limitNum)
+        .skip(skip).limit(limitNum)
         .lean(),
-      Department.countDocuments(filter)
+      Department.countDocuments(filter),
     ]);
 
-    // أضيفي عدد الموظفين لكل قسم
     const deptIds = departments.map(d => d._id);
-    const userCounts = await User.aggregate([
-      { $match: { departments: { $in: deptIds }, employmentStatus: 'active' } },
-      { $unwind: '$departments' },
-      { $group: { _id: '$departments', count: { $sum: 1 } } }
-    ]);
+
+    // ✅ tenantId في الـ User.aggregate
+const userCounts = await User.aggregate([
+  {
+    $match: {
+      tenantId: req.tenantId,
+      departments: { $in: deptIds },
+      currentEmploymentStatus: 'active',
+    },
+  },
+  { $unwind: '$departments' },
+  {
+    $match: {
+      departments: { $in: deptIds }
+    }
+  },
+  {
+    $group: {
+      _id: '$departments',
+      count: { $sum: 1 }
+    }
+  }
+]);
 
     const countMap = Object.fromEntries(userCounts.map(u => [String(u._id), u.count]));
 
     const result = departments.map(d => ({
       ...d,
-      employeeCount: countMap[String(d._id)] || 0
+      employeeCount: countMap[String(d._id)] || 0,
     }));
 
     return res.json({
       departments: result,
-      pagination: { page: pageNum, limit: limitNum, total, pages: Math.ceil(total / limitNum) }
+      pagination: { page: pageNum, limit: limitNum, total, pages: Math.ceil(total / limitNum) },
     });
 
   } catch (err) {
@@ -356,23 +739,23 @@ exports.getDepartments = async (req, res) => {
   }
 };
 
-// ── GET BY ID ────────────────────────────────────────────
+
+/* ============================================================
+   GET DEPARTMENT BY ID
+   ============================================================ */
 exports.getDepartmentById = async (req, res) => {
   try {
     const { id } = req.params;
+    if (!isValidId(id)) return res.status(400).json({ message: 'Invalid id' });
 
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ message: 'Invalid id' });
-    }
-
-    const dept = await Department.findById(id)
+    // ✅ tenantId في الـ findOne
+    const dept = await Department.findOne({ _id: id, tenantId: req.tenantId })
       .populate('branches', 'name')
       .populate('manager', 'name email')
       .lean();
 
     if (!dept) return res.status(404).json({ message: 'Department not found' });
 
-    // Scope check
     if (req.user.adminScope?.type === 'BRANCH') {
       const allowed = dept.branches.some(b =>
         req.user.adminScope.branches.map(String).includes(String(b._id))
@@ -380,10 +763,11 @@ exports.getDepartmentById = async (req, res) => {
       if (!allowed) return res.status(403).json({ message: 'Department outside your scope' });
     }
 
-    // عدد الموظفين
+    // ✅ tenantId في الـ countDocuments
     const employeeCount = await User.countDocuments({
-      departments: id,
-      employmentStatus: 'active'
+      tenantId:                req.tenantId,
+      departments:             id,
+      currentEmploymentStatus: 'active',   // ✅ الحقل الصح
     });
 
     return res.json({ department: { ...dept, employeeCount } });
@@ -394,20 +778,19 @@ exports.getDepartmentById = async (req, res) => {
   }
 };
 
-// ── UPDATE ───────────────────────────────────────────────
+
+/* ============================================================
+   UPDATE DEPARTMENT
+   ============================================================ */
 exports.updateDepartment = async (req, res) => {
   try {
     const { id } = req.params;
-    const { name, description, branches, manager, isActive } = req.body;
+    if (!isValidId(id)) return res.status(400).json({ message: 'Invalid id' });
 
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ message: 'Invalid id' });
-    }
-
-    const dept = await Department.findById(id);
+    // ✅ tenantId في الـ findOne
+    const dept = await Department.findOne({ _id: id, tenantId: req.tenantId });
     if (!dept) return res.status(404).json({ message: 'Department not found' });
 
-    // Scope check
     if (req.user.adminScope?.type === 'BRANCH') {
       const allowed = dept.branches.some(b =>
         req.user.adminScope.branches.map(String).includes(String(b))
@@ -415,14 +798,22 @@ exports.updateDepartment = async (req, res) => {
       if (!allowed) return res.status(403).json({ message: 'Department outside your scope' });
     }
 
+    const { name, description, branches, manager, isActive } = req.body;
     if (name)        dept.name        = name;
     if (description) dept.description = description;
-    if (branches)    dept.branches    = branches;
-    if (manager !== undefined) dept.manager = manager;
-    if (typeof isActive === 'boolean') dept.isActive = isActive;
+    // if (branches)    dept.branches    = branches;
+    if (branches) {
+  for (const branchId of branches) {
+    if (!await scopeGuard.canAccessBranch(req.user, branchId))
+      return res.status(403).json({ message: 'Branch outside your scope' });
+  }
+  dept.branches = branches;
+};
+
+    if (manager !== undefined)          dept.manager  = manager;
+    if (typeof isActive === 'boolean')  dept.isActive = isActive;
 
     await dept.save();
-
     return res.json({ message: 'Department updated', department: dept });
 
   } catch (err) {
@@ -431,19 +822,19 @@ exports.updateDepartment = async (req, res) => {
   }
 };
 
-// ── DELETE ───────────────────────────────────────────────
+
+/* ============================================================
+   DELETE DEPARTMENT
+   ============================================================ */
 exports.deleteDepartment = async (req, res) => {
   try {
     const { id } = req.params;
+    if (!isValidId(id)) return res.status(400).json({ message: 'Invalid id' });
 
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ message: 'Invalid id' });
-    }
-
-    const dept = await Department.findById(id);
+    // ✅ tenantId في الـ findOne
+    const dept = await Department.findOne({ _id: id, tenantId: req.tenantId });
     if (!dept) return res.status(404).json({ message: 'Department not found' });
 
-    // Scope check
     if (req.user.adminScope?.type === 'BRANCH') {
       const allowed = dept.branches.some(b =>
         req.user.adminScope.branches.map(String).includes(String(b))
@@ -451,14 +842,13 @@ exports.deleteDepartment = async (req, res) => {
       if (!allowed) return res.status(403).json({ message: 'Department outside your scope' });
     }
 
-    // شيلي الموظفين من القسم
+    // ✅ tenantId في الـ updateMany
     await User.updateMany(
-      { departments: id },
+      { tenantId: req.tenantId, departments: id },
       { $pull: { departments: mongoose.Types.ObjectId.createFromHexString(id) } }
     );
 
     await dept.deleteOne();
-
     return res.json({ message: 'Department deleted' });
 
   } catch (err) {
@@ -467,28 +857,29 @@ exports.deleteDepartment = async (req, res) => {
   }
 };
 
-// ── ASSIGN EMPLOYEES ─────────────────────────────────────
+
+/* ============================================================
+   ASSIGN EMPLOYEES
+   ============================================================ */
 exports.assignEmployees = async (req, res) => {
   try {
-    const { id } = req.params;
-    const { userIds } = req.body; // array of user IDs
+    const { id }      = req.params;
+    const { userIds } = req.body;
 
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ message: 'Invalid department id' });
-    }
+    if (!isValidId(id)) return res.status(400).json({ message: 'Invalid department id' });
 
-    const dept = await Department.findById(id);
+    // ✅ tenantId في الـ findOne
+    const dept = await Department.findOne({ _id: id, tenantId: req.tenantId });
     if (!dept) return res.status(404).json({ message: 'Department not found' });
 
-    // Scope check على كل موظف
     for (const userId of userIds) {
-      if (!await scopeGuard.canAccessUser(req.user, userId)) {
+      if (!await scopeGuard.canAccessUser(req.user, userId))
         return res.status(403).json({ message: `User ${userId} outside your scope` });
-      }
     }
 
+    // ✅ tenantId في الـ updateMany
     await User.updateMany(
-      { _id: { $in: userIds } },
+      { tenantId: req.tenantId, _id: { $in: userIds } },
       { $addToSet: { departments: mongoose.Types.ObjectId.createFromHexString(id) } }
     );
 
@@ -500,22 +891,25 @@ exports.assignEmployees = async (req, res) => {
   }
 };
 
-// ── REMOVE EMPLOYEE ──────────────────────────────────────
+
+/* ============================================================
+   REMOVE EMPLOYEE
+   ============================================================ */
 exports.removeEmployee = async (req, res) => {
   try {
     const { id, userId } = req.params;
 
-    if (!mongoose.Types.ObjectId.isValid(id) || !mongoose.Types.ObjectId.isValid(userId)) {
+    if (!isValidId(id) || !isValidId(userId))
       return res.status(400).json({ message: 'Invalid id' });
-    }
 
-    if (!await scopeGuard.canAccessUser(req.user, userId)) {
+    if (!await scopeGuard.canAccessUser(req.user, userId))
       return res.status(403).json({ message: 'User outside your scope' });
-    }
 
-    await User.findByIdAndUpdate(userId, {
-      $pull: { departments: mongoose.Types.ObjectId.createFromHexString(id) }
-    });
+    // ✅ tenantId في الـ findOneAndUpdate
+    await User.findOneAndUpdate(
+      { _id: userId, tenantId: req.tenantId },
+      { $pull: { departments: mongoose.Types.ObjectId.createFromHexString(id) } }
+    );
 
     return res.json({ message: 'Employee removed from department' });
 
@@ -525,23 +919,22 @@ exports.removeEmployee = async (req, res) => {
   }
 };
 
-// ── DEACTIVATE (Soft Delete) ──────────────────────────────────────────────────
+
+/* ============================================================
+   DEACTIVATE DEPARTMENT
+   ============================================================ */
 exports.deactivateDepartment = async (req, res) => {
   try {
     const { id } = req.params;
+    if (!isValidId(id)) return res.status(400).json({ message: 'Invalid id' });
 
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ message: 'Invalid id' });
-    }
-
-    const dept = await Department.findById(id);
+    // ✅ tenantId في الـ findOne
+    const dept = await Department.findOne({ _id: id, tenantId: req.tenantId });
     if (!dept) return res.status(404).json({ message: 'Department not found' });
 
-    if (!dept.isActive) {
+    if (!dept.isActive)
       return res.status(400).json({ message: 'Department already deactivated' });
-    }
 
-    // Scope check
     if (req.user.adminScope?.type === 'BRANCH') {
       const allowed = dept.branches.some(b =>
         req.user.adminScope.branches.map(String).includes(String(b))
@@ -551,7 +944,6 @@ exports.deactivateDepartment = async (req, res) => {
 
     dept.isActive = false;
     await dept.save();
-
     return res.json({ message: 'Department deactivated successfully' });
 
   } catch (err) {
@@ -560,22 +952,22 @@ exports.deactivateDepartment = async (req, res) => {
   }
 };
 
+
+/* ============================================================
+   REACTIVATE DEPARTMENT
+   ============================================================ */
 exports.reactivateDepartment = async (req, res) => {
   try {
     const { id } = req.params;
+    if (!isValidId(id)) return res.status(400).json({ message: 'Invalid id' });
 
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ message: 'Invalid id' });
-    }
-
-    const dept = await Department.findById(id);
+    // ✅ tenantId في الـ findOne
+    const dept = await Department.findOne({ _id: id, tenantId: req.tenantId });
     if (!dept) return res.status(404).json({ message: 'Department not found' });
 
-    if (dept.isActive) {
+    if (dept.isActive)
       return res.status(400).json({ message: 'Department already active' });
-    }
 
-    // Scope check
     if (req.user.adminScope?.type === 'BRANCH') {
       const allowed = dept.branches.some(b =>
         req.user.adminScope.branches.map(String).includes(String(b))
@@ -585,7 +977,6 @@ exports.reactivateDepartment = async (req, res) => {
 
     dept.isActive = true;
     await dept.save();
-
     return res.json({ message: 'Department reactivated successfully' });
 
   } catch (err) {

@@ -19,7 +19,10 @@ const { authLimiter } = require('../middleware/ratelimiter');
 
 router.post("/login", authLimiter, loginUser);
 router.post("/register", protect, adminOnly, registerUser);
-router.get("/profile", protect, getProfile);
+// router.get("/profile", protect, getProfile);
+
+
+
 // router.post("/activate", activateAccount);
 router.post("/resend-activation/:userId", protect, adminOnly, resendActivation);
 router.post('/forgot-password',authLimiter, forgotPassword);

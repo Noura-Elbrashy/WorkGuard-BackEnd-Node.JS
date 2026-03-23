@@ -1,4 +1,4 @@
-const OvertimePolicy = require('../../models/OvertimePolicy');
+
 
 /* ==============================================
    📜 getEffectiveOvertimePolicy Helper
@@ -127,45 +127,141 @@ const OvertimePolicy = require('../../models/OvertimePolicy');
 //   return null;
 // }
 
-async function getEffectiveOvertimePolicy({
-  userId,
-  role,
-  departmentId,
-  branchId
-}) {
 
+
+//===================================================================================================
+
+
+
+// const mongoose = require('mongoose');
+
+// const OvertimePolicy = require('../../models/OvertimePolicy');
+// async function getEffectiveOvertimePolicy({
+//   userId,
+//   role,
+//   departmentId,
+//   branchId
+// }) {
+
+//   if (!userId) {
+//     console.warn('[getEffectiveOvertimePolicy] userId is required');
+//     return null;
+//   }
+
+//   const userObjectId = new mongoose.Types.ObjectId(userId);
+
+//   const conditions = [
+//     { scope: 'user', scopeId: userObjectId  },
+//     role && { scope: 'role', scopeId: role },
+//     departmentId && { scope: 'department', scopeId: departmentId },
+//     branchId && { scope: 'branch', scopeId: branchId },
+//     { scope: 'global' }
+//   ].filter(Boolean);
+
+//   const policies = await OvertimePolicy.find({
+//     isActive: true,
+//     $or: conditions
+//   }).lean();
+
+//   if (!policies.length) return null;
+
+//   const priority = ['user','role','department','branch','global'];
+
+// //   for (const scope of priority) {
+// //    const policy = policies.find(
+// //   p => p.scope === scope && p.isActive === true
+// // );
+// //     if (policy) {
+// //       policy._resolvedScope = scope;
+// //       return policy;
+// //     }
+// //   }
+
+// for (const scope of priority) {
+
+//   const policy = policies.find(p => {
+
+//     if (p.scope !== scope) return false;
+
+//     if (scope === 'user')
+//       return String(p.scopeId) === String(userId);
+
+//     if (scope === 'role')
+//       return String(p.scopeId) === String(role);
+
+//     if (scope === 'department')
+//       return String(p.scopeId) === String(departmentId);
+
+//     if (scope === 'branch')
+//       return String(p.scopeId) === String(branchId);
+
+//     if (scope === 'global')
+//       return true;
+
+//     return false;
+//   });
+
+//   if (policy) {
+//     policy._resolvedScope = scope;
+//     return policy;
+//   }
+// }
+
+//   return null;
+// }
+// module.exports = getEffectiveOvertimePolicy;
+//-------------------------------------------------------------------------------------------------
+
+
+
+
+
+// helpers/overtimeBonus/getEffectiveOvertimePolicy.js
+// ✅ tenantId في الـ OvertimePolicy query — بنجيب policies الشركة بس
+
+const mongoose        = require('mongoose');
+const OvertimePolicy  = require('../../models/OvertimePolicy');
+
+async function getEffectiveOvertimePolicy({ tenantId, userId, role, departmentId, branchId }) {
   if (!userId) {
     console.warn('[getEffectiveOvertimePolicy] userId is required');
     return null;
   }
 
+  const userObjectId = new mongoose.Types.ObjectId(userId);
+
   const conditions = [
-    { scope: 'user', scopeId: userId },
-    role && { scope: 'role', scopeId: role },
+    { scope: 'user',       scopeId: userObjectId },
+    role         && { scope: 'role',       scopeId: role },
     departmentId && { scope: 'department', scopeId: departmentId },
-    branchId && { scope: 'branch', scopeId: branchId },
-    { scope: 'global' }
+    branchId     && { scope: 'branch',     scopeId: branchId },
+    { scope: 'global' },
   ].filter(Boolean);
 
-  const policies = await OvertimePolicy.find({
-    isActive: true,
-    $or: conditions
-  }).lean();
+  // ✅ tenantId في الـ OvertimePolicy query
+  const query = { isActive: true, $or: conditions };
+  if (tenantId) query.tenantId = tenantId;
+
+  const policies = await OvertimePolicy.find(query).lean();
 
   if (!policies.length) return null;
 
-  const priority = ['user','role','department','branch','global'];
+  const priority = ['user', 'role', 'department', 'branch', 'global'];
 
   for (const scope of priority) {
-   const policy = policies.find(
-  p => p.scope === scope && p.isActive === true
-);
-    if (policy) {
-      policy._resolvedScope = scope;
-      return policy;
-    }
+    const policy = policies.find(p => {
+      if (p.scope !== scope) return false;
+      if (scope === 'user')       return String(p.scopeId) === String(userId);
+      if (scope === 'role')       return String(p.scopeId) === String(role);
+      if (scope === 'department') return String(p.scopeId) === String(departmentId);
+      if (scope === 'branch')     return String(p.scopeId) === String(branchId);
+      if (scope === 'global')     return true;
+      return false;
+    });
+    if (policy) { policy._resolvedScope = scope; return policy; }
   }
 
   return null;
 }
+
 module.exports = getEffectiveOvertimePolicy;

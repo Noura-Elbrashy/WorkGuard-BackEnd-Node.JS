@@ -1,16 +1,27 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const tenantPlugin = require('../plugins/tenant.plugin');
+
 
 const userSchema = new mongoose.Schema({
+  tenantId: {
+  type: mongoose.Schema.Types.ObjectId,
+  ref: 'Tenant',
+  required: [true, 'tenantId مطلوب'],
+  index: true,
+},
   name: {
     type: String,
     required: [true, 'الاسم مطلوب'],
   },
   email: {
     type: String,
-    required: [true, 'البريد الإلكتروني مطلوب'],
-    unique: true,
-    match: [/.+\@.+\..+/, 'يرجى إدخال بريد إلكتروني صالح'],
+   required: true,
+   required: true,
+   lowercase: true,
+    // unique: true,
+   match: [/.+\@.+\..+/, 'Invalid email']
+
   },
   password: {
     type: String,
@@ -300,28 +311,59 @@ biometricsLastVerifiedAt: Date,
 });
 
 //index
-userSchema.index({ 'registeredDevices.approved': 1 });
-userSchema.index({ branches: 1 });
-userSchema.index({ name: 1 })
+userSchema.index({ tenantId: 1,'registeredDevices.approved': 1 });
 
-userSchema.index({ departments: 1 });
-userSchema.index({ currentEmploymentStatus: 1 });
-userSchema.index({
+// userSchema.index({ name: 1 })
+// userSchema.index({tenantId: 1, _id: 1  });
+userSchema.index({ tenantId: 1, email: 1 }, { unique: true });
+// ده هيخلي الإيميل unique داخل الشركة مش في الـ DB كلها
+// يعني شركتين ممكن يكون فيهم نفس الإيميل — وده صح في multi-tenant
+
+userSchema.index({ tenantId: 1, currentEmploymentStatus: 1 });
+userSchema.index({ tenantId: 1, branches: 1 });
+userSchema.index({ tenantId: 1, createdAt: -1 });
+
+
+userSchema.index({tenantId: 1, departments: 1 });
+
+userSchema.index({tenantId: 1,
   currentEmploymentStatus: 1,
   branches: 1
 });
-userSchema.index({ 'employmentHistory.status': 1 });
-userSchema.index({ createdAt: -1 });
+userSchema.index({ tenantId: 1,'employmentHistory.status': 1 });
+userSchema.index({ tenantId: 1,createdAt: -1 });
+
+userSchema.index({
+  tenantId: 1,
+  'employmentHistory.startDate': -1
+});
+userSchema.index({
+  tenantId: 1,
+  email: 1,
+  isActive: 1
+});
+
+// userSchema.pre('save', async function (next) {
+//   if (!this.isModified('password')) return next();
+//   const salt = await bcrypt.genSalt(10);
+//   this.password = await bcrypt.hash(this.password, salt);
+//   next();
+// });
+
 userSchema.pre('save', async function (next) {
+  if (!this.password) return next();
+
   if (!this.isModified('password')) return next();
+
   const salt = await bcrypt.genSalt(10);
   this.password = await bcrypt.hash(this.password, salt);
   next();
 });
+// userSchema.index({ tenantId: 1,'remotePermissions.date': 1 });
+// userSchema.index({ tenantId: 1,'remotePermissions.branchId': 1 });
+// userSchema.index({ tenantId: 1,'remotePermissions.revoked': 1 });
 
 
-userSchema.index({ 'remotePermissions.date': 1 });
-userSchema.index({ 'remotePermissions.branchId': 1 });
-userSchema.index({ 'remotePermissions.revoked': 1 });
+userSchema.plugin(tenantPlugin);
 
 module.exports = mongoose.model('User', userSchema);

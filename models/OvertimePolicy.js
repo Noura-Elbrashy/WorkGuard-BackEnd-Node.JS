@@ -1,6 +1,6 @@
 const mongoose = require('mongoose');
 const { Schema } = mongoose;
-
+const tenantPlugin = require('../plugins/tenant.plugin');
 /* ==============================================
    📜 OvertimePolicy Schema
    
@@ -24,6 +24,8 @@ const { Schema } = mongoose;
 // -----------------------------------------------
 const OTRuleSchema = new Schema(
   {
+     
+        
     enabled: {
       type: Boolean,
       default: false,
@@ -75,6 +77,8 @@ const OTRuleSchema = new Schema(
 // -----------------------------------------------
 const OTDayOffRuleSchema = new Schema(
   {
+
+
     enabled: {
       type: Boolean,
       default: false,
@@ -113,6 +117,13 @@ const OTDayOffRuleSchema = new Schema(
 // -----------------------------------------------
 const OvertimePolicySchema = new Schema(
   {
+
+     tenantId: { type: mongoose.Schema.Types.ObjectId, 
+        ref: 'Tenant', 
+        required: true, 
+        index: true },
+
+
     name: {
       type: String,
       required: true,
@@ -128,6 +139,8 @@ const OvertimePolicySchema = new Schema(
       required: true,
       default: 'global',
     },
+
+
 
     // ObjectId بتاع الـ user/branch/department
     // null لو scope = 'global'
@@ -264,13 +277,28 @@ const OvertimePolicySchema = new Schema(
 // -----------------------------------------------
 // 🔍 Indexes
 // -----------------------------------------------
-OvertimePolicySchema.index({ scope: 1, scopeId: 1, isActive: 1 });
-OvertimePolicySchema.index({ scope: 1, isActive: 1 });
-OvertimePolicySchema.index({ createdAt: -1 });
+
+
+OvertimePolicySchema.index({tenantId: 1, scope: 1, scopeId: 1, isActive: 1 });
+OvertimePolicySchema.index({tenantId: 1, scope: 1, isActive: 1 });
+OvertimePolicySchema.index({tenantId: 1, createdAt: -1 });
 OvertimePolicySchema.index(
-  { scope: 1, scopeId: 1 },
-  { unique: true, partialFilterExpression: { isActive: true } }
+  {
+    tenantId: 1,
+    scope: 1,
+    scopeId: 1,
+    isActive: 1
+  },
+  {
+    unique: true,
+    partialFilterExpression: { isActive: true }
+  }
 );
+
+// OvertimePolicySchema.index(
+//   {tenantId: 1, scope: 1, scopeId: 1 },
+//   { unique: true, partialFilterExpression: { isActive: true } }
+// );
 // -----------------------------------------------
 // 🛡️ Validation: scopeId مطلوب لو scope مش global
 // -----------------------------------------------
@@ -282,5 +310,15 @@ OvertimePolicySchema.pre('save', function (next) {
   }
   next();
 });
+
+
+OvertimePolicySchema.pre('save', function(next) {
+  if (!this.isNew) {
+    this.version += 1;
+  }
+  next();
+});
+
+OvertimePolicySchema.plugin(tenantPlugin);
 
 module.exports = mongoose.model('OvertimePolicy', OvertimePolicySchema);

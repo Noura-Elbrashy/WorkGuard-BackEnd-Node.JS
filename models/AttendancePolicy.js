@@ -1,6 +1,13 @@
 const mongoose = require('mongoose');
+const tenantPlugin = require('../plugins/tenant.plugin');
+
 
 const attendancePolicySchema = new mongoose.Schema({
+    tenantId: { type: mongoose.Schema.Types.ObjectId, 
+      ref: 'Tenant', 
+      required: true, 
+      index: true },
+      
   scope: {
     type: String,
     enum: ['global', 'branch', 'role', 'user'],
@@ -129,12 +136,80 @@ activationHistory: [
    Indexes
 ========================= */
 attendancePolicySchema.index({
+  tenantId: 1,
   scope: 1,
   scopeId: 1,
   role: 1,
   effectiveFrom: 1,
   effectiveTo: 1
 });
+
+attendancePolicySchema.index({
+  tenantId: 1,
+  active: 1,
+  effectiveFrom: -1
+});
+
+attendancePolicySchema.index({
+  tenantId: 1,
+  scope: 1,
+  active: 1
+});
+attendancePolicySchema.index({
+  tenantId: 1,
+  active: 1,
+  effectiveFrom: -1,
+  effectiveTo: 1
+});
+// prevent duplicates
+attendancePolicySchema.index(
+  {
+    tenantId: 1,
+    scope: 1,
+    scopeId: 1,
+    role: 1,
+    active: 1
+  },
+  {
+    unique: true,
+    partialFilterExpression: { active: true }
+  }
+);
+
+attendancePolicySchema.pre('validate', function(next) {
+
+  if (this.scope === 'role' && !this.role) {
+    return next(new Error('Role is required when scope is role'));
+  }
+
+  if (this.scope === 'branch' && !this.scopeId) {
+    return next(new Error('Branch scope requires scopeId'));
+  }
+
+  if (this.scope === 'user' && !this.scopeId) {
+    return next(new Error('User scope requires scopeId'));
+  }
+
+  next();
+});
+
+attendancePolicySchema.pre('validate', function(next) {
+  if (this.scope === 'role' && !this.role) {
+    return next(new Error('Role is required when scope is role'));
+  }
+  next();
+});
+
+attendancePolicySchema.pre('save', function(next) {
+  if (!this.isNew) {
+    this.version += 1;
+  }
+  next();
+});
+
+
+attendancePolicySchema.plugin(tenantPlugin);
+
 module.exports = mongoose.model(
   'AttendancePolicy',
   attendancePolicySchema

@@ -1,7 +1,14 @@
 const mongoose = require('mongoose');
+const tenantPlugin = require('../plugins/tenant.plugin');
+
 
 const departmentSchema = new mongoose.Schema(
   {
+      tenantId: { type: mongoose.Schema.Types.ObjectId, 
+        ref: 'Tenant', 
+        required: true, 
+        index: true },
+        
     name: {
       type: String,
       required: [true, 'اسم القسم مطلوب'],
@@ -48,11 +55,14 @@ const departmentSchema = new mongoose.Schema(
 );
 
 // ── Indexes ──────────────────────────────────────────────────────────────────
-departmentSchema.index({ name: 1 });
-departmentSchema.index({ branches: 1 });
-departmentSchema.index({ isActive: 1 });
+departmentSchema.index({tenantId: 1, name: 1 },{ unique: true });
+departmentSchema.index({tenantId: 1, branches: 1 });
+departmentSchema.index({ tenantId: 1,isActive: 1 });
 
 // ── Virtual: عدد الموظفين (بيتحسب لما تعمل populate) ────────────────────────
 // مش محتاج تخزنه — بتجيبه من User collection بالـ query
+
+
+departmentSchema.plugin(tenantPlugin);
 
 module.exports = mongoose.model('Department', departmentSchema);

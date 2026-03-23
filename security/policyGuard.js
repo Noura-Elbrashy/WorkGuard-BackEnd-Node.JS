@@ -64,87 +64,222 @@
 // };
 
 
-const mongoose = require('mongoose');
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+//=========================================================================
+
+
+
+// const mongoose = require('mongoose');
+// const Department = require('../models/Department');
+// const User = require('../models/User');
+
+// module.exports = async function canManagePolicy(admin, policy){
+// console.log("CHECK POLICY ACCESS");
+// console.log("ADMIN:", admin.adminScope);
+// console.log("POLICY:", policy.scope, policy.scopeId);
+//   // GLOBAL ADMIN → يقدر يعدل أي حاجة
+//   if(admin.adminScope?.type === 'GLOBAL'){
+//     return true;
+//   }
+
+//   // لو مش branch admin
+//   if(admin.adminScope?.type !== 'BRANCH'){
+//     return false;
+//   }
+
+//   const allowedBranches = admin.adminScope.branches.map(String);
+
+//   /* ===============================
+//      Branch Policy
+//   =============================== */
+
+//   if(policy.scope === 'branch'){
+//     return allowedBranches.includes(String(policy.scopeId));
+//   }
+
+//   /* ===============================
+//      Department Policy
+//   =============================== */
+
+//   if(policy.scope === 'department'){
+
+//     const dept = await Department.findById(policy.scopeId)
+//       .select('branches')
+//       .lean();
+
+//     if(!dept) return false;
+
+//     return dept.branches.some(b =>
+//       allowedBranches.includes(String(b))
+//     );
+//   }
+
+//   /* ===============================
+//      User Policy
+//   =============================== */
+
+//   if(policy.scope === 'user'){
+
+//     const user = await User.findById(policy.scopeId)
+//       .select('branches')
+//       .lean();
+
+//     if(!user) return false;
+
+//     return user.branches.some(b =>
+//       allowedBranches.includes(String(b))
+//     );
+//   }
+
+//   /* ===============================
+//      Role Policy → رؤية فقط
+//   =============================== */
+
+//   if(policy.scope === 'role'){
+//     return false;
+//   }
+
+//   /* ===============================
+//      Global Policy → رؤية فقط
+//   =============================== */
+
+//   if(policy.scope === 'global'){
+//     return false;
+//   }
+
+//   return false;
+
+// };
+
+//------------------------------------------------------------------------------------------------------------------------
+
+
+
+
+
+
+
+// security/policyGuard.js
+// ✅ tenantId في الـ Department + User queries — بنجيبه من admin.tenantId
+
 const Department = require('../models/Department');
-const User = require('../models/User');
+const User       = require('../models/User');
 
-module.exports = async function canManagePolicy(admin, policy){
-console.log("CHECK POLICY ACCESS");
-console.log("ADMIN:", admin.adminScope);
-console.log("POLICY:", policy.scope, policy.scopeId);
-  // GLOBAL ADMIN → يقدر يعدل أي حاجة
-  if(admin.adminScope?.type === 'GLOBAL'){
-    return true;
-  }
+module.exports = async function canManagePolicy(admin, policy) {
+  console.log('CHECK POLICY ACCESS');
+  console.log('ADMIN:',  admin.adminScope);
+  console.log('POLICY:', policy.scope, policy.scopeId);
 
-  // لو مش branch admin
-  if(admin.adminScope?.type !== 'BRANCH'){
-    return false;
-  }
+  if (admin.adminScope?.type === 'GLOBAL') return true;
+  if (admin.adminScope?.type !== 'BRANCH') return false;
 
   const allowedBranches = admin.adminScope.branches.map(String);
 
-  /* ===============================
-     Branch Policy
-  =============================== */
-
-  if(policy.scope === 'branch'){
+  /* Branch Policy */
+  if (policy.scope === 'branch')
     return allowedBranches.includes(String(policy.scopeId));
+
+  /* Department Policy */
+  if (policy.scope === 'department') {
+    // ✅ tenantId في الـ Department query
+    const deptQuery = { _id: policy.scopeId };
+    if (admin.tenantId) deptQuery.tenantId = admin.tenantId;
+
+    const dept = await Department.findOne(deptQuery).select('branches').lean();
+    if (!dept) return false;
+    return dept.branches.some(b => allowedBranches.includes(String(b)));
   }
 
-  /* ===============================
-     Department Policy
-  =============================== */
+  /* User Policy */
+  if (policy.scope === 'user') {
+    // ✅ tenantId في الـ User query
+    const userQuery = { _id: policy.scopeId };
+    if (admin.tenantId) userQuery.tenantId = admin.tenantId;
 
-  if(policy.scope === 'department'){
-
-    const dept = await Department.findById(policy.scopeId)
-      .select('branches')
-      .lean();
-
-    if(!dept) return false;
-
-    return dept.branches.some(b =>
-      allowedBranches.includes(String(b))
-    );
+    const user = await User.findOne(userQuery).select('branches').lean();
+    if (!user) return false;
+    return user.branches.some(b => allowedBranches.includes(String(b)));
   }
 
-  /* ===============================
-     User Policy
-  =============================== */
+  /* Role Policy → رؤية فقط */
+  if (policy.scope === 'role') return false;
 
-  if(policy.scope === 'user'){
-
-    const user = await User.findById(policy.scopeId)
-      .select('branches')
-      .lean();
-
-    if(!user) return false;
-
-    return user.branches.some(b =>
-      allowedBranches.includes(String(b))
-    );
-  }
-
-  /* ===============================
-     Role Policy → رؤية فقط
-  =============================== */
-
-  if(policy.scope === 'role'){
-    return false;
-  }
-
-  /* ===============================
-     Global Policy → رؤية فقط
-  =============================== */
-
-  if(policy.scope === 'global'){
-    return false;
-  }
+  /* Global Policy → رؤية فقط */
+  if (policy.scope === 'global') return false;
 
   return false;
-
 };
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 // security/policyGuard.js
 // const User = require('../models/User');
 

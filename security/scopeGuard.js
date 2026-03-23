@@ -352,207 +352,55 @@
 
 // };
 
-//==================================2safe
-const User = require('../models/User');
+//==================================
+//
 
 
-function getAllowedBranchesSet(admin){
-
-  if (!admin._allowedBranchesSet){
-
-    const branches =
-      admin.adminScope?.branches?.map(String) || [];
-
-    admin._allowedBranchesSet = new Set(branches);
-
-  }
-
-  return admin._allowedBranchesSet;
-}
-
-const isGlobalAdmin  = (admin) =>
-  admin.adminScope?.type === 'GLOBAL';
-
-// const allowedBranches = (admin) =>
-//   admin.adminScope?.branches?.map(String) || [];
-
-const allowedBranches = (admin) => {
-
-  if (!admin._allowedBranchesArray){
-
-    admin._allowedBranchesArray =
-      admin.adminScope?.branches?.map(String) || [];
-
-  }
-
-  return admin._allowedBranchesArray;
-};
-/* =========================
-   USER ACCESS
-========================= */
-
-async function canAccessUser(admin, userId){
-
-  if (isGlobalAdmin (admin)) return true;
-
-  const user = await User.findById(userId)
-    .select('branches')
-    .lean();
-
-  if (!user) return false;
-
-  // const allowed = allowedBranches(admin);
-
-  // return user.branches?.some(b =>
-  //   allowed.includes(String(b))
-  // );
-  const allowedSet = getAllowedBranchesSet(admin);
-
-return user.branches?.some(b =>
-  allowedSet.has(String(b))
-);
-}
 
 
-/* =========================
-   BRANCH ACCESS
-========================= */
-
-async function canAccessBranch(admin, branchId){
-
-  if (isGlobalAdmin(admin)) return true;
-
-  // return allowedBranches(admin)
-  //   .includes(String(branchId));
-  const allowedSet = getAllowedBranchesSet(admin);
-
-return allowedSet.has(String(branchId));
-
-}
 
 
-/* =========================
-   GENERIC RESOURCE
-========================= */
-
-async function canAccessScopedResource(admin, record){
-
-  if (isGlobalAdmin(admin)) return true;
-
-  // const allowed = allowedBranches(admin);
-
-  // // branch-based record
-  // if (record.branch){
-  //   return allowed.includes(String(record.branch));
-  // }
-const allowedSet = getAllowedBranchesSet(admin);
-
-if (record.branch){
-  return allowedSet.has(String(record.branch));
-}
-  // user-based record
-  if (record.user){
-    return canAccessUser(admin, record.user);
-  }
-
-  return false;
-}
-
-async function canAccessAnyBranch(adminUser) {
-
-  if (!adminUser) return false;
-
-  if (adminUser.adminScope?.type === 'GLOBAL') {
-    return true;
-  }
-
-  if (
-    adminUser.adminScope?.type === 'BRANCH' &&
-    Array.isArray(adminUser.adminScope.branches) &&
-    adminUser.adminScope.branches.length
-  ) {
-    return true;
-  }
-
-  return false;
-};
-
-function userWithinScope(admin, user){
-
-  if (isGlobalAdmin(admin)) return true;
-
-  // const allowed = allowedBranches(admin);
-
-  // return user.branches?.some(b =>
-  //   allowed.includes(String(b))
-  // );
-  const allowedSet = getAllowedBranchesSet(admin);
-
-return user.branches?.some(b =>
-  allowedSet.has(String(b))
-);
-}
-
-async function getScopedUserIds(admin){
-
-  if (isGlobalAdmin(admin)) return null; // null = no filter
-
-  // const users = await User.find({
-  //   branches: { $in: allowedBranches(admin) }
-  // }).select('_id');
-
-  const users = await User.find({
-  branches: { $in: allowedBranches(admin) }
-})
-.select('_id')
-.lean();
-  return users.map(u => u._id);
-}
 
 
-// function canModifyPermission(admin, permission){
 
-//  if (admin.adminScope?.type === 'GLOBAL'){
-//    return true;
-//  }
 
-//  if (!permission.branchId){
-//    return false;
-//  }
 
-//  return admin.adminScope.branches.includes(
-//    permission.branchId.toString()
-//  );
-// }
 
-function canModifyPermission(admin, permission) {
-  // السوبر أدمن يعدّل أي إذن
-  if (isGlobalAdmin(admin)) return true;
 
-  // استخرج الـ branchId بغض النظر عن اسم الحقل
-  const rawBranch = permission.branch ?? permission.branchId ?? null;
 
-  // إذن global (branchId = null) → branch admin ما يعدلوش
-  if (rawBranch === null || rawBranch === undefined) return false;
 
-  // return allowedBranches(admin).includes(String(rawBranch));
-const allowedSet = getAllowedBranchesSet(admin);
 
-return allowedSet.has(String(rawBranch));
 
-}
-module.exports = {
-  isGlobalAdmin,
-  canAccessUser,
-  canAccessBranch,
-  canAccessScopedResource,
-  canAccessAnyBranch,
-  userWithinScope,
-  getScopedUserIds,
-  canModifyPermission,
-  getAllowedBranchesSet
 
-};
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 //========================================== نسخه عاليه الاداء 
@@ -917,3 +765,353 @@ module.exports = {
 //   clearScopeCache,
 //   getCacheStats,
 // };
+
+
+
+
+
+
+
+
+
+// //============================================================2safe
+// const User = require('../models/User');
+
+
+// function getAllowedBranchesSet(admin){
+
+//   if (!admin._allowedBranchesSet){
+
+//     const branches =
+//       admin.adminScope?.branches?.map(String) || [];
+
+//     admin._allowedBranchesSet = new Set(branches);
+
+//   }
+
+//   return admin._allowedBranchesSet;
+// }
+
+// const isGlobalAdmin  = (admin) =>
+//   admin.adminScope?.type === 'GLOBAL';
+
+// // const allowedBranches = (admin) =>
+// //   admin.adminScope?.branches?.map(String) || [];
+
+// const allowedBranches = (admin) => {
+
+//   if (!admin._allowedBranchesArray){
+
+//     admin._allowedBranchesArray =
+//       admin.adminScope?.branches?.map(String) || [];
+
+//   }
+
+//   return admin._allowedBranchesArray;
+// };
+// /* =========================
+//    USER ACCESS
+// ========================= */
+
+// async function canAccessUser(admin, userId){
+
+//   if (isGlobalAdmin (admin)) return true;
+
+//   const user = await User.findById(userId)
+//     .select('branches')
+//     .lean();
+
+//   if (!user) return false;
+
+//   // const allowed = allowedBranches(admin);
+
+//   // return user.branches?.some(b =>
+//   //   allowed.includes(String(b))
+//   // );
+//   const allowedSet = getAllowedBranchesSet(admin);
+
+// return user.branches?.some(b =>
+//   allowedSet.has(String(b))
+// );
+// }
+
+
+// /* =========================
+//    BRANCH ACCESS
+// ========================= */
+
+// async function canAccessBranch(admin, branchId){
+
+//   if (isGlobalAdmin(admin)) return true;
+
+//   // return allowedBranches(admin)
+//   //   .includes(String(branchId));
+//   const allowedSet = getAllowedBranchesSet(admin);
+
+// return allowedSet.has(String(branchId));
+
+// }
+
+
+// /* =========================
+//    GENERIC RESOURCE
+// ========================= */
+
+// async function canAccessScopedResource(admin, record){
+
+//   if (isGlobalAdmin(admin)) return true;
+
+//   // const allowed = allowedBranches(admin);
+
+//   // // branch-based record
+//   // if (record.branch){
+//   //   return allowed.includes(String(record.branch));
+//   // }
+// const allowedSet = getAllowedBranchesSet(admin);
+
+// if (record.branch){
+//   return allowedSet.has(String(record.branch));
+// }
+//   // user-based record
+//   if (record.user){
+//     return canAccessUser(admin, record.user);
+//   }
+
+//   return false;
+// }
+
+// async function canAccessAnyBranch(adminUser) {
+
+//   if (!adminUser) return false;
+
+//   if (adminUser.adminScope?.type === 'GLOBAL') {
+//     return true;
+//   }
+
+//   if (
+//     adminUser.adminScope?.type === 'BRANCH' &&
+//     Array.isArray(adminUser.adminScope.branches) &&
+//     adminUser.adminScope.branches.length
+//   ) {
+//     return true;
+//   }
+
+//   return false;
+// };
+
+// function userWithinScope(admin, user){
+
+//   if (isGlobalAdmin(admin)) return true;
+
+//   // const allowed = allowedBranches(admin);
+
+//   // return user.branches?.some(b =>
+//   //   allowed.includes(String(b))
+//   // );
+//   const allowedSet = getAllowedBranchesSet(admin);
+
+// return user.branches?.some(b =>
+//   allowedSet.has(String(b))
+// );
+// }
+
+// async function getScopedUserIds(admin){
+
+//   if (isGlobalAdmin(admin)) return null; // null = no filter
+
+//   // const users = await User.find({
+//   //   branches: { $in: allowedBranches(admin) }
+//   // }).select('_id');
+
+//   const users = await User.find({
+//   branches: { $in: allowedBranches(admin) }
+// })
+// .select('_id')
+// .lean();
+//   return users.map(u => u._id);
+// }
+
+
+// // function canModifyPermission(admin, permission){
+
+// //  if (admin.adminScope?.type === 'GLOBAL'){
+// //    return true;
+// //  }
+
+// //  if (!permission.branchId){
+// //    return false;
+// //  }
+
+// //  return admin.adminScope.branches.includes(
+// //    permission.branchId.toString()
+// //  );
+// // }
+
+// function canModifyPermission(admin, permission) {
+//   // السوبر أدمن يعدّل أي إذن
+//   if (isGlobalAdmin(admin)) return true;
+
+//   // استخرج الـ branchId بغض النظر عن اسم الحقل
+//   const rawBranch = permission.branch ?? permission.branchId ?? null;
+
+//   // إذن global (branchId = null) → branch admin ما يعدلوش
+//   if (rawBranch === null || rawBranch === undefined) return false;
+
+//   // return allowedBranches(admin).includes(String(rawBranch));
+// const allowedSet = getAllowedBranchesSet(admin);
+
+// return allowedSet.has(String(rawBranch));
+
+// }
+// module.exports = {
+//   isGlobalAdmin,
+//   canAccessUser,
+//   canAccessBranch,
+//   canAccessScopedResource,
+//   canAccessAnyBranch,
+//   userWithinScope,
+//   getScopedUserIds,
+//   canModifyPermission,
+//   getAllowedBranchesSet
+
+// };
+
+
+
+//-----------------------------------------------------------------------------------------------------
+
+
+
+
+
+
+
+
+
+// security/scopeGuard.js
+// ✅ tenantId في كل DB query — بنجيبه من admin.tenantId
+
+const User = require('../models/User');
+
+function getAllowedBranchesSet(admin) {
+  if (!admin._allowedBranchesSet) {
+    const branches = admin.adminScope?.branches?.map(String) || [];
+    admin._allowedBranchesSet = new Set(branches);
+  }
+  return admin._allowedBranchesSet;
+}
+
+const isGlobalAdmin = (admin) => admin.adminScope?.type === 'GLOBAL';
+
+const allowedBranches = (admin) => {
+  if (!admin._allowedBranchesArray)
+    admin._allowedBranchesArray = admin.adminScope?.branches?.map(String) || [];
+  return admin._allowedBranchesArray;
+};
+
+/* =========================
+   USER ACCESS
+========================= */
+async function canAccessUser(admin, userId) {
+  if (isGlobalAdmin(admin)) return true;
+
+  // ✅ tenantId في الـ User query — بنجيبه من admin.tenantId
+  const query = { _id: userId };
+  if (admin.tenantId) query.tenantId = admin.tenantId;
+
+  const user = await User.findOne(query).select('branches').lean();
+  if (!user) return false;
+
+  const allowedSet = getAllowedBranchesSet(admin);
+  return user.branches?.some(b => allowedSet.has(String(b)));
+}
+
+/* =========================
+   BRANCH ACCESS
+========================= */
+async function canAccessBranch(admin, branchId) {
+  if (isGlobalAdmin(admin)) return true;
+  const allowedSet = getAllowedBranchesSet(admin);
+  return allowedSet.has(String(branchId));
+}
+
+/* =========================
+   GENERIC RESOURCE
+========================= */
+async function canAccessScopedResource(admin, record) {
+  if (isGlobalAdmin(admin)) return true;
+  const allowedSet = getAllowedBranchesSet(admin);
+  if (record.branch) return allowedSet.has(String(record.branch));
+  if (record.user)   return canAccessUser(admin, record.user);
+  return false;
+}
+
+/* =========================
+   CAN ACCESS ANY BRANCH
+========================= */
+async function canAccessAnyBranch(adminUser) {
+  if (!adminUser) return false;
+  if (adminUser.adminScope?.type === 'GLOBAL') return true;
+  if (adminUser.adminScope?.type === 'BRANCH' && Array.isArray(adminUser.adminScope.branches) && adminUser.adminScope.branches.length) return true;
+  return false;
+}
+
+/* =========================
+   USER WITHIN SCOPE
+========================= */
+function userWithinScope(admin, user) {
+  if (isGlobalAdmin(admin)) return true;
+  const allowedSet = getAllowedBranchesSet(admin);
+  return user.branches?.some(b => allowedSet.has(String(b)));
+}
+
+/* =========================
+   GET SCOPED USER IDs
+========================= */
+async function getScopedUserIds(admin) {
+  if (isGlobalAdmin(admin)) return null;
+
+  // ✅ tenantId في الـ User.find
+  const query = { branches: { $in: allowedBranches(admin) } };
+  if (admin.tenantId) query.tenantId = admin.tenantId;
+
+  const users = await User.find(query).select('_id').lean();
+  return users.map(u => u._id);
+}
+
+/* =========================
+   CAN MODIFY PERMISSION
+========================= */
+function canModifyPermission(admin, permission) {
+  if (isGlobalAdmin(admin)) return true;
+  const rawBranch = permission.branch ?? permission.branchId ?? null;
+  if (rawBranch === null || rawBranch === undefined) return false;
+  const allowedSet = getAllowedBranchesSet(admin);
+  return allowedSet.has(String(rawBranch));
+}
+
+module.exports = {
+  isGlobalAdmin,
+  canAccessUser,
+  canAccessBranch,
+  canAccessScopedResource,
+  canAccessAnyBranch,
+  userWithinScope,
+  getScopedUserIds,
+  canModifyPermission,
+  getAllowedBranchesSet,
+};
+
+
+
+
+
+
+
+
+
+
+
+
+
+

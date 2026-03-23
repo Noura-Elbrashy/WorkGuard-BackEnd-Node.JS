@@ -384,594 +384,894 @@
 //   }
 // };
 
+
+//======================================================================================================
+
+
+// const OvertimeEntry = require('../../models/OvertimeEntry');
+// const PayrollRun = require('../../models/PayrollRun');
+// const mongoose = require('mongoose');
+
+// const scopeGuard = require('../../security/scopeGuard');
+
+// // const VALID_TYPES = ['OVERTIME','EXCEPTIONAL'];
+// const VALID_TYPES = [
+//   'BEFORE_SHIFT',
+//   'AFTER_SHIFT_DAY',
+//   'AFTER_SHIFT_NIGHT',
+//   'WEEKLY_OFF',
+//   'HOLIDAY',
+//   'EXCEPTIONAL'
+// ];
+// const VALID_STATUS = ['pending','approved','rejected'];
+
+// /* =========================================================
+//    Helpers
+// ========================================================= */
+
+// function normalizeDate(date){
+//   const d = new Date(date);
+//   d.setHours(0,0,0,0);
+//   return d;
+// }
+
+// function validatePagination(page,limit){
+
+//   const pageNum = Math.max(parseInt(page) || 1,1);
+//   const limitNum = Math.min(parseInt(limit) || 20,100);
+
+//   return {
+//     page: pageNum,
+//     limit: limitNum,
+//     skip: (pageNum-1)*limitNum
+//   };
+// }
+
+// /* =========================================================
+//    GET ENTRIES
+// ========================================================= */
+
+// exports.getEntries = async (req,res)=>{
+
+// try{
+
+// const {
+// userId,
+// type,
+// status,
+// source,
+// dateFrom,
+// dateTo,
+// page=1,
+// limit=20
+// }=req.query;
+
+// const {page:pageNum,limit:limitNum,skip} = validatePagination(page,limit);
+
+// const filter={};
+
+// /* ===============================
+//    Scope
+// =============================== */
+
+// if(userId){
+
+// if(!mongoose.Types.ObjectId.isValid(userId)){
+// return res.status(400).json({message:'Invalid userId'});
+// }
+
+// const allowed = await scopeGuard.canAccessUser(req.user,userId);
+
+// if(!allowed){
+// return res.status(403).json({message:'User outside your scope'});
+// }
+
+// filter.user=userId;
+
+// }else{
+
+// const scopedUserIds = await scopeGuard.getScopedUserIds(req.user);
+
+// if(scopedUserIds){
+// filter.user={ $in: scopedUserIds };
+// }
+
+// }
+
+// /* ===============================
+//    Filters
+// =============================== */
+
+// if(type){
+
+// if(!VALID_TYPES.includes(type)){
+// return res.status(400).json({
+// message:`type must be one of ${VALID_TYPES.join(', ')}`
+// });
+// }
+
+// filter.type=type;
+
+// }
+
+// if(status){
+
+// if(!VALID_STATUS.includes(status)){
+// return res.status(400).json({
+// message:`status must be one of ${VALID_STATUS.join(', ')}`
+// });
+// }
+
+// filter.status=status;
+
+// }
+
+// if(source){
+// filter.source=source;
+// }
+
+// if(dateFrom || dateTo){
+
+// filter.date={};
+
+// if(dateFrom){
+// filter.date.$gte=new Date(dateFrom);
+// }
+
+// if(dateTo){
+// filter.date.$lte=new Date(dateTo);
+// }
+
+// }
+
+// /* ===============================
+//    Query
+// =============================== */
+
+// const [entries,total]=await Promise.all([
+
+// OvertimeEntry.find(filter)
+// .populate('user','name email')
+// .populate('approvedBy','name')
+// .populate('createdBy','name')
+// .sort({date:-1})
+// .skip(skip)
+// .limit(limitNum)
+// .lean(),
+
+// OvertimeEntry.countDocuments(filter)
+
+// ]);
+
+// res.json({
+
+// data:entries,
+
+// pagination:{
+// page:pageNum,
+// limit:limitNum,
+// total,
+// pages:Math.ceil(total/limitNum)
+// }
+
+// });
+
+// }catch(err){
+
+// console.error('GET OVERTIME ENTRIES ERROR:',err);
+
+// res.status(500).json({
+// message:'Failed to fetch overtime entries'
+// });
+
+// }
+
+// };
+
+
+// /* =========================================================
+//    GET ENTRY BY ID
+// ========================================================= */
+
+// exports.getEntryById = async (req,res)=>{
+
+// try{
+
+// if(!mongoose.Types.ObjectId.isValid(req.params.id)){
+// return res.status(400).json({message:'Invalid id'});
+// }
+
+// const entry = await OvertimeEntry.findById(req.params.id)
+// .populate('user','name email branches')
+// .populate('approvedBy','name')
+// .populate('createdBy','name')
+// .lean();
+
+// if(!entry){
+// return res.status(404).json({message:'OvertimeEntry not found'});
+// }
+
+// const allowed = await scopeGuard.canAccessUser(req.user,entry.user._id);
+
+// if(!allowed){
+// return res.status(403).json({message:'User outside your scope'});
+// }
+
+// res.json({data:entry});
+
+// }catch(err){
+
+// console.error('GET ENTRY ERROR:',err);
+
+// res.status(500).json({
+// message:'Failed to fetch overtime entry'
+// });
+
+// }
+
+// };
+
+
+// /* =========================================================
+//    ADD EXCEPTIONAL BONUS
+// ========================================================= */
+
+// exports.addExceptional = async (req,res)=>{
+
+// try{
+
+// const {userId,date,amount,notes}=req.body;
+
+// if(!userId || !date || amount==null){
+// return res.status(400).json({
+// message:'userId, date and amount are required'
+// });
+// }
+
+// if(!mongoose.Types.ObjectId.isValid(userId)){
+// return res.status(400).json({message:'Invalid userId'});
+// }
+
+// if(Number(amount)<=0){
+// return res.status(400).json({
+// message:'amount must be greater than 0'
+// });
+// }
+
+// if(!notes?.trim()){
+// return res.status(400).json({
+// message:'notes are required for exceptional bonus'
+// });
+// }
+
+// /* ===============================
+//    Scope check
+// =============================== */
+
+// const allowed = await scopeGuard.canAccessUser(req.user,userId);
+
+// if(!allowed){
+// return res.status(403).json({
+// message:'User outside your scope'
+// });
+// }
+
+// const normalizedDate = normalizeDate(date);
+
+// /* ===============================
+//    Duplicate prevention
+// =============================== */
+
+// const existing = await OvertimeEntry.findOne({
+
+// user:userId,
+// date:normalizedDate,
+// type:'EXCEPTIONAL',
+// source:'manual'
+
+// });
+
+// if(existing){
+// return res.status(409).json({
+// message:'Exceptional entry already exists for this date',
+// existingId:existing._id
+// });
+// }
+
+// /* ===============================
+//    Create entry
+// =============================== */
+
+// const entry = await OvertimeEntry.create({
+
+// user:userId,
+// date:normalizedDate,
+
+// source:'manual',
+// type:'EXCEPTIONAL',
+
+// minutes:0,
+// cappedMinutes:0,
+
+// rateType:'fixed',
+// multiplier:1,
+
+// fixedRatePerHour:null,
+// hourlySalary:0,
+
+// amount:Number(amount),
+
+// status:'approved',
+
+// approvedBy:req.user._id,
+// approvedAt:new Date(),
+
+// notes:notes.trim(),
+// createdBy:req.user._id
+
+// });
+
+// res.status(201).json({data:entry});
+
+// }catch(err){
+
+// console.error('ADD EXCEPTIONAL ERROR:',err);
+
+// res.status(500).json({
+// message:'Failed to create exceptional entry'
+// });
+
+// }
+
+// };
+
+
+// /* =========================================================
+//    APPROVE ENTRY
+// ========================================================= */
+
+// exports.approveEntry = async (req,res)=>{
+
+// try{
+
+// if(!mongoose.Types.ObjectId.isValid(req.params.id)){
+// return res.status(400).json({message:'Invalid id'});
+// }
+
+// const entry = await OvertimeEntry.findById(req.params.id);
+
+// if(!entry){
+// return res.status(404).json({message:'Entry not found'});
+// }
+
+// if(entry.status==='approved'){
+// return res.status(400).json({
+// message:'Entry already approved'
+// });
+// }
+
+// const allowed = await scopeGuard.canAccessUser(req.user,entry.user);
+
+// if(!allowed){
+// return res.status(403).json({
+// message:'User outside your scope'
+// });
+// }
+
+// entry.status='approved';
+// entry.approvedBy=req.user._id;
+// entry.approvedAt=new Date();
+// entry.rejectedReason=null;
+
+// await entry.save();
+
+// res.json({data:entry});
+
+// }catch(err){
+
+// console.error('APPROVE ENTRY ERROR:',err);
+
+// res.status(500).json({
+// message:'Failed to approve entry'
+// });
+
+// }
+
+// };
+
+
+// /* =========================================================
+//    REJECT ENTRY
+// ========================================================= */
+
+// exports.rejectEntry = async (req,res)=>{
+
+// try{
+
+// if(!mongoose.Types.ObjectId.isValid(req.params.id)){
+// return res.status(400).json({message:'Invalid id'});
+// }
+
+// const {reason}=req.body;
+
+// if(!reason?.trim()){
+// return res.status(400).json({
+// message:'reason is required'
+// });
+// }
+
+// const entry = await OvertimeEntry.findById(req.params.id);
+
+// if(!entry){
+// return res.status(404).json({
+// message:'Entry not found'
+// });
+// }
+
+// if(entry.status==='rejected'){
+// return res.status(400).json({
+// message:'Entry already rejected'
+// });
+// }
+
+// const allowed = await scopeGuard.canAccessUser(req.user,entry.user);
+
+// if(!allowed){
+// return res.status(403).json({
+// message:'User outside your scope'
+// });
+// }
+
+// entry.status='rejected';
+// entry.rejectedReason=reason.trim();
+
+// entry.approvedBy=null;
+// entry.approvedAt=null;
+
+// await entry.save();
+
+// res.json({data:entry});
+
+// }catch(err){
+
+// console.error('REJECT ENTRY ERROR:',err);
+
+// res.status(500).json({
+// message:'Failed to reject entry'
+// });
+
+// }
+
+// };
+
+
+// /* =========================================================
+//    DELETE ENTRY
+// ========================================================= */
+
+// exports.deleteEntry = async (req,res)=>{
+
+// try{
+
+// if(!mongoose.Types.ObjectId.isValid(req.params.id)){
+// return res.status(400).json({message:'Invalid id'});
+// }
+
+// const entry = await OvertimeEntry.findById(req.params.id);
+
+// if(!entry){
+// return res.status(404).json({
+// message:'Entry not found'
+// });
+// }
+
+// /* ===============================
+//    Prevent deleting auto entries
+// =============================== */
+
+// if(entry.source==='auto'){
+// return res.status(403).json({
+// message:'Auto generated entries cannot be deleted'
+// });
+// }
+
+// /* ===============================
+//    Scope
+// =============================== */
+
+// const allowed = await scopeGuard.canAccessUser(req.user,entry.user);
+
+// if(!allowed){
+// return res.status(403).json({
+// message:'User outside your scope'
+// });
+// }
+
+// /* ===============================
+//    Payroll lock
+// =============================== */
+
+// const entryDate = new Date(entry.date);
+
+// const payroll = await PayrollRun.findOne({
+
+// user:entry.user,
+
+// 'period.year':entryDate.getFullYear(),
+// 'period.month':entryDate.getMonth()+1,
+
+// status:'approved'
+
+// }).lean();
+
+// if(payroll){
+// return res.status(403).json({
+// message:'Payroll approved for this period. Entry locked.'
+// });
+// }
+
+// await entry.deleteOne();
+
+// res.json({
+// success:true
+// });
+
+// }catch(err){
+
+// console.error('DELETE ENTRY ERROR:',err);
+
+// res.status(500).json({
+// message:'Failed to delete entry'
+// });
+
+// }
+
+// };
+
+// exports.getOvertimeStats = async (req,res)=>{
+//   try{
+
+//     const scopedUsers = await scopeGuard.getScopedUserIds(req.user);
+
+//     const match = {};
+
+//     if(scopedUsers){
+//       match.user = { $in: scopedUsers };
+//     }
+
+//     const stats = await OvertimeEntry.aggregate([
+
+//       { $match: match },
+
+//       {
+//         $group:{
+//           _id:"$type",
+//           count:{ $sum:1 }
+//         }
+//       }
+
+//     ]);
+
+//     const result = {
+//       total:0,
+//       BEFORE_SHIFT:0,
+//       AFTER_SHIFT_DAY:0,
+//       AFTER_SHIFT_NIGHT:0,
+//       WEEKLY_OFF:0,
+//       HOLIDAY:0,
+//       EXCEPTIONAL:0
+//     };
+
+//     stats.forEach(s=>{
+//       result[s._id] = s.count;
+//       result.total += s.count;
+//     });
+
+//     res.json(result);
+
+//   }catch(err){
+
+//     console.error(err);
+
+//     res.status(500).json({
+//       message:"Failed to fetch overtime stats"
+//     });
+
+//   }
+// };
+
+//-----------------------------------------------------------------------
+
+/* ============================================================
+   controllers/overtimeBonus/overtimeEntryController.js
+   ✅ Multi-tenant SaaS — tenantId في كل query بدون استثناء
+   ✅ المنطق الأصلي محفوظ 100%
+   ============================================================ */
+
 const OvertimeEntry = require('../../models/OvertimeEntry');
-const PayrollRun = require('../../models/PayrollRun');
-const mongoose = require('mongoose');
+const PayrollRun    = require('../../models/PayrollRun');
+const mongoose      = require('mongoose');
+const scopeGuard    = require('../../security/scopeGuard');
 
-const scopeGuard = require('../../security/scopeGuard');
+const VALID_TYPES = ['BEFORE_SHIFT', 'AFTER_SHIFT_DAY', 'AFTER_SHIFT_NIGHT', 'WEEKLY_OFF', 'HOLIDAY', 'EXCEPTIONAL'];
+const VALID_STATUS = ['pending', 'approved', 'rejected'];
 
-// const VALID_TYPES = ['OVERTIME','EXCEPTIONAL'];
-const VALID_TYPES = [
-  'BEFORE_SHIFT',
-  'AFTER_SHIFT_DAY',
-  'AFTER_SHIFT_NIGHT',
-  'WEEKLY_OFF',
-  'HOLIDAY',
-  'EXCEPTIONAL'
-];
-const VALID_STATUS = ['pending','approved','rejected'];
-
-/* =========================================================
-   Helpers
-========================================================= */
-
-function normalizeDate(date){
-  const d = new Date(date);
-  d.setHours(0,0,0,0);
-  return d;
+function normalizeDate(date) {
+  const d = new Date(date); d.setHours(0, 0, 0, 0); return d;
 }
 
-function validatePagination(page,limit){
-
-  const pageNum = Math.max(parseInt(page) || 1,1);
-  const limitNum = Math.min(parseInt(limit) || 20,100);
-
-  return {
-    page: pageNum,
-    limit: limitNum,
-    skip: (pageNum-1)*limitNum
-  };
+function validatePagination(page, limit) {
+  const pageNum  = Math.max(parseInt(page)  || 1,  1);
+  const limitNum = Math.min(parseInt(limit) || 20, 100);
+  return { page: pageNum, limit: limitNum, skip: (pageNum - 1) * limitNum };
 }
+
 
 /* =========================================================
    GET ENTRIES
 ========================================================= */
+exports.getEntries = async (req, res) => {
+  try {
+    const { userId, type, status, source, dateFrom, dateTo, page = 1, limit = 20 } = req.query;
+    const { page: pageNum, limit: limitNum, skip } = validatePagination(page, limit);
 
-exports.getEntries = async (req,res)=>{
+    // ✅ tenantId في الـ filter
+    const filter = { tenantId: req.tenantId };
 
-try{
+    if (userId) {
+      if (!mongoose.Types.ObjectId.isValid(userId)) return res.status(400).json({ message: 'Invalid userId' });
+      if (!await scopeGuard.canAccessUser(req.user, userId)) return res.status(403).json({ message: 'User outside your scope' });
+      filter.user = userId;
+    } else {
+      const scopedUserIds = await scopeGuard.getScopedUserIds(req.user);
+      if (scopedUserIds) filter.user = { $in: scopedUserIds };
+    }
 
-const {
-userId,
-type,
-status,
-source,
-dateFrom,
-dateTo,
-page=1,
-limit=20
-}=req.query;
+    if (type) {
+      if (!VALID_TYPES.includes(type)) return res.status(400).json({ message: `type must be one of ${VALID_TYPES.join(', ')}` });
+      filter.type = type;
+    }
+    if (status) {
+      if (!VALID_STATUS.includes(status)) return res.status(400).json({ message: `status must be one of ${VALID_STATUS.join(', ')}` });
+      filter.status = status;
+    }
+    if (source) filter.source = source;
+    if (dateFrom || dateTo) {
+      filter.date = {};
+      if (dateFrom) filter.date.$gte = new Date(dateFrom);
+      if (dateTo)   filter.date.$lte = new Date(dateTo);
+    }
 
-const {page:pageNum,limit:limitNum,skip} = validatePagination(page,limit);
+    const [entries, total] = await Promise.all([
+      OvertimeEntry.find(filter)
+        .populate('user', 'name email').populate('approvedBy', 'name').populate('createdBy', 'name')
+        .sort({ date: -1 }).skip(skip).limit(limitNum).lean(),
+      OvertimeEntry.countDocuments(filter),
+    ]);
 
-const filter={};
+    res.json({ data: entries, pagination: { page: pageNum, limit: limitNum, total, pages: Math.ceil(total / limitNum) } });
 
-/* ===============================
-   Scope
-=============================== */
-
-if(userId){
-
-if(!mongoose.Types.ObjectId.isValid(userId)){
-return res.status(400).json({message:'Invalid userId'});
-}
-
-const allowed = await scopeGuard.canAccessUser(req.user,userId);
-
-if(!allowed){
-return res.status(403).json({message:'User outside your scope'});
-}
-
-filter.user=userId;
-
-}else{
-
-const scopedUserIds = await scopeGuard.getScopedUserIds(req.user);
-
-if(scopedUserIds){
-filter.user={ $in: scopedUserIds };
-}
-
-}
-
-/* ===============================
-   Filters
-=============================== */
-
-if(type){
-
-if(!VALID_TYPES.includes(type)){
-return res.status(400).json({
-message:`type must be one of ${VALID_TYPES.join(', ')}`
-});
-}
-
-filter.type=type;
-
-}
-
-if(status){
-
-if(!VALID_STATUS.includes(status)){
-return res.status(400).json({
-message:`status must be one of ${VALID_STATUS.join(', ')}`
-});
-}
-
-filter.status=status;
-
-}
-
-if(source){
-filter.source=source;
-}
-
-if(dateFrom || dateTo){
-
-filter.date={};
-
-if(dateFrom){
-filter.date.$gte=new Date(dateFrom);
-}
-
-if(dateTo){
-filter.date.$lte=new Date(dateTo);
-}
-
-}
-
-/* ===============================
-   Query
-=============================== */
-
-const [entries,total]=await Promise.all([
-
-OvertimeEntry.find(filter)
-.populate('user','name email')
-.populate('approvedBy','name')
-.populate('createdBy','name')
-.sort({date:-1})
-.skip(skip)
-.limit(limitNum)
-.lean(),
-
-OvertimeEntry.countDocuments(filter)
-
-]);
-
-res.json({
-
-data:entries,
-
-pagination:{
-page:pageNum,
-limit:limitNum,
-total,
-pages:Math.ceil(total/limitNum)
-}
-
-});
-
-}catch(err){
-
-console.error('GET OVERTIME ENTRIES ERROR:',err);
-
-res.status(500).json({
-message:'Failed to fetch overtime entries'
-});
-
-}
-
+  } catch (err) {
+    console.error('GET OVERTIME ENTRIES ERROR:', err);
+    res.status(500).json({ message: 'Failed to fetch overtime entries' });
+  }
 };
 
 
 /* =========================================================
    GET ENTRY BY ID
 ========================================================= */
+exports.getEntryById = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id))
+      return res.status(400).json({ message: 'Invalid id' });
 
-exports.getEntryById = async (req,res)=>{
+    // ✅ tenantId في الـ findOne
+    const entry = await OvertimeEntry.findOne({ _id: req.params.id, tenantId: req.tenantId })
+      .populate('user', 'name email branches').populate('approvedBy', 'name').populate('createdBy', 'name').lean();
 
-try{
+    if (!entry) return res.status(404).json({ message: 'OvertimeEntry not found' });
 
-if(!mongoose.Types.ObjectId.isValid(req.params.id)){
-return res.status(400).json({message:'Invalid id'});
-}
+    if (!await scopeGuard.canAccessUser(req.user, entry.user._id))
+      return res.status(403).json({ message: 'User outside your scope' });
 
-const entry = await OvertimeEntry.findById(req.params.id)
-.populate('user','name email branches')
-.populate('approvedBy','name')
-.populate('createdBy','name')
-.lean();
+    res.json({ data: entry });
 
-if(!entry){
-return res.status(404).json({message:'OvertimeEntry not found'});
-}
-
-const allowed = await scopeGuard.canAccessUser(req.user,entry.user._id);
-
-if(!allowed){
-return res.status(403).json({message:'User outside your scope'});
-}
-
-res.json({data:entry});
-
-}catch(err){
-
-console.error('GET ENTRY ERROR:',err);
-
-res.status(500).json({
-message:'Failed to fetch overtime entry'
-});
-
-}
-
+  } catch (err) {
+    console.error('GET ENTRY ERROR:', err);
+    res.status(500).json({ message: 'Failed to fetch overtime entry' });
+  }
 };
 
 
 /* =========================================================
    ADD EXCEPTIONAL BONUS
 ========================================================= */
+exports.addExceptional = async (req, res) => {
+  try {
+    const { userId, date, amount, notes } = req.body;
 
-exports.addExceptional = async (req,res)=>{
+    if (!userId || !date || amount == null) return res.status(400).json({ message: 'userId, date and amount are required' });
+    if (!mongoose.Types.ObjectId.isValid(userId)) return res.status(400).json({ message: 'Invalid userId' });
+    if (Number(amount) <= 0) return res.status(400).json({ message: 'amount must be greater than 0' });
+    if (!notes?.trim()) return res.status(400).json({ message: 'notes are required for exceptional bonus' });
 
-try{
+    if (!await scopeGuard.canAccessUser(req.user, userId))
+      return res.status(403).json({ message: 'User outside your scope' });
 
-const {userId,date,amount,notes}=req.body;
+    const normalizedDate = normalizeDate(date);
 
-if(!userId || !date || amount==null){
-return res.status(400).json({
-message:'userId, date and amount are required'
-});
-}
+    // ✅ tenantId في الـ duplicate check
+    const existing = await OvertimeEntry.findOne({
+      tenantId: req.tenantId,
+      user:     userId,
+      date:     normalizedDate,
+      type:     'EXCEPTIONAL',
+      source:   'manual',
+    });
+    if (existing)
+      return res.status(409).json({ message: 'Exceptional entry already exists for this date', existingId: existing._id });
 
-if(!mongoose.Types.ObjectId.isValid(userId)){
-return res.status(400).json({message:'Invalid userId'});
-}
+    // ✅ tenantId في الـ create
+    const entry = await OvertimeEntry.create({
+      tenantId:        req.tenantId,
+      user:            userId,
+      date:            normalizedDate,
+      source:          'manual',
+      type:            'EXCEPTIONAL',
+      minutes:         0,
+      cappedMinutes:   0,
+      rateType:        'fixed',
+      multiplier:      1,
+      fixedRatePerHour: null,
+      hourlySalary:    0,
+      amount:          Number(amount),
+      status:          'approved',
+      approvedBy:      req.user._id,
+      approvedAt:      new Date(),
+      notes:           notes.trim(),
+      createdBy:       req.user._id,
+    });
 
-if(Number(amount)<=0){
-return res.status(400).json({
-message:'amount must be greater than 0'
-});
-}
+    res.status(201).json({ data: entry });
 
-if(!notes?.trim()){
-return res.status(400).json({
-message:'notes are required for exceptional bonus'
-});
-}
-
-/* ===============================
-   Scope check
-=============================== */
-
-const allowed = await scopeGuard.canAccessUser(req.user,userId);
-
-if(!allowed){
-return res.status(403).json({
-message:'User outside your scope'
-});
-}
-
-const normalizedDate = normalizeDate(date);
-
-/* ===============================
-   Duplicate prevention
-=============================== */
-
-const existing = await OvertimeEntry.findOne({
-
-user:userId,
-date:normalizedDate,
-type:'EXCEPTIONAL',
-source:'manual'
-
-});
-
-if(existing){
-return res.status(409).json({
-message:'Exceptional entry already exists for this date',
-existingId:existing._id
-});
-}
-
-/* ===============================
-   Create entry
-=============================== */
-
-const entry = await OvertimeEntry.create({
-
-user:userId,
-date:normalizedDate,
-
-source:'manual',
-type:'EXCEPTIONAL',
-
-minutes:0,
-cappedMinutes:0,
-
-rateType:'fixed',
-multiplier:1,
-
-fixedRatePerHour:null,
-hourlySalary:0,
-
-amount:Number(amount),
-
-status:'approved',
-
-approvedBy:req.user._id,
-approvedAt:new Date(),
-
-notes:notes.trim(),
-createdBy:req.user._id
-
-});
-
-res.status(201).json({data:entry});
-
-}catch(err){
-
-console.error('ADD EXCEPTIONAL ERROR:',err);
-
-res.status(500).json({
-message:'Failed to create exceptional entry'
-});
-
-}
-
+  } catch (err) {
+    console.error('ADD EXCEPTIONAL ERROR:', err);
+    res.status(500).json({ message: 'Failed to create exceptional entry' });
+  }
 };
 
 
 /* =========================================================
    APPROVE ENTRY
 ========================================================= */
+exports.approveEntry = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id))
+      return res.status(400).json({ message: 'Invalid id' });
 
-exports.approveEntry = async (req,res)=>{
+    // ✅ tenantId في الـ findOne
+    const entry = await OvertimeEntry.findOne({ _id: req.params.id, tenantId: req.tenantId });
+    if (!entry) return res.status(404).json({ message: 'Entry not found' });
+    if (entry.status === 'approved') return res.status(400).json({ message: 'Entry already approved' });
 
-try{
+    if (!await scopeGuard.canAccessUser(req.user, entry.user))
+      return res.status(403).json({ message: 'User outside your scope' });
 
-if(!mongoose.Types.ObjectId.isValid(req.params.id)){
-return res.status(400).json({message:'Invalid id'});
-}
+    entry.status     = 'approved';
+    entry.approvedBy = req.user._id;
+    entry.approvedAt = new Date();
+    entry.rejectedReason = null;
+    await entry.save();
 
-const entry = await OvertimeEntry.findById(req.params.id);
+    res.json({ data: entry });
 
-if(!entry){
-return res.status(404).json({message:'Entry not found'});
-}
-
-if(entry.status==='approved'){
-return res.status(400).json({
-message:'Entry already approved'
-});
-}
-
-const allowed = await scopeGuard.canAccessUser(req.user,entry.user);
-
-if(!allowed){
-return res.status(403).json({
-message:'User outside your scope'
-});
-}
-
-entry.status='approved';
-entry.approvedBy=req.user._id;
-entry.approvedAt=new Date();
-entry.rejectedReason=null;
-
-await entry.save();
-
-res.json({data:entry});
-
-}catch(err){
-
-console.error('APPROVE ENTRY ERROR:',err);
-
-res.status(500).json({
-message:'Failed to approve entry'
-});
-
-}
-
+  } catch (err) {
+    console.error('APPROVE ENTRY ERROR:', err);
+    res.status(500).json({ message: 'Failed to approve entry' });
+  }
 };
 
 
 /* =========================================================
    REJECT ENTRY
 ========================================================= */
+exports.rejectEntry = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id))
+      return res.status(400).json({ message: 'Invalid id' });
 
-exports.rejectEntry = async (req,res)=>{
+    const { reason } = req.body;
+    if (!reason?.trim()) return res.status(400).json({ message: 'reason is required' });
 
-try{
+    // ✅ tenantId في الـ findOne
+    const entry = await OvertimeEntry.findOne({ _id: req.params.id, tenantId: req.tenantId });
+    if (!entry) return res.status(404).json({ message: 'Entry not found' });
+    if (entry.status === 'rejected') return res.status(400).json({ message: 'Entry already rejected' });
 
-if(!mongoose.Types.ObjectId.isValid(req.params.id)){
-return res.status(400).json({message:'Invalid id'});
-}
+    if (!await scopeGuard.canAccessUser(req.user, entry.user))
+      return res.status(403).json({ message: 'User outside your scope' });
 
-const {reason}=req.body;
+    entry.status         = 'rejected';
+    entry.rejectedReason = reason.trim();
+    entry.approvedBy     = null;
+    entry.approvedAt     = null;
+    await entry.save();
 
-if(!reason?.trim()){
-return res.status(400).json({
-message:'reason is required'
-});
-}
+    res.json({ data: entry });
 
-const entry = await OvertimeEntry.findById(req.params.id);
-
-if(!entry){
-return res.status(404).json({
-message:'Entry not found'
-});
-}
-
-if(entry.status==='rejected'){
-return res.status(400).json({
-message:'Entry already rejected'
-});
-}
-
-const allowed = await scopeGuard.canAccessUser(req.user,entry.user);
-
-if(!allowed){
-return res.status(403).json({
-message:'User outside your scope'
-});
-}
-
-entry.status='rejected';
-entry.rejectedReason=reason.trim();
-
-entry.approvedBy=null;
-entry.approvedAt=null;
-
-await entry.save();
-
-res.json({data:entry});
-
-}catch(err){
-
-console.error('REJECT ENTRY ERROR:',err);
-
-res.status(500).json({
-message:'Failed to reject entry'
-});
-
-}
-
+  } catch (err) {
+    console.error('REJECT ENTRY ERROR:', err);
+    res.status(500).json({ message: 'Failed to reject entry' });
+  }
 };
 
 
 /* =========================================================
    DELETE ENTRY
 ========================================================= */
+exports.deleteEntry = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id))
+      return res.status(400).json({ message: 'Invalid id' });
 
-exports.deleteEntry = async (req,res)=>{
+    // ✅ tenantId في الـ findOne
+    const entry = await OvertimeEntry.findOne({ _id: req.params.id, tenantId: req.tenantId });
+    if (!entry) return res.status(404).json({ message: 'Entry not found' });
 
-try{
+    if (entry.source === 'auto')
+      return res.status(403).json({ message: 'Auto generated entries cannot be deleted' });
 
-if(!mongoose.Types.ObjectId.isValid(req.params.id)){
-return res.status(400).json({message:'Invalid id'});
-}
+    if (!await scopeGuard.canAccessUser(req.user, entry.user))
+      return res.status(403).json({ message: 'User outside your scope' });
 
-const entry = await OvertimeEntry.findById(req.params.id);
+    const entryDate = new Date(entry.date);
 
-if(!entry){
-return res.status(404).json({
-message:'Entry not found'
-});
-}
+    // ✅ tenantId في الـ PayrollRun query
+    const payroll = await PayrollRun.findOne({
+      tenantId:       req.tenantId,
+      user:           entry.user,
+      'period.year':  entryDate.getFullYear(),
+      'period.month': entryDate.getMonth() + 1,
+      status:         'approved',
+    }).lean();
 
-/* ===============================
-   Prevent deleting auto entries
-=============================== */
+    if (payroll)
+      return res.status(403).json({ message: 'Payroll approved for this period. Entry locked.' });
 
-if(entry.source==='auto'){
-return res.status(403).json({
-message:'Auto generated entries cannot be deleted'
-});
-}
+    await entry.deleteOne();
+    res.json({ success: true });
 
-/* ===============================
-   Scope
-=============================== */
-
-const allowed = await scopeGuard.canAccessUser(req.user,entry.user);
-
-if(!allowed){
-return res.status(403).json({
-message:'User outside your scope'
-});
-}
-
-/* ===============================
-   Payroll lock
-=============================== */
-
-const entryDate = new Date(entry.date);
-
-const payroll = await PayrollRun.findOne({
-
-user:entry.user,
-
-'period.year':entryDate.getFullYear(),
-'period.month':entryDate.getMonth()+1,
-
-status:'approved'
-
-}).lean();
-
-if(payroll){
-return res.status(403).json({
-message:'Payroll approved for this period. Entry locked.'
-});
-}
-
-await entry.deleteOne();
-
-res.json({
-success:true
-});
-
-}catch(err){
-
-console.error('DELETE ENTRY ERROR:',err);
-
-res.status(500).json({
-message:'Failed to delete entry'
-});
-
-}
-
+  } catch (err) {
+    console.error('DELETE ENTRY ERROR:', err);
+    res.status(500).json({ message: 'Failed to delete entry' });
+  }
 };
 
-exports.getOvertimeStats = async (req,res)=>{
-  try{
 
+/* =========================================================
+   GET OVERTIME STATS
+========================================================= */
+exports.getOvertimeStats = async (req, res) => {
+  try {
     const scopedUsers = await scopeGuard.getScopedUserIds(req.user);
 
-    const match = {};
-
-    if(scopedUsers){
-      match.user = { $in: scopedUsers };
-    }
+    // ✅ tenantId في الـ aggregate $match
+    const match = { tenantId: req.tenantId };
+    if (scopedUsers) match.user = { $in: scopedUsers };
 
     const stats = await OvertimeEntry.aggregate([
-
       { $match: match },
-
-      {
-        $group:{
-          _id:"$type",
-          count:{ $sum:1 }
-        }
-      }
-
+      { $group: { _id: '$type', count: { $sum: 1 } } },
     ]);
 
-    const result = {
-      total:0,
-      BEFORE_SHIFT:0,
-      AFTER_SHIFT_DAY:0,
-      AFTER_SHIFT_NIGHT:0,
-      WEEKLY_OFF:0,
-      HOLIDAY:0,
-      EXCEPTIONAL:0
-    };
-
-    stats.forEach(s=>{
-      result[s._id] = s.count;
-      result.total += s.count;
-    });
+    const result = { total: 0, BEFORE_SHIFT: 0, AFTER_SHIFT_DAY: 0, AFTER_SHIFT_NIGHT: 0, WEEKLY_OFF: 0, HOLIDAY: 0, EXCEPTIONAL: 0 };
+    stats.forEach(s => { result[s._id] = s.count; result.total += s.count; });
 
     res.json(result);
 
-  }catch(err){
-
+  } catch (err) {
     console.error(err);
-
-    res.status(500).json({
-      message:"Failed to fetch overtime stats"
-    });
-
+    res.status(500).json({ message: 'Failed to fetch overtime stats' });
   }
 };

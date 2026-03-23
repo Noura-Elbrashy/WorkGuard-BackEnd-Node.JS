@@ -124,6 +124,10 @@
 
 const express = require("express");
 const mongoose = require("mongoose");
+const tenantMiddleware = require('./middleware/tenant.middleware');
+const { protect } = require('./middleware/auth');
+const tenantResolver = require('./middleware/tenantResolver');
+
 const cors = require("cors");
 require("dotenv").config();
 // const mongoSanitize = require('express-mongo-sanitize');
@@ -158,7 +162,14 @@ const departmentRoutes = require('./routes/departmentRoutes');
 const overtimePolicy = require('./routes/overtimeBonus/overtimePolicy.routes');
 const overtimeEntryRoutes = require('./routes/overtimeBonus/overtimeEntry.routes');
 const bonusPolicyRoutes = require('./routes/overtimeBonus/bonusPolicy.routes');
+const companyReportRoutes = require('./routes/companyReportRoutes');
 
+const tenantEmailRoutes = require('./routes/tenantEmail.routes')
+
+
+
+
+//------------------------------------
 const app = express();
 // app.use(helmet());
 app.use(
@@ -176,16 +187,42 @@ app.use(
 /* =====================
    CORS
 ===================== */
+// app.use(cors({
+//   origin: [
+//     "http://localhost:5173",
+//     "https://deluxe-crumble-cab6eb.netlify.app"
+//   ],
+//   methods: ["GET", "POST", "PUT", "DELETE",'PATCH', 'OPTIONS'],
+//   allowedHeaders: ["Content-Type", "Authorization"],
+//   credentials: true
+// }));
+
+const allowedOrigins = [
+  "http://localhost:5173",
+  "https://deluxe-crumble-cab6eb.netlify.app"
+];
+
 app.use(cors({
-  origin: [
-    "http://localhost:5173",
-    "https://deluxe-crumble-cab6eb.netlify.app"
-  ],
-  methods: ["GET", "POST", "PUT", "DELETE",'PATCH', 'OPTIONS'],
+  origin: function (origin, callback) {
+    if (!origin) return callback(null, true);
+
+    // ✅ يسمح بأي subdomain من localhost
+    if (
+      origin.endsWith(".localhost:5173") ||
+      allowedOrigins.includes(origin)
+    ) {
+      return callback(null, true);
+    }
+
+    return callback(new Error("Not allowed by CORS"));
+  },
+  methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization"],
   credentials: true
 }));
 
+
+//
 app.use(express.json({ limit: "10kb" }));
 // app.use(mongoSanitize());
 // app.use(
@@ -220,9 +257,16 @@ app.use('/api', apiLimiter);
 /* =====================
    Routes
 ===================== */
+app.use(tenantResolver);
+// Public routes
+app.use("/api/auth", authRoutes);
+// Protected routes
+
+app.use('/api', protect,tenantMiddleware);
+
 app.use('/api/users', userRoutes);
 app.use("/api/attendance", attendanceRoutes);
-app.use("/api/auth", authRoutes);
+
 app.use("/api/admin", adminRoutes);
 app.use("/api/branches", branchRoutes);
 app.use("/api/report", reportRoutes);
@@ -241,6 +285,9 @@ app.use('/api/departments', departmentRoutes);
 app.use('/api/overtime-policies', overtimePolicy);
 app.use('/api/overtime-entries', overtimeEntryRoutes);
 app.use('/api/bonus-policies', bonusPolicyRoutes);
+app.use('/api/reports', companyReportRoutes);
+// app.use('/api/settings-email', tenantEmailRoutes);
+app.use('/api/tenant-email', tenantEmailRoutes);
 
 app.get("/", (req, res) => {
   res.send("Backend is running");

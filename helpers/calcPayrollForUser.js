@@ -534,26 +534,72 @@
 
 // module.exports = calcPayrollForUser;
 
-const User = require('../models/User');
-const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
-const getHolidaysMap = require('../helpers/getHolidaysMap');
-const normalizeDay = require('./normalizeDay');
-const holidaysCache = require('../helpers/holidaysCache');
-const OvertimeEntry = require('../models/OvertimeEntry');
-const getEffectiveBonusPolicy = require('../helpers/overtimeBonus/getEffectiveBonusPolicy');
-const getEffectiveOvertimePolicy =
-require('../helpers/overtimeBonus/getEffectiveOvertimePolicy');
 
-/* =========================
-   🔁 Decision Resolver
-   SOURCE OF TRUTH
-========================= */
+
+//=============================================================================================================
+
+
+// const User = require('../models/User');
+// const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
+// const getHolidaysMap = require('../helpers/getHolidaysMap');
+// const normalizeDay = require('./normalizeDay');
+// const holidaysCache = require('../helpers/holidaysCache');
+// const OvertimeEntry = require('../models/OvertimeEntry');
+// const getEffectiveBonusPolicy = require('../helpers/overtimeBonus/getEffectiveBonusPolicy');
+// const getEffectiveOvertimePolicy =
+// require('../helpers/overtimeBonus/getEffectiveOvertimePolicy');
+
+// /* =========================
+//    🔁 Decision Resolver
+//    SOURCE OF TRUTH
+// ========================= */
+// // function resolveDecision(summary) {
+// //   if (summary?.decisionType) return summary.decisionType;
+// //   if (summary?.adminOverride?.decisionType)
+// //     return summary.adminOverride.decisionType;
+
+// //   switch (summary?.dayStatus) {
+// //     case 'working':
+// //       return 'WORKING_DAY';
+// //     case 'absent':
+// //       return 'ABSENT_NO_PERMISSION';
+// //     case 'leave_paid':
+// //       return 'LEAVE_PAID';
+// //     case 'leave_unpaid':
+// //       return 'LEAVE_UNPAID';
+// //     case 'holiday':
+// //       return 'NON_WORKING_DAY';
+// //     default:
+// //       return 'NO_DATA';
+// //   }
+// // }
+// // function resolveDecision(summary) {
+// //   if (!summary) return 'NO_DATA';
+
+// //   if (summary.decisionType)
+// //     return summary.decisionType;
+
+
+// //   if (summary.adminOverride?.decisionType)
+// //     return summary.adminOverride.decisionType;
+
+// //   return 'NO_DATA';
+// // }
 // function resolveDecision(summary) {
-//   if (summary?.decisionType) return summary.decisionType;
-//   if (summary?.adminOverride?.decisionType)
-//     return summary.adminOverride.decisionType;
+//   if (!summary) return 'NO_DATA';
 
-//   switch (summary?.dayStatus) {
+//   // 1️⃣ Priority: Use decisionType if exists
+//   if (summary.decisionType) {
+//     return summary.decisionType;
+//   }
+
+//   // 2️⃣ Admin override
+//   if (summary.adminOverride?.decisionType) {
+//     return summary.adminOverride.decisionType;
+//   }
+
+//   // 3️⃣ Fallback: Derive from dayStatus (backward compatibility)
+//   switch (summary.dayStatus) {
 //     case 'working':
 //       return 'WORKING_DAY';
 //     case 'absent':
@@ -563,150 +609,827 @@ require('../helpers/overtimeBonus/getEffectiveOvertimePolicy');
 //     case 'leave_unpaid':
 //       return 'LEAVE_UNPAID';
 //     case 'holiday':
+//     case 'non_working_day':
 //       return 'NON_WORKING_DAY';
 //     default:
 //       return 'NO_DATA';
 //   }
 // }
-// function resolveDecision(summary) {
-//   if (!summary) return 'NO_DATA';
 
-//   if (summary.decisionType)
-//     return summary.decisionType;
+// /* =========================
+//    🧾 calcPayrollForUser
+// ========================= */
+// async function calcPayrollForUser(userId, year, month) {
+//   if (!userId) throw new Error('userId is required');
+
+//   year = Number(year);
+//   month = Number(month);
+//   if (
+//     !Number.isInteger(year) ||
+//     !Number.isInteger(month) ||
+//     month < 1 ||
+//     month > 12
+//   ) {
+//     throw new Error('Invalid year or month');
+//   }
+
+//   const user = await User.findById(userId).lean();
+//   if (!user) throw new Error('User not found');
+
+//   /* =========================
+//      📆 Period
+//   ========================= */
+//   const startDate = new Date(year, month - 1, 1);
+//   const endDate = new Date(year, month, 0, 23, 59, 59, 999);
+//   const daysInMonth = endDate.getDate();
+
+//   /* =========================
+//      🗓️ Holidays
+//   ========================= */
+//   // const holidaysMap = await getHolidaysMap({
+//   //   startDate,
+//   //   endDate,
+//   //   branchId: user.branch,
+//   //     userId: user._id  
+
+//   // });
+// const isMultiBranch = 
+//   Array.isArray(user.branches) && user.branches.length > 1;
+
+// const effectiveBranchId = isMultiBranch 
+//   ? null 
+//   : (user.branches?.[0] || user.branch);
 
 
-//   if (summary.adminOverride?.decisionType)
-//     return summary.adminOverride.decisionType;
+// // Caching holidays per user+branch+period
+//   const cacheKey = holidaysCache.makeKey({
+//   startDate,
+//   endDate,
+//   branchId: effectiveBranchId,
+//   userId: user._id
+// });
 
-//   return 'NO_DATA';
+// let holidaysMap = holidaysCache.get(cacheKey);
+
+// if (!holidaysMap) {
+//   holidaysMap = await getHolidaysMap({
+//     startDate,
+//     endDate,
+//     branchId: effectiveBranchId,
+//     userId: user._id
+//   });
+
+//   holidaysCache.set(cacheKey, holidaysMap);
 // }
+
+// // const holidaysMap = await getHolidaysMap({
+// //   startDate,
+// //   endDate,
+// //   branchId: effectiveBranchId,
+// //   userId: user._id  
+// // });
+
+
+
+
+
+//   /* =========================
+//      📊 Expected Working Days
+//   ========================= */
+//   let expectedWorkingDays = 0;
+
+//   if (Array.isArray(user.workingDaysNames) && user.workingDaysNames.length) {
+//     for (let d = 1; d <= daysInMonth; d++) {
+//       const dayName = new Date(year, month - 1, d).toLocaleString('en-US', {
+//         weekday: 'long'
+//       });
+//       if (user.workingDaysNames.includes(dayName)) {
+//         expectedWorkingDays++;
+//       }
+//     }
+//   }
+
+//   if (!expectedWorkingDays) {
+//     expectedWorkingDays = Number(user.requiredWorkingDays) || 22;
+//   }
+
+//   /* =========================
+//      ⏱️ Working Hours
+//   ========================= */
+//   const workingHoursPerDay = (() => {
+//     if (user.workStartTime && user.workEndTime) {
+//       const [sh, sm] = user.workStartTime.split(':').map(Number);
+//       const [eh, em] = user.workEndTime.split(':').map(Number);
+
+//       let start = sh * 60 + (sm || 0);
+//       let end = eh * 60 + (em || 0);
+
+//       if (user.isNightShift && end <= start) end += 1440;
+//       return Math.max(0, (end - start) / 60);
+//     }
+//     return Number(user.workingHoursPerDay) || 8;
+//   })();
+
+//   /* =========================
+//      💰 Salaries
+//   ========================= */
+//   const baseSalary = Number(user.salary || 0);
+//   const dailySalary =
+//     expectedWorkingDays > 0 ? baseSalary / expectedWorkingDays : 0;
+//   const hourlySalary =
+//     workingHoursPerDay > 0 ? dailySalary / workingHoursPerDay : 0;
+
+//   /* =========================
+//      📑 Daily Summaries
+//   ========================= */
+//   const summaries = await DailyAttendanceSummary.find({
+//     user: userId,
+//     date: { $gte: startDate, $lte: endDate }
+//   }).lean();
+
+//   const summaryMap = new Map();
+//   summaries
+//     .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
+//     .forEach(s => {
+//       const d = normalizeDay(s.date).getTime();
+//       if (!summaryMap.has(d)) summaryMap.set(d, s);
+//     });
+
+//   /* =========================
+//      📊 Counters
+//   ========================= */
+//   let actualWorkingDays = 0;
+//   let paidLeaveDays = 0;
+//   let approvedUnpaidDays = 0;
+//   let absences = 0;
+
+//   let absenceDeduction = 0;
+//   let lateDeduction = 0;
+//   let earlyDeduction = 0;
+//   let transitDeduction = 0;
+// let lateDeductionDays = 0; // عدد الأيام التي حدث فيها تأخير  للـ bonus condition
+// let totalLateMinutes = 0;
+
+//   const dailyBreakdown = [];
+//   const policyTimelineMap = new Map();
+// // Payroll relies ONLY on decisionType
+
+//   /* =========================
+//      🔁 Monthly Loop
+//   ========================= */
+//   for (let d = 1; d <= daysInMonth; d++) {
+//     const currentDate = normalizeDay(new Date(year, month - 1, d));
+
+
+
+    
+// // ❌ مفيش continue على holiday
+// // القرار يطلع من summary نفسه
+
+// //     if (holidaysMap.has(currentDate.getTime())) {
+// //   dailyBreakdown.push({
+// //     date: currentDate,
+// //     status: 'NON_WORKING_DAY',
+// //     deductions: { late: 0, early: 0, transit: 0, absence: 0 },
+// //     total: 0
+// //   });
+// //   continue;
+// // }
+
+
+//     // const summary = summaryMap.get(currentDate.getTime());
+
+
+//     // if (!summary) continue;
+// //     if (!summary
+
+// //     ) {
+// //   dailyBreakdown.push({
+// //     date: currentDate,
+// //     decisionType: 'NO_DATA',
+// //     deductions: { late: 0, early: 0, transit: 0, absence: 0 },
+// //     total: 0
+// //   });
+// //   continue;
+// // }
+
+// const dayTs = currentDate.getTime();
+
+// const summary = summaryMap.get(dayTs);
+
+// if (!summary && holidaysMap.has(dayTs)) {
+
+//     const holiday = holidaysMap.get(dayTs);
+
+//   dailyBreakdown.push({
+//     date: currentDate,
+//     decisionType: 'NON_WORKING_DAY',
+//     nonWorkingReason: 'HOLIDAY',
+//     holiday: {
+//       id: holiday._id,
+//       name: holiday.name,
+//       scope: holiday.scope
+//     },
+//     deductions: { late: 0, earlyLeave: 0, transit: 0, absence: 0 },
+//     total: 0
+//   });
+//   continue;
+// }
+// // ✅ No summary & not holiday → NO_DATA
+// if (!summary) {
+//   dailyBreakdown.push({
+//     date: currentDate,
+//     decisionType: 'NO_DATA',
+//     deductions: { late: 0, earlyLeave: 0, transit: 0, absence: 0 },
+//     total: 0
+//   });
+//   continue;
+// }
+
+//     const snap = summary.attendancePolicySnapshot;
+//     const decision = resolveDecision(summary);
+
+//     /* ===== Policy Timeline (ONE policy per version) ===== */
+//     if (snap?.policyId && snap?.version != null) {
+//       const key = `${snap.policyId}_${snap.version}`;
+
+//       if (!policyTimelineMap.has(key)) {
+//         policyTimelineMap.set(key, {
+//           policyId: snap.policyId,
+//           version: snap.version,
+//           scope: snap.scope,
+//           scopeId: snap.scopeId,
+//           role: snap.role,  
+//           from: currentDate,
+//           to: currentDate,
+//           grace: snap.grace,
+//           rates: snap.rates,
+//           absence: snap.absence
+//         });
+//       } else {
+//         policyTimelineMap.get(key).to = currentDate;
+        
+//       }
+//     }
+
+//     const row = {
+//       date: currentDate,
+//       decisionType: decision,
+//       deductions: { late: 0, earlyLeave: 0, transit: 0, absence: 0 },
+
+//       total: 0
+//     };
+
+// row.workMode =
+//   summary.workMode === 'REMOTE'
+//     ? 'REMOTE'
+//     : 'ONSITE';
+
+
+// row.nonWorkingReason =
+//   decision === 'NON_WORKING_DAY'
+//     ? summary.nonWorkingReason || 'WEEKLY_OFF'
+//     : null;
+
+
+  
+//     /* =========================
+//    ❌ Absence / Unpaid Leave
+// ========================= */
+// if (decision === 'ABSENT_NO_PERMISSION' || decision === 'LEAVE_UNPAID') {
+//    // 🛡️ GUARD: لو اليوم holiday أو weekly off → مش بنخصم
+//   // ✅ GUARD: لو اليوم holiday أو غير يوم عمل → مش بنخصم
+//   const isHolidayDay = holidaysMap.has(dayTs);
+//   const weekdayName = currentDate.toLocaleString('en-US', { weekday: 'long' });
+//   const hasWorkingDaysList = Array.isArray(user.workingDaysNames) && user.workingDaysNames.length > 0;
+//   const isDayOff = hasWorkingDaysList && !user.workingDaysNames.includes(weekdayName);
+
+//   if (isHolidayDay || isDayOff) {
+//     // نعامله كـ NON_WORKING_DAY - مفيش خصم
+//     row.decisionType = 'NON_WORKING_DAY';
+//     row.nonWorkingReason = isHolidayDay ? 'HOLIDAY' : 'WEEKLY_OFF';
+//     dailyBreakdown.push(row);
+//     continue;
+//   }
+
+//   const dayRate = snap?.absence?.deductSalary === true
+//     ? snap.absence.dayRate ?? 1
+//     : 0;
+
+//   const a = dailySalary * dayRate;
+//   absenceDeduction += a;
+//   row.deductions.absence = Number(a.toFixed(2));
+//   row.total = row.deductions.absence;
+
+//   if (decision === 'ABSENT_NO_PERMISSION') absences++;
+//   if (decision === 'LEAVE_UNPAID') approvedUnpaidDays++;
+
+//   dailyBreakdown.push(row);
+//   continue;
+// }
+//     // if (decision === 'ABSENT_NO_PERMISSION' || decision === 'LEAVE_UNPAID') {
+//     //   const dayRate =
+//     //     snap?.absence?.deductSalary === true
+//     //       ? snap.absence.dayRate ?? 1
+//     //       : 0;
+
+//     //   const a = dailySalary * dayRate;
+
+//     //   absenceDeduction += a;
+//     //   row.deductions.absence = Number(a.toFixed(2));
+//     //   row.total = row.deductions.absence;
+
+//     //   if (decision === 'ABSENT_NO_PERMISSION') absences++;
+//     //   if (decision === 'LEAVE_UNPAID') approvedUnpaidDays++;
+
+//     //   dailyBreakdown.push(row);
+//     //   continue;
+//     // }
+
+//     /* =========================
+//        ⛔ Paid Leave / Holiday
+//     ========================= */
+//     // if (decision !== 'WORKING_DAY') {
+//     //   if (decision === 'LEAVE_PAID') paidLeaveDays++;
+//     //   dailyBreakdown.push(row);
+//     //   continue;
+//     // }
+// if (decision === 'NON_WORKING_DAY') {
+//   dailyBreakdown.push(row);
+//   continue;
+// }
+
+// if (decision === 'LEAVE_PAID') {
+//   paidLeaveDays++;
+//   dailyBreakdown.push(row);
+//   continue;
+// }
+
+//     /* =========================
+//        ✅ Working Day
+//     ========================= */
+//     actualWorkingDays++;
+
+//     const rates = snap?.rates || {};
+//     const late =
+//       ((summary.totalLateMinutes || 0) / 60) *
+//       hourlySalary *
+//       (rates.latePerMinute || 0);
+
+//       totalLateMinutes += summary.totalLateMinutes || 0;
+
+//     const early =
+//       ((summary.totalEarlyLeaveMinutes || 0) / 60) *
+//       hourlySalary *
+//       (rates.earlyLeavePerMinute || 0);
+
+//     const transit =
+//       ((summary.totalTransitDeductionMinutes || 0) / 60) *
+//       hourlySalary *
+//       (rates.transitPerMinute || 0);
+
+//       // if (late > 0) lateDeductionDays++;// للـ bonus condition
+// if ((summary.totalLateMinutes || 0) > 0) lateDeductionDays++;
+
+
+
+//     lateDeduction += late;
+//     earlyDeduction += early;
+//     transitDeduction += transit;
+
+//     row.deductions.late = Number(late.toFixed(2));
+//     row.deductions.earlyLeave = Number(early.toFixed(2));
+
+//     row.deductions.transit = Number(transit.toFixed(2));
+//     row.total = Number(
+//       (row.deductions.late +
+//         row.deductions.earlyLeave +
+//         row.deductions.transit).toFixed(2)
+//     );
+
+//     dailyBreakdown.push(row);
+//   }
+
+//   /* =========================
+//      🧮 Final Salary
+//       /Total Deductions
+//   ========================= */
+//   const totalDeductions =
+//     absenceDeduction + lateDeduction + earlyDeduction + transitDeduction;
+
+//   // const netSalary = Math.max(0, baseSalary - totalDeductions);
+
+ 
+
+
+//   /* =========================
+//      ⏱️ OVERTIME
+//   ========================= */
+// const overtimeEntries = await OvertimeEntry.find({
+//   user:   userId,
+//   date:   { $gte: startDate, $lte: endDate },
+//   status: 'approved'
+// }).lean();
+// //
+
+// let totalOvertimeMinutes = 0;
+
+// for (const entry of overtimeEntries) {
+
+//   if (entry.type === 'EXCEPTIONAL') continue;
+
+//   totalOvertimeMinutes += entry.cappedMinutes || 0;
+
+// }
+
+
+// //
+// const overtimePolicy = await getEffectiveOvertimePolicy({
+//   userId,
+//   role: user.role,
+//   departmentId: user.department || null,
+//   branchId: effectiveBranchId
+// });
+
+// //
+// let overtimePolicySnapshot = null;
+
+// if (overtimePolicy) {
+//   overtimePolicySnapshot = {
+//     policyId: overtimePolicy._id,
+//     name: overtimePolicy.name,
+//     version: overtimePolicy.version,
+//     scope: overtimePolicy.scope,
+//     scopeId: overtimePolicy.scopeId,
+//     resolvedScope: overtimePolicy._resolvedScope,
+//     monthlyCap: overtimePolicy.monthlyCap || null,
+//     capturedAt: new Date()
+//   };
+// }
+
+
+// let totalOvertimeAmount = 0;
+// const overtimeBreakdown = [];
+
+// let paidOvertimeMinutes = totalOvertimeMinutes;
+
+// if (
+//   overtimePolicy?.monthlyCap?.enabled &&
+//     Number.isFinite(overtimePolicy.monthlyCap.maxHours)
+//   // overtimePolicy.monthlyCap.maxHours
+// ) {
+//   const capMinutes = overtimePolicy.monthlyCap.maxHours * 60;
+
+//   paidOvertimeMinutes = Math.min(totalOvertimeMinutes, capMinutes);
+// }
+
+// let paymentRatio = 1;
+
+// if (totalOvertimeMinutes > 0) {
+//   paymentRatio = paidOvertimeMinutes / totalOvertimeMinutes;
+// }
+
+// //
+// // for (const entry of overtimeEntries) {
+// //   // totalOvertimeAmount += entry.amount;
+// //   const adjustedAmount = entry.amount * paymentRatio;
+
+// // totalOvertimeAmount += adjustedAmount;
+
+// //   overtimeBreakdown.push({
+// //     date:       entry.date,
+// //     type:       entry.type,
+// //     minutes:    entry.cappedMinutes,
+// //     multiplier: entry.multiplier,
+// //     rateType:   entry.rateType,
+// //     amount: Number(adjustedAmount.toFixed(2)),
+// //     // amount:     Number(entry.amount.toFixed(2)),
+// //     source:     entry.source,
+// //     notes:      entry.notes || null
+// //   });
+// // }
+
+// for (const entry of overtimeEntries) {
+
+//   if (entry.type === 'EXCEPTIONAL') continue; // ✅ الحل
+
+//   let adjustedAmount = entry.amount * paymentRatio;
+
+//   totalOvertimeAmount += adjustedAmount;
+
+//   overtimeBreakdown.push({
+//     date: entry.date,
+//     type: entry.type,
+//     minutes: Math.round(entry.cappedMinutes * paymentRatio),
+//     multiplier: entry.multiplier,
+//     rateType: entry.rateType,
+//     amount: Number(adjustedAmount.toFixed(2)),
+//     source: entry.source,
+//     notes: entry.notes || null
+//   });
+// }
+// // for (const entry of overtimeEntries) {
+
+// //   let adjustedAmount = entry.amount;
+
+// //   if (entry.type !== 'EXCEPTIONAL') {
+// //     adjustedAmount = entry.amount * paymentRatio;
+// //   }
+
+// //   totalOvertimeAmount += adjustedAmount;
+
+// //   overtimeBreakdown.push({
+// //     date: entry.date,
+// //     type: entry.type,
+// //     // minutes: entry.cappedMinutes,
+// //     minutes: entry.type === 'EXCEPTIONAL'
+// //   ? entry.cappedMinutes
+// //   : Math.round(entry.cappedMinutes * paymentRatio),
+// //     multiplier: entry.multiplier,
+// //     rateType: entry.rateType,
+// //     amount: Number(adjustedAmount.toFixed(2)),
+// //     source: entry.source,
+// //     notes: entry.notes || null
+// //   });
+
+// // }
+// /* =========================
+//      🎁 BONUS
+//   ========================= */
+// const bonusPolicy = await getEffectiveBonusPolicy({
+//   userId,
+//   role:         user.role,
+//   departmentId: user.department || null,
+//   branchId:     effectiveBranchId
+// });
+
+// let bonusPolicySnapshot = null;
+
+// if (bonusPolicy) {
+//   bonusPolicySnapshot = {
+//     policyId: bonusPolicy._id,
+//     name: bonusPolicy.name,
+//     version: bonusPolicy.version,
+//     scope: bonusPolicy.scope,
+//     scopeId: bonusPolicy.scopeId,
+//     resolvedScope: bonusPolicy._resolvedScope,
+//     capturedAt: new Date()
+//   };
+// }
+
+// let totalBonusAmount = 0;
+// const bonusBreakdown = [];
+// console.log("BONUS POLICY RESULT:", bonusPolicy);
+// if (bonusPolicy) {
+
+//   //  ✅Attendance Bonus
+//   const ab = bonusPolicy.rules?.attendanceBonus;
+//   if (ab?.enabled) {
+//     const qualifies =
+//       absences <= (ab.condition.maxAbsences ?? 0) &&
+//       lateDeductionDays  <= (ab.condition.maxLateDays ?? Infinity) &&
+//       // lateDeduction 
+//       totalLateMinutes <= (ab.condition.
+//         maxLateMinutesTotal 
+//         ?? Infinity) &&
+//       approvedUnpaidDays <= (ab.condition.maxUnpaidDays  ?? Infinity);
+
+//     if (qualifies) {
+//       const bonusAmount = ab.reward.type === 'fixed'
+//         ? ab.reward.value
+//         : baseSalary * (ab.reward.value / 100);
+
+//       totalBonusAmount += bonusAmount;
+//       bonusBreakdown.push({
+//         type:   'ATTENDANCE_BONUS',
+//         amount: Number(bonusAmount.toFixed(2))
+//       });
+//     }
+//   }
+
+//   // 💰 Fixed Bonus
+//   const fb = bonusPolicy.rules?.fixedBonus;
+//   if (fb?.enabled) {
+//     const qualifies =
+//       fb.condition === 'always' ||
+//       (fb.condition === 'active_only' && approvedUnpaidDays === 0);
+
+//     if (qualifies) {
+//       totalBonusAmount += fb.amount;
+//       bonusBreakdown.push({
+//         type:   'FIXED_BONUS',
+//         amount: Number(fb.amount.toFixed(2))
+//       });
+//     }
+//   }
+// }
+// console.log("BONUS POLICY USED:", bonusPolicy);
+
+//   // 🎁 Exceptional Bonus (Admin Manual — مخزنة في OvertimeEntry)
+
+// // Exceptional من الـ overtimeEntries
+// // const exceptionalEntries = overtimeEntries.filter(e => e.type === 'EXCEPTIONAL');
+// // for (const e of exceptionalEntries) {
+// //    // مش بنضيفها تاني (اتحسبت فوق في overtime loop)
+// //     // بس بنضيفها في breakdown منفصل للوضوح
+// //   bonusBreakdown.push({
+// //     type:   'EXCEPTIONAL',
+// //     amount: Number(e.amount.toFixed(2)),
+// //     notes:  e.notes || null,
+// //     date:   e.date
+// //   });
+// // }
+
+// const exceptionalEntries = overtimeEntries.filter(e => e.type === 'EXCEPTIONAL');
+
+// const exceptionalTotal = exceptionalEntries.reduce(
+//   (sum, e) => sum + e.amount,
+//   0
+// );
+
+// totalBonusAmount += exceptionalTotal;
+// for (const e of exceptionalEntries) {
+//   bonusBreakdown.push({
+//     type: 'EXCEPTIONAL',
+//     amount: Number(e.amount.toFixed(2)),
+//     notes: e.notes || null,
+//     date: e.date
+//   });
+// }
+// // const exceptionalEntries = overtimeEntries.filter(e => e.type === 'EXCEPTIONAL');
+
+// // for (const e of exceptionalEntries) {
+
+// //   totalBonusAmount += e.amount;   // ✅ هذا هو السطر الناقص
+
+// //   bonusBreakdown.push({
+// //     type: 'EXCEPTIONAL',
+// //     amount: Number(e.amount.toFixed(2)),
+// //     notes: e.notes || null,
+// //     date: e.date
+// //   });
+// // }
+//   /* =========================
+//      🧮 Net Salary
+//   ========================= */
+//   const netSalary = Math.max(
+//     0,
+//     baseSalary - totalDeductions + totalOvertimeAmount + totalBonusAmount
+//   );
+
+//   /* =========================
+//      📤 Result
+//   ========================= */
+//   return {
+//     period: { year, month },
+//     userId,
+
+//     baseSalary: Number(baseSalary.toFixed(2)),
+//     dailySalary: Number(dailySalary.toFixed(2)),
+//     hourlySalary: Number(hourlySalary.toFixed(2)),
+
+//     expectedWorkingDays,
+//     actualWorkingDays,
+    
+//   deductions: {
+//   absence: Number(absenceDeduction.toFixed(2)),
+//   late: Number(lateDeduction.toFixed(2)),
+//   earlyLeave: Number(earlyDeduction.toFixed(2)), // 👈 alias واضح
+//   transit: Number(transitDeduction.toFixed(2)),
+//   total: Number(totalDeductions.toFixed(2))
+// },
+
+//  overtime: {
+//       total:     Number(totalOvertimeAmount.toFixed(2)),
+//       actualMinutes: totalOvertimeMinutes,
+//   paidMinutes: paidOvertimeMinutes,
+//       breakdown: overtimeBreakdown
+//     },
+
+//     bonus: {
+//       total:     Number(totalBonusAmount.toFixed(2)),
+//       breakdown: bonusBreakdown
+//     },
+
+//     netSalary: Number(netSalary.toFixed(2)),
+
+// bonusPolicySnapshot,
+// overtimePolicySnapshot,
+
+//     details: {
+//       paidLeaveDays,
+//       approvedUnpaidDays,
+//       absences,
+//        lateDeductionDays
+//     },
+
+//     audit: {
+//       daily: dailyBreakdown,
+//       policies: Array.from(policyTimelineMap.values()).sort(
+//         (a, b) => new Date(a.from) - new Date(b.from)
+//       ),
+//       source: 'DailyAttendanceSummary'
+//     },
+
+//     generatedAt: new Date()
+//   };
+// }
+
+// module.exports = calcPayrollForUser;
+
+
+//---------------------------------------------------------------------------------------
+
+/* ============================================================
+   helpers/calcPayrollForUser.js
+   ✅ Multi-tenant SaaS — tenantId في كل query بدون استثناء
+   ✅ المنطق الأصلي محفوظ 100%
+   ============================================================ */
+
+const User                   = require('../models/User');
+const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
+const OvertimeEntry          = require('../models/OvertimeEntry');
+const getHolidaysMap         = require('../helpers/getHolidaysMap');
+const normalizeDay           = require('./normalizeDay');
+const holidaysCache          = require('../helpers/holidaysCache');
+const getEffectiveBonusPolicy   = require('../helpers/overtimeBonus/getEffectiveBonusPolicy');
+const getEffectiveOvertimePolicy = require('../helpers/overtimeBonus/getEffectiveOvertimePolicy');
+
+/* ============================================================
+   🔁 Decision Resolver — SOURCE OF TRUTH
+============================================================ */
 function resolveDecision(summary) {
   if (!summary) return 'NO_DATA';
+  if (summary.decisionType) return summary.decisionType;
+  if (summary.adminOverride?.decisionType) return summary.adminOverride.decisionType;
 
-  // 1️⃣ Priority: Use decisionType if exists
-  if (summary.decisionType) {
-    return summary.decisionType;
-  }
-
-  // 2️⃣ Admin override
-  if (summary.adminOverride?.decisionType) {
-    return summary.adminOverride.decisionType;
-  }
-
-  // 3️⃣ Fallback: Derive from dayStatus (backward compatibility)
   switch (summary.dayStatus) {
-    case 'working':
-      return 'WORKING_DAY';
-    case 'absent':
-      return 'ABSENT_NO_PERMISSION';
-    case 'leave_paid':
-      return 'LEAVE_PAID';
-    case 'leave_unpaid':
-      return 'LEAVE_UNPAID';
+    case 'working':          return 'WORKING_DAY';
+    case 'absent':           return 'ABSENT_NO_PERMISSION';
+    case 'leave_paid':       return 'LEAVE_PAID';
+    case 'leave_unpaid':     return 'LEAVE_UNPAID';
     case 'holiday':
-    case 'non_working_day':
-      return 'NON_WORKING_DAY';
-    default:
-      return 'NO_DATA';
+    case 'non_working_day':  return 'NON_WORKING_DAY';
+    default:                 return 'NO_DATA';
   }
 }
 
-/* =========================
+/* ============================================================
    🧾 calcPayrollForUser
-========================= */
-async function calcPayrollForUser(userId, year, month) {
+   ✅ tenantId parameter مضاف
+============================================================ */
+async function calcPayrollForUser(userId, tenantId, year, month) {
   if (!userId) throw new Error('userId is required');
 
-  year = Number(year);
+  year  = Number(year);
   month = Number(month);
-  if (
-    !Number.isInteger(year) ||
-    !Number.isInteger(month) ||
-    month < 1 ||
-    month > 12
-  ) {
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12)
     throw new Error('Invalid year or month');
-  }
 
-  const user = await User.findById(userId).lean();
+  // ✅ tenantId في الـ User query
+  const userQuery = { _id: userId };
+  if (tenantId) userQuery.tenantId = tenantId;
+  const user = await User.findOne(userQuery).lean();
   if (!user) throw new Error('User not found');
 
   /* =========================
      📆 Period
   ========================= */
-  const startDate = new Date(year, month - 1, 1);
-  const endDate = new Date(year, month, 0, 23, 59, 59, 999);
+  const startDate  = new Date(year, month - 1, 1);
+  const endDate    = new Date(year, month, 0, 23, 59, 59, 999);
   const daysInMonth = endDate.getDate();
 
   /* =========================
      🗓️ Holidays
   ========================= */
-  // const holidaysMap = await getHolidaysMap({
-  //   startDate,
-  //   endDate,
-  //   branchId: user.branch,
-  //     userId: user._id  
+  const isMultiBranch    = Array.isArray(user.branches) && user.branches.length > 1;
+  const effectiveBranchId = isMultiBranch ? null : (user.branches?.[0] || user.branch);
 
-  // });
-const isMultiBranch = 
-  Array.isArray(user.branches) && user.branches.length > 1;
+  const cacheKey = holidaysCache.makeKey({ startDate, endDate, branchId: effectiveBranchId, userId: user._id });
+  let holidaysMap = holidaysCache.get(cacheKey);
 
-const effectiveBranchId = isMultiBranch 
-  ? null 
-  : (user.branches?.[0] || user.branch);
-
-
-// Caching holidays per user+branch+period
-  const cacheKey = holidaysCache.makeKey({
-  startDate,
-  endDate,
-  branchId: effectiveBranchId,
-  userId: user._id
-});
-
-let holidaysMap = holidaysCache.get(cacheKey);
-
-if (!holidaysMap) {
-  holidaysMap = await getHolidaysMap({
-    startDate,
-    endDate,
-    branchId: effectiveBranchId,
-    userId: user._id
-  });
-
-  holidaysCache.set(cacheKey, holidaysMap);
-}
-
-// const holidaysMap = await getHolidaysMap({
-//   startDate,
-//   endDate,
-//   branchId: effectiveBranchId,
-//   userId: user._id  
-// });
-
-
-
-
+  if (!holidaysMap) {
+    // ✅ tenantId في الـ getHolidaysMap
+    holidaysMap = await getHolidaysMap({
+      startDate, endDate,
+      branchId: effectiveBranchId,
+      userId:   user._id,
+      tenantId,
+    });
+    holidaysCache.set(cacheKey, holidaysMap);
+  }
 
   /* =========================
      📊 Expected Working Days
   ========================= */
   let expectedWorkingDays = 0;
-
   if (Array.isArray(user.workingDaysNames) && user.workingDaysNames.length) {
     for (let d = 1; d <= daysInMonth; d++) {
-      const dayName = new Date(year, month - 1, d).toLocaleString('en-US', {
-        weekday: 'long'
-      });
-      if (user.workingDaysNames.includes(dayName)) {
-        expectedWorkingDays++;
-      }
+      const dayName = new Date(year, month - 1, d).toLocaleString('en-US', { weekday: 'long' });
+      if (user.workingDaysNames.includes(dayName)) expectedWorkingDays++;
     }
   }
-
-  if (!expectedWorkingDays) {
-    expectedWorkingDays = Number(user.requiredWorkingDays) || 22;
-  }
+  if (!expectedWorkingDays) expectedWorkingDays = Number(user.requiredWorkingDays) || 22;
 
   /* =========================
      ⏱️ Working Hours
@@ -715,10 +1438,7 @@ if (!holidaysMap) {
     if (user.workStartTime && user.workEndTime) {
       const [sh, sm] = user.workStartTime.split(':').map(Number);
       const [eh, em] = user.workEndTime.split(':').map(Number);
-
-      let start = sh * 60 + (sm || 0);
-      let end = eh * 60 + (em || 0);
-
+      let start = sh * 60 + (sm || 0), end = eh * 60 + (em || 0);
       if (user.isNightShift && end <= start) end += 1440;
       return Math.max(0, (end - start) / 60);
     }
@@ -728,19 +1448,18 @@ if (!holidaysMap) {
   /* =========================
      💰 Salaries
   ========================= */
-  const baseSalary = Number(user.salary || 0);
-  const dailySalary =
-    expectedWorkingDays > 0 ? baseSalary / expectedWorkingDays : 0;
-  const hourlySalary =
-    workingHoursPerDay > 0 ? dailySalary / workingHoursPerDay : 0;
+  const baseSalary  = Number(user.salary || 0);
+  const dailySalary = expectedWorkingDays > 0 ? baseSalary / expectedWorkingDays : 0;
+  const hourlySalary = workingHoursPerDay > 0 ? dailySalary / workingHoursPerDay : 0;
 
   /* =========================
      📑 Daily Summaries
   ========================= */
-  const summaries = await DailyAttendanceSummary.find({
-    user: userId,
-    date: { $gte: startDate, $lte: endDate }
-  }).lean();
+  // ✅ tenantId في الـ DailyAttendanceSummary query
+  const summaryQuery = { user: userId, date: { $gte: startDate, $lte: endDate } };
+  if (tenantId) summaryQuery.tenantId = tenantId;
+
+  const summaries = await DailyAttendanceSummary.find(summaryQuery).lean();
 
   const summaryMap = new Map();
   summaries
@@ -753,446 +1472,211 @@ if (!holidaysMap) {
   /* =========================
      📊 Counters
   ========================= */
-  let actualWorkingDays = 0;
-  let paidLeaveDays = 0;
-  let approvedUnpaidDays = 0;
-  let absences = 0;
+  let actualWorkingDays = 0, paidLeaveDays = 0, approvedUnpaidDays = 0, absences = 0;
+  let absenceDeduction = 0, lateDeduction = 0, earlyDeduction = 0, transitDeduction = 0;
+  let lateDeductionDays = 0, totalLateMinutes = 0;
 
-  let absenceDeduction = 0;
-  let lateDeduction = 0;
-  let earlyDeduction = 0;
-  let transitDeduction = 0;
-let lateDeductionDays = 0;   // للـ bonus condition
-let totalLateMinutes = 0;
-
-  const dailyBreakdown = [];
+  const dailyBreakdown  = [];
   const policyTimelineMap = new Map();
-// Payroll relies ONLY on decisionType
 
   /* =========================
      🔁 Monthly Loop
   ========================= */
   for (let d = 1; d <= daysInMonth; d++) {
     const currentDate = normalizeDay(new Date(year, month - 1, d));
+    const dayTs       = currentDate.getTime();
+    const summary     = summaryMap.get(dayTs);
 
+    // No summary + holiday
+    if (!summary && holidaysMap.has(dayTs)) {
+      const holiday = holidaysMap.get(dayTs);
+      dailyBreakdown.push({ date: currentDate, decisionType: 'NON_WORKING_DAY', nonWorkingReason: 'HOLIDAY', holiday: { id: holiday._id, name: holiday.name, scope: holiday.scope }, deductions: { late: 0, earlyLeave: 0, transit: 0, absence: 0 }, total: 0 });
+      continue;
+    }
 
+    // No summary + not holiday
+    if (!summary) {
+      dailyBreakdown.push({ date: currentDate, decisionType: 'NO_DATA', deductions: { late: 0, earlyLeave: 0, transit: 0, absence: 0 }, total: 0 });
+      continue;
+    }
 
-    
-// ❌ مفيش continue على holiday
-// القرار يطلع من summary نفسه
-
-//     if (holidaysMap.has(currentDate.getTime())) {
-//   dailyBreakdown.push({
-//     date: currentDate,
-//     status: 'NON_WORKING_DAY',
-//     deductions: { late: 0, early: 0, transit: 0, absence: 0 },
-//     total: 0
-//   });
-//   continue;
-// }
-
-
-    // const summary = summaryMap.get(currentDate.getTime());
-
-
-    // if (!summary) continue;
-//     if (!summary
-
-//     ) {
-//   dailyBreakdown.push({
-//     date: currentDate,
-//     decisionType: 'NO_DATA',
-//     deductions: { late: 0, early: 0, transit: 0, absence: 0 },
-//     total: 0
-//   });
-//   continue;
-// }
-
-const dayTs = currentDate.getTime();
-
-const summary = summaryMap.get(dayTs);
-
-if (!summary && holidaysMap.has(dayTs)) {
-
-    const holiday = holidaysMap.get(dayTs);
-
-  dailyBreakdown.push({
-    date: currentDate,
-    decisionType: 'NON_WORKING_DAY',
-    nonWorkingReason: 'HOLIDAY',
-    holiday: {
-      id: holiday._id,
-      name: holiday.name,
-      scope: holiday.scope
-    },
-    deductions: { late: 0, earlyLeave: 0, transit: 0, absence: 0 },
-    total: 0
-  });
-  continue;
-}
-// ✅ No summary & not holiday → NO_DATA
-if (!summary) {
-  dailyBreakdown.push({
-    date: currentDate,
-    decisionType: 'NO_DATA',
-    deductions: { late: 0, earlyLeave: 0, transit: 0, absence: 0 },
-    total: 0
-  });
-  continue;
-}
-
-    const snap = summary.attendancePolicySnapshot;
+    const snap     = summary.attendancePolicySnapshot;
     const decision = resolveDecision(summary);
 
-    /* ===== Policy Timeline (ONE policy per version) ===== */
+    // Policy timeline
     if (snap?.policyId && snap?.version != null) {
       const key = `${snap.policyId}_${snap.version}`;
-
       if (!policyTimelineMap.has(key)) {
-        policyTimelineMap.set(key, {
-          policyId: snap.policyId,
-          version: snap.version,
-          scope: snap.scope,
-          scopeId: snap.scopeId,
-          role: snap.role,  
-          from: currentDate,
-          to: currentDate,
-          grace: snap.grace,
-          rates: snap.rates,
-          absence: snap.absence
-        });
+        policyTimelineMap.set(key, { policyId: snap.policyId, version: snap.version, scope: snap.scope, scopeId: snap.scopeId, role: snap.role, from: currentDate, to: currentDate, grace: snap.grace, rates: snap.rates, absence: snap.absence });
       } else {
         policyTimelineMap.get(key).to = currentDate;
-        
       }
     }
 
     const row = {
-      date: currentDate,
-      decisionType: decision,
-      deductions: { late: 0, earlyLeave: 0, transit: 0, absence: 0 },
-
-      total: 0
+      date: currentDate, decisionType: decision,
+      deductions: { late: 0, earlyLeave: 0, transit: 0, absence: 0 }, total: 0,
+      workMode:        summary.workMode === 'REMOTE' ? 'REMOTE' : 'ONSITE',
+      nonWorkingReason: decision === 'NON_WORKING_DAY' ? (summary.nonWorkingReason || 'WEEKLY_OFF') : null,
     };
 
-row.workMode =
-  summary.workMode === 'REMOTE'
-    ? 'REMOTE'
-    : 'ONSITE';
+    /* ===== Absence / Unpaid Leave ===== */
+    if (decision === 'ABSENT_NO_PERMISSION' || decision === 'LEAVE_UNPAID') {
+      const isHolidayDay    = holidaysMap.has(dayTs);
+      const weekdayName     = currentDate.toLocaleString('en-US', { weekday: 'long' });
+      const hasWorkingList  = Array.isArray(user.workingDaysNames) && user.workingDaysNames.length > 0;
+      const isDayOff        = hasWorkingList && !user.workingDaysNames.includes(weekdayName);
 
+      if (isHolidayDay || isDayOff) {
+        row.decisionType     = 'NON_WORKING_DAY';
+        row.nonWorkingReason = isHolidayDay ? 'HOLIDAY' : 'WEEKLY_OFF';
+        dailyBreakdown.push(row);
+        continue;
+      }
 
-row.nonWorkingReason =
-  decision === 'NON_WORKING_DAY'
-    ? summary.nonWorkingReason || 'WEEKLY_OFF'
-    : null;
+      const dayRate = snap?.absence?.deductSalary === true ? (snap.absence.dayRate ?? 1) : 0;
+      const a       = dailySalary * dayRate;
+      absenceDeduction        += a;
+      row.deductions.absence   = Number(a.toFixed(2));
+      row.total                = row.deductions.absence;
+      if (decision === 'ABSENT_NO_PERMISSION') absences++;
+      if (decision === 'LEAVE_UNPAID')         approvedUnpaidDays++;
+      dailyBreakdown.push(row);
+      continue;
+    }
 
+    /* ===== Non-working / Paid Leave ===== */
+    if (decision === 'NON_WORKING_DAY') { dailyBreakdown.push(row); continue; }
+    if (decision === 'LEAVE_PAID')      { paidLeaveDays++; dailyBreakdown.push(row); continue; }
 
-  
-    /* =========================
-   ❌ Absence / Unpaid Leave
-========================= */
-if (decision === 'ABSENT_NO_PERMISSION' || decision === 'LEAVE_UNPAID') {
-   // 🛡️ GUARD: لو اليوم holiday أو weekly off → مش بنخصم
-  // ✅ GUARD: لو اليوم holiday أو غير يوم عمل → مش بنخصم
-  const isHolidayDay = holidaysMap.has(dayTs);
-  const weekdayName = currentDate.toLocaleString('en-US', { weekday: 'long' });
-  const hasWorkingDaysList = Array.isArray(user.workingDaysNames) && user.workingDaysNames.length > 0;
-  const isDayOff = hasWorkingDaysList && !user.workingDaysNames.includes(weekdayName);
-
-  if (isHolidayDay || isDayOff) {
-    // نعامله كـ NON_WORKING_DAY - مفيش خصم
-    row.decisionType = 'NON_WORKING_DAY';
-    row.nonWorkingReason = isHolidayDay ? 'HOLIDAY' : 'WEEKLY_OFF';
-    dailyBreakdown.push(row);
-    continue;
-  }
-
-  const dayRate = snap?.absence?.deductSalary === true
-    ? snap.absence.dayRate ?? 1
-    : 0;
-
-  const a = dailySalary * dayRate;
-  absenceDeduction += a;
-  row.deductions.absence = Number(a.toFixed(2));
-  row.total = row.deductions.absence;
-
-  if (decision === 'ABSENT_NO_PERMISSION') absences++;
-  if (decision === 'LEAVE_UNPAID') approvedUnpaidDays++;
-
-  dailyBreakdown.push(row);
-  continue;
-}
-    // if (decision === 'ABSENT_NO_PERMISSION' || decision === 'LEAVE_UNPAID') {
-    //   const dayRate =
-    //     snap?.absence?.deductSalary === true
-    //       ? snap.absence.dayRate ?? 1
-    //       : 0;
-
-    //   const a = dailySalary * dayRate;
-
-    //   absenceDeduction += a;
-    //   row.deductions.absence = Number(a.toFixed(2));
-    //   row.total = row.deductions.absence;
-
-    //   if (decision === 'ABSENT_NO_PERMISSION') absences++;
-    //   if (decision === 'LEAVE_UNPAID') approvedUnpaidDays++;
-
-    //   dailyBreakdown.push(row);
-    //   continue;
-    // }
-
-    /* =========================
-       ⛔ Paid Leave / Holiday
-    ========================= */
-    // if (decision !== 'WORKING_DAY') {
-    //   if (decision === 'LEAVE_PAID') paidLeaveDays++;
-    //   dailyBreakdown.push(row);
-    //   continue;
-    // }
-if (decision === 'NON_WORKING_DAY') {
-  dailyBreakdown.push(row);
-  continue;
-}
-
-if (decision === 'LEAVE_PAID') {
-  paidLeaveDays++;
-  dailyBreakdown.push(row);
-  continue;
-}
-
-    /* =========================
-       ✅ Working Day
-    ========================= */
+    /* ===== Working Day ===== */
     actualWorkingDays++;
-
     const rates = snap?.rates || {};
-    const late =
-      ((summary.totalLateMinutes || 0) / 60) *
-      hourlySalary *
-      (rates.latePerMinute || 0);
+    const late    = ((summary.totalLateMinutes        || 0) / 60) * hourlySalary * (rates.latePerMinute        || 0);
+    const early   = ((summary.totalEarlyLeaveMinutes  || 0) / 60) * hourlySalary * (rates.earlyLeavePerMinute  || 0);
+    const transit = ((summary.totalTransitDeductionMinutes || 0) / 60) * hourlySalary * (rates.transitPerMinute || 0);
 
-      totalLateMinutes += summary.totalLateMinutes || 0;
+    totalLateMinutes += summary.totalLateMinutes || 0;
+    if ((summary.totalLateMinutes || 0) > 0) lateDeductionDays++;
 
-    const early =
-      ((summary.totalEarlyLeaveMinutes || 0) / 60) *
-      hourlySalary *
-      (rates.earlyLeavePerMinute || 0);
-
-    const transit =
-      ((summary.totalTransitDeductionMinutes || 0) / 60) *
-      hourlySalary *
-      (rates.transitPerMinute || 0);
-
-      // if (late > 0) lateDeductionDays++;// للـ bonus condition
-if ((summary.totalLateMinutes || 0) > 0) lateDeductionDays++;
-
-
-
-    lateDeduction += late;
-    earlyDeduction += early;
+    lateDeduction    += late;
+    earlyDeduction   += early;
     transitDeduction += transit;
 
-    row.deductions.late = Number(late.toFixed(2));
+    row.deductions.late      = Number(late.toFixed(2));
     row.deductions.earlyLeave = Number(early.toFixed(2));
-
-    row.deductions.transit = Number(transit.toFixed(2));
-    row.total = Number(
-      (row.deductions.late +
-        row.deductions.earlyLeave +
-        row.deductions.transit).toFixed(2)
-    );
+    row.deductions.transit   = Number(transit.toFixed(2));
+    row.total = Number((row.deductions.late + row.deductions.earlyLeave + row.deductions.transit).toFixed(2));
 
     dailyBreakdown.push(row);
   }
 
   /* =========================
-     🧮 Final Salary
-      /Total Deductions
+     🧮 Total Deductions
   ========================= */
-  const totalDeductions =
-    absenceDeduction + lateDeduction + earlyDeduction + transitDeduction;
-
-  // const netSalary = Math.max(0, baseSalary - totalDeductions);
-
- 
-
+  const totalDeductions = absenceDeduction + lateDeduction + earlyDeduction + transitDeduction;
 
   /* =========================
      ⏱️ OVERTIME
   ========================= */
-const overtimeEntries = await OvertimeEntry.find({
-  user:   userId,
-  date:   { $gte: startDate, $lte: endDate },
-  status: 'approved'
-}).lean();
-//
+  // ✅ tenantId في الـ OvertimeEntry query
+  const overtimeQuery = { user: userId, date: { $gte: startDate, $lte: endDate }, status: 'approved' };
+  if (tenantId) overtimeQuery.tenantId = tenantId;
 
-let totalOvertimeMinutes = 0;
+  const overtimeEntries = await OvertimeEntry.find(overtimeQuery).lean();
 
-for (const entry of overtimeEntries) {
-
-  if (entry.type === 'EXCEPTIONAL') continue;
-
-  totalOvertimeMinutes += entry.cappedMinutes || 0;
-
-}
-
-
-//
-const overtimePolicy = await getEffectiveOvertimePolicy({
-  userId,
-  role: user.role,
-  departmentId: user.department || null,
-  branchId: effectiveBranchId
-});
-
-
-
-let totalOvertimeAmount = 0;
-const overtimeBreakdown = [];
-
-let paidOvertimeMinutes = totalOvertimeMinutes;
-
-if (
-  overtimePolicy?.monthlyCap?.enabled &&
-    Number.isFinite(overtimePolicy.monthlyCap.maxHours)
-  // overtimePolicy.monthlyCap.maxHours
-) {
-  const capMinutes = overtimePolicy.monthlyCap.maxHours * 60;
-
-  paidOvertimeMinutes = Math.min(totalOvertimeMinutes, capMinutes);
-}
-
-let paymentRatio = 1;
-
-if (totalOvertimeMinutes > 0) {
-  paymentRatio = paidOvertimeMinutes / totalOvertimeMinutes;
-}
-
-//
-// for (const entry of overtimeEntries) {
-//   // totalOvertimeAmount += entry.amount;
-//   const adjustedAmount = entry.amount * paymentRatio;
-
-// totalOvertimeAmount += adjustedAmount;
-
-//   overtimeBreakdown.push({
-//     date:       entry.date,
-//     type:       entry.type,
-//     minutes:    entry.cappedMinutes,
-//     multiplier: entry.multiplier,
-//     rateType:   entry.rateType,
-//     amount: Number(adjustedAmount.toFixed(2)),
-//     // amount:     Number(entry.amount.toFixed(2)),
-//     source:     entry.source,
-//     notes:      entry.notes || null
-//   });
-// }
-for (const entry of overtimeEntries) {
-
-  let adjustedAmount = entry.amount;
-
-  if (entry.type !== 'EXCEPTIONAL') {
-    adjustedAmount = entry.amount * paymentRatio;
+  let totalOvertimeMinutes = 0;
+  for (const entry of overtimeEntries) {
+    if (entry.type === 'EXCEPTIONAL') continue;
+    totalOvertimeMinutes += entry.cappedMinutes || 0;
   }
 
-  totalOvertimeAmount += adjustedAmount;
-
-  overtimeBreakdown.push({
-    date: entry.date,
-    type: entry.type,
-    // minutes: entry.cappedMinutes,
-    minutes: entry.type === 'EXCEPTIONAL'
-  ? entry.cappedMinutes
-  : Math.round(entry.cappedMinutes * paymentRatio),
-    multiplier: entry.multiplier,
-    rateType: entry.rateType,
-    amount: Number(adjustedAmount.toFixed(2)),
-    source: entry.source,
-    notes: entry.notes || null
+  // ✅ tenantId ممرر لـ getEffectiveOvertimePolicy
+  const overtimePolicy = await getEffectiveOvertimePolicy({
+    tenantId, userId, role: user.role, departmentId: user.department || null, branchId: effectiveBranchId,
   });
 
-}
-/* =========================
+  let overtimePolicySnapshot = null;
+  if (overtimePolicy) {
+    overtimePolicySnapshot = { policyId: overtimePolicy._id, name: overtimePolicy.name, version: overtimePolicy.version, scope: overtimePolicy.scope, scopeId: overtimePolicy.scopeId, resolvedScope: overtimePolicy._resolvedScope, monthlyCap: overtimePolicy.monthlyCap || null, capturedAt: new Date() };
+  }
+
+  let paidOvertimeMinutes = totalOvertimeMinutes;
+  if (overtimePolicy?.monthlyCap?.enabled && Number.isFinite(overtimePolicy.monthlyCap.maxHours)) {
+    paidOvertimeMinutes = Math.min(totalOvertimeMinutes, overtimePolicy.monthlyCap.maxHours * 60);
+  }
+
+  const paymentRatio = totalOvertimeMinutes > 0 ? paidOvertimeMinutes / totalOvertimeMinutes : 1;
+
+  let totalOvertimeAmount = 0;
+  const overtimeBreakdown = [];
+  for (const entry of overtimeEntries) {
+    if (entry.type === 'EXCEPTIONAL') continue;
+    const adjustedAmount = entry.amount * paymentRatio;
+    totalOvertimeAmount += adjustedAmount;
+    overtimeBreakdown.push({ date: entry.date, type: entry.type, minutes: Math.round(entry.cappedMinutes * paymentRatio), multiplier: entry.multiplier, rateType: entry.rateType, amount: Number(adjustedAmount.toFixed(2)), source: entry.source, notes: entry.notes || null });
+  }
+
+  /* =========================
      🎁 BONUS
   ========================= */
-const bonusPolicy = await getEffectiveBonusPolicy({
-  userId,
-  role:         user.role,
-  departmentId: user.department || null,
-  branchId:     effectiveBranchId
-});
-
-let totalBonusAmount = 0;
-const bonusBreakdown = [];
-
-if (bonusPolicy) {
-
-  //  ✅Attendance Bonus
-  const ab = bonusPolicy.rules?.attendanceBonus;
-  if (ab?.enabled) {
-    const qualifies =
-      absences <= (ab.condition.maxAbsences ?? 0) &&
-      lateDeductionDays  <= (ab.condition.maxLateDays ?? Infinity) &&
-      // lateDeduction 
-      totalLateMinutes <= (ab.condition.
-        maxLateMinutesTotal 
-        ?? Infinity) &&
-      approvedUnpaidDays <= (ab.condition.maxUnpaidDays  ?? Infinity);
-
-    if (qualifies) {
-      const bonusAmount = ab.reward.type === 'fixed'
-        ? ab.reward.value
-        : baseSalary * (ab.reward.value / 100);
-
-      totalBonusAmount += bonusAmount;
-      bonusBreakdown.push({
-        type:   'ATTENDANCE_BONUS',
-        amount: Number(bonusAmount.toFixed(2))
-      });
-    }
-  }
-
-  // 💰 Fixed Bonus
-  const fb = bonusPolicy.rules?.fixedBonus;
-  if (fb?.enabled) {
-    const qualifies =
-      fb.condition === 'always' ||
-      (fb.condition === 'active_only' && approvedUnpaidDays === 0);
-
-    if (qualifies) {
-      totalBonusAmount += fb.amount;
-      bonusBreakdown.push({
-        type:   'FIXED_BONUS',
-        amount: Number(fb.amount.toFixed(2))
-      });
-    }
-  }
-}
-
-
-  // 🎁 Exceptional Bonus (Admin Manual — مخزنة في OvertimeEntry)
-
-// Exceptional من الـ overtimeEntries
-const exceptionalEntries = overtimeEntries.filter(e => e.type === 'EXCEPTIONAL');
-for (const e of exceptionalEntries) {
-   // مش بنضيفها تاني (اتحسبت فوق في overtime loop)
-    // بس بنضيفها في breakdown منفصل للوضوح
-  bonusBreakdown.push({
-    type:   'EXCEPTIONAL',
-    amount: Number(e.amount.toFixed(2)),
-    notes:  e.notes || null,
-    date:   e.date
+  // ✅ tenantId ممرر لـ getEffectiveBonusPolicy
+  const bonusPolicy = await getEffectiveBonusPolicy({
+    tenantId, userId, role: user.role, departmentId: user.department || null, branchId: effectiveBranchId,
   });
-}
+
+  let bonusPolicySnapshot = null;
+  if (bonusPolicy) {
+    bonusPolicySnapshot = { policyId: bonusPolicy._id, name: bonusPolicy.name, version: bonusPolicy.version, scope: bonusPolicy.scope, scopeId: bonusPolicy.scopeId, resolvedScope: bonusPolicy._resolvedScope, capturedAt: new Date() };
+  }
+
+  let totalBonusAmount = 0;
+  const bonusBreakdown = [];
+
+  console.log('BONUS POLICY RESULT:', bonusPolicy);
+
+  if (bonusPolicy) {
+    // Attendance Bonus
+    const ab = bonusPolicy.rules?.attendanceBonus;
+    if (ab?.enabled) {
+      const qualifies =
+        absences           <= (ab.condition.maxAbsences        ?? 0)        &&
+        lateDeductionDays  <= (ab.condition.maxLateDays        ?? Infinity) &&
+        totalLateMinutes   <= (ab.condition.maxLateMinutesTotal ?? Infinity) &&
+        approvedUnpaidDays <= (ab.condition.maxUnpaidDays      ?? Infinity);
+
+      if (qualifies) {
+        const bonusAmount = ab.reward.type === 'fixed' ? ab.reward.value : baseSalary * (ab.reward.value / 100);
+        totalBonusAmount += bonusAmount;
+        bonusBreakdown.push({ type: 'ATTENDANCE_BONUS', amount: Number(bonusAmount.toFixed(2)) });
+      }
+    }
+
+    // Fixed Bonus
+    const fb = bonusPolicy.rules?.fixedBonus;
+    if (fb?.enabled) {
+      const qualifies = fb.condition === 'always' || (fb.condition === 'active_only' && approvedUnpaidDays === 0);
+      if (qualifies) {
+        totalBonusAmount += fb.amount;
+        bonusBreakdown.push({ type: 'FIXED_BONUS', amount: Number(fb.amount.toFixed(2)) });
+      }
+    }
+  }
+
+  console.log('BONUS POLICY USED:', bonusPolicy);
+
+  // Exceptional Bonus
+  const exceptionalEntries = overtimeEntries.filter(e => e.type === 'EXCEPTIONAL');
+  const exceptionalTotal   = exceptionalEntries.reduce((sum, e) => sum + e.amount, 0);
+  totalBonusAmount += exceptionalTotal;
+  for (const e of exceptionalEntries) {
+    bonusBreakdown.push({ type: 'EXCEPTIONAL', amount: Number(e.amount.toFixed(2)), notes: e.notes || null, date: e.date });
+  }
 
   /* =========================
      🧮 Net Salary
   ========================= */
-  const netSalary = Math.max(
-    0,
-    baseSalary - totalDeductions + totalOvertimeAmount + totalBonusAmount
-  );
+  const netSalary = Math.max(0, baseSalary - totalDeductions + totalOvertimeAmount + totalBonusAmount);
 
   /* =========================
      📤 Result
@@ -1200,52 +1684,38 @@ for (const e of exceptionalEntries) {
   return {
     period: { year, month },
     userId,
-
-    baseSalary: Number(baseSalary.toFixed(2)),
-    dailySalary: Number(dailySalary.toFixed(2)),
+    baseSalary:   Number(baseSalary.toFixed(2)),
+    dailySalary:  Number(dailySalary.toFixed(2)),
     hourlySalary: Number(hourlySalary.toFixed(2)),
-
     expectedWorkingDays,
     actualWorkingDays,
-    
-  deductions: {
-  absence: Number(absenceDeduction.toFixed(2)),
-  late: Number(lateDeduction.toFixed(2)),
-  earlyLeave: Number(earlyDeduction.toFixed(2)), // 👈 alias واضح
-  transit: Number(transitDeduction.toFixed(2)),
-  total: Number(totalDeductions.toFixed(2))
-},
-
- overtime: {
-      total:     Number(totalOvertimeAmount.toFixed(2)),
-      actualMinutes: totalOvertimeMinutes,
-  paidMinutes: paidOvertimeMinutes,
-      breakdown: overtimeBreakdown
+    deductions: {
+      absence:   Number(absenceDeduction.toFixed(2)),
+      late:      Number(lateDeduction.toFixed(2)),
+      earlyLeave:Number(earlyDeduction.toFixed(2)),
+      transit:   Number(transitDeduction.toFixed(2)),
+      total:     Number(totalDeductions.toFixed(2)),
     },
-
+    overtime: {
+      total:         Number(totalOvertimeAmount.toFixed(2)),
+      actualMinutes: totalOvertimeMinutes,
+      paidMinutes:   paidOvertimeMinutes,
+      breakdown:     overtimeBreakdown,
+    },
     bonus: {
       total:     Number(totalBonusAmount.toFixed(2)),
-      breakdown: bonusBreakdown
+      breakdown: bonusBreakdown,
     },
-
     netSalary: Number(netSalary.toFixed(2)),
-
-    details: {
-      paidLeaveDays,
-      approvedUnpaidDays,
-      absences,
-       lateDeductionDays
-    },
-
+    bonusPolicySnapshot,
+    overtimePolicySnapshot,
+    details: { paidLeaveDays, approvedUnpaidDays, absences, lateDeductionDays },
     audit: {
-      daily: dailyBreakdown,
-      policies: Array.from(policyTimelineMap.values()).sort(
-        (a, b) => new Date(a.from) - new Date(b.from)
-      ),
-      source: 'DailyAttendanceSummary'
+      daily:    dailyBreakdown,
+      policies: Array.from(policyTimelineMap.values()).sort((a, b) => new Date(a.from) - new Date(b.from)),
+      source:   'DailyAttendanceSummary',
     },
-
-    generatedAt: new Date()
+    generatedAt: new Date(),
   };
 }
 

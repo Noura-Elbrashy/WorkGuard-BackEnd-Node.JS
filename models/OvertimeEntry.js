@@ -1,6 +1,6 @@
 const mongoose = require('mongoose');
 const { Schema } = mongoose;
-
+const tenantPlugin = require('../plugins/tenant.plugin');
 /* ==============================================
    📜 OvertimeEntry Schema
 
@@ -26,6 +26,12 @@ const { Schema } = mongoose;
 
 const OvertimeEntrySchema = new Schema(
   {
+
+      tenantId: { type: mongoose.Schema.Types.ObjectId, 
+        ref: 'Tenant', 
+        required: true, 
+        index: true },
+        
     // -----------------------------------------------
     // 👤 Relations
     // -----------------------------------------------
@@ -155,6 +161,7 @@ const OvertimeEntrySchema = new Schema(
     policySnapshot: {
       type: Schema.Types.Mixed,
       default: null,
+      select: false
     },
 
     // -----------------------------------------------
@@ -184,20 +191,30 @@ const OvertimeEntrySchema = new Schema(
 // -----------------------------------------------
 
 // الأكثر استخداماً: جيب كل OT لموظف في شهر معين
-OvertimeEntrySchema.index({ user: 1, date: 1 });
-OvertimeEntrySchema.index({ user:1, date:-1 })
-OvertimeEntrySchema.index({ user:1, status:1 })
-OvertimeEntrySchema.index({ date:-1 })
+// OvertimeEntrySchema.index({tenantId: 1, user: 1, date: 1 });
+OvertimeEntrySchema.index({ tenantId: 1,user:1, date:-1 })
+OvertimeEntrySchema.index({
+  tenantId: 1,
+  user: 1,
+  status: 1,
+  date: -1
+});
+OvertimeEntrySchema.index({
+  tenantId: 1,
+  status: 1,
+  date: -1
+});
+OvertimeEntrySchema.index({tenantId: 1, date:-1 })
 // للـ payroll: جيب الـ approved فقط
-OvertimeEntrySchema.index({ user: 1, date: 1, status: 1 });
+OvertimeEntrySchema.index({ tenantId: 1,user: 1, date: 1, status: 1 });
 
 // للـ admin dashboard: جيب كل الـ pending
-OvertimeEntrySchema.index({ status: 1, date: -1 });
+OvertimeEntrySchema.index({tenantId: 1, status: 1, date: -1 });
 
 // منع التكرار: موظف + يوم + نوع OT + source
 // (الأدمن ممكن يضيف manual فوق الـ auto)
 OvertimeEntrySchema.index(
-  { user: 1, date: 1, type: 1, source: 1 },
+  {tenantId: 1, user: 1, date: 1, type: 1, source: 1 },
   { unique: true }
 );
 
@@ -233,4 +250,6 @@ OvertimeEntrySchema.virtual('hours').get(function () {
 OvertimeEntrySchema.set('toJSON', { virtuals: true });
 OvertimeEntrySchema.set('toObject', { virtuals: true });
 
+
+OvertimeEntrySchema.plugin(tenantPlugin);
 module.exports = mongoose.model('OvertimeEntry', OvertimeEntrySchema);
