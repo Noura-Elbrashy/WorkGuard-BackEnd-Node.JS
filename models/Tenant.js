@@ -7,8 +7,23 @@ const TenantSchema = new mongoose.Schema(
       type: String,
       required: [true, 'اسم الشركة مطلوب'],
       trim: true,
+      alias: 'name', 
     },
-
+timezone: {
+  type: String,
+  default: 'UTC',
+  validate: {
+    validator: function (tz) {
+      try {
+        Intl.DateTimeFormat(undefined, { timeZone: tz });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    message: 'Invalid timezone'
+  }
+},
     // slug: {
     //   type: String,
     //   unique: true,
@@ -32,14 +47,18 @@ const TenantSchema = new mongoose.Schema(
     },
 currentSubscription: {
   type: mongoose.Schema.Types.ObjectId,
-  ref: 'Subscription'
+  ref: 'TenantSubscription'
 },
-    subscriptionPlan: {
-      type: String,
-      enum: ['trial', 'basic', 'pro', 'enterprise'],
-      default: 'trial',
-    },
+    // subscriptionPlan: {
+    //   type: String,
+    //   enum: ['trial', 'basic', 'pro', 'enterprise'],
+    //   default: 'trial',
+    // },
 
+
+
+
+    
     // subscriptionStart: {
     //   type: Date,
     //   default: Date.now,

@@ -210,6 +210,9 @@ DailyAttendanceSummarySchema.index({
   "branchesVisited.branch": 1
 });
 
+DailyAttendanceSummarySchema.index({ tenantId: 1, user: 1, year: 1, decisionType: 1 });
+
+
 DailyAttendanceSummarySchema.plugin(tenantPlugin);
 
 module.exports = mongoose.model(

@@ -1277,6 +1277,121 @@ exports.runYearlyLeaveResetUnified = async (req, res) => {
 /* ======================================================
    ✏️ MANUAL – Adjust Leave Balance
 ====================================================== */
+
+// exports.adjustLeaveBalance = async (req, res) => {
+//   const session = await mongoose.startSession();
+//   session.startTransaction();
+
+//   try {
+//     const adminId  = req.user._id;
+//     const { userId } = req.params;
+//     const { year, type, operation, amount, reason } = req.body;
+
+//     if (!year || !type || !operation || amount == null || !reason)
+//       return res.status(400).json({ message: 'Missing required fields' });
+
+//     const targetYear = Number(year);
+
+//     // ✅ استخدم let بدل const عشان نقدر نعمل reassign
+//     const payrollLocked = await PayrollRun.exists({
+//       tenantId: req.tenantId,
+//       user: userId,
+//       'period.year': targetYear,
+//       status: 'approved'
+//     });
+
+//     if (payrollLocked)
+//       throw new Error(`Payroll approved for year ${targetYear}. Adjustment blocked.`);
+
+
+
+//     // جيب اسم الأدمن
+// const adminUser = await User.findOne({ _id: adminId, tenantId: req.tenantId })
+//   .select('name').lean();
+
+
+//     // ✅ let عشان نقدر نعمل reassign لو مش موجود
+//     let yearDoc = await UserLeaveYear.findOne({
+//       tenantId: req.tenantId,
+//       user: userId,
+//       year: targetYear
+//     }).session(session);
+
+//     if (!yearDoc) {
+//       yearDoc = new UserLeaveYear({
+//         tenantId: req.tenantId,
+//         user: userId,
+//         year: targetYear,
+//         annual: { total: 0, usedPaid: 0 },
+//         sick:   { total: 0, usedPaid: 0 },
+//         unpaid: { absentDays: 0, unpaidLeaveDays: 0 },
+//          effectiveFrom:    new Date(targetYear, 0, 1),  // ✅ 1 يناير
+//     effectiveTo:      new Date(targetYear, 11, 31), // ✅ 31 ديسمبر
+//     generatedFrom:    'admin',
+
+//         lastCalculatedAt: new Date()
+//       });
+//     }
+
+//     const leaveType = type.toLowerCase();
+//     const op        = operation.toLowerCase();
+
+//     let before;
+//     if (leaveType === 'annual')     before = yearDoc.annual.total;
+//     else if (leaveType === 'sick')  before = yearDoc.sick.total;
+//     else throw new Error('Invalid leave type');
+
+//     let after = before;
+//     if (op === 'add')                      after += Number(amount);
+//     else if (op === 'subtract' || op === 'deduct') after = Math.max(0, after - Number(amount));
+//     else if (op === 'set')                 after  = Number(amount);
+//     else throw new Error('Invalid operation type');
+
+//     if (leaveType === 'annual') yearDoc.annual.total = after;
+//     else                        yearDoc.sick.total   = after;
+
+
+//     yearDoc.adjustmentHistory.push({
+//   adminId,
+//   adminName: adminUser?.name || 'Unknown',
+//   type:      leaveType,
+//   operation: op,
+//   amount:    Number(amount),
+//   before,
+//   after,
+//   reason,
+//   date:      new Date()
+// });
+
+
+//     yearDoc.lastCalculatedAt = new Date();
+
+//     await Promise.all([
+//       yearDoc.save({ session }),
+//       Log.create([{
+//         tenantId: req.tenantId,
+//         userId,
+//         action:   'adjustLeaveBalance',
+//         status:   'success',
+//         reason,
+//         metadata: { adminId, year: targetYear, type, operation, amount, before, after },
+//       }], { session }),
+//     ]);
+
+//     await session.commitTransaction();
+//     session.endSession();
+
+//     return res.json({ message: 'Leave balance adjusted successfully', year: targetYear, type, before, after });
+
+//   } catch (err) {
+//     await session.abortTransaction();
+//     session.endSession();
+//     console.error('adjustLeaveBalance error:', err); // ✅ لازم تشوف الـ error كاملاً
+//     return res.status(500).json({ message: err.message || 'Failed to adjust leave balance' });
+//   }
+// };
+
+
 exports.adjustLeaveBalance = async (req, res) => {
   const session = await mongoose.startSession();
   session.startTransaction();
@@ -1291,56 +1406,104 @@ exports.adjustLeaveBalance = async (req, res) => {
 
     const targetYear = Number(year);
 
-    const [payrollLocked, yearDoc] = await Promise.all([
-      // ✅ tenantId في الـ PayrollRun query
-      PayrollRun.exists({ tenantId: req.tenantId, user: userId, 'period.year': targetYear, status: 'approved' }),
-      // ✅ tenantId في الـ UserLeaveYear query
-      UserLeaveYear.findOne({ tenantId: req.tenantId, user: userId, year: targetYear }).session(session),
-    ]);
+    const payrollLocked = await PayrollRun.exists({
+      tenantId: req.tenantId,
+      user:     userId,
+      'period.year': targetYear,
+      status:   'approved'
+    });
 
-    if (payrollLocked) throw new Error(`Payroll approved for year ${targetYear}. Adjustment blocked.`);
-    if (!yearDoc)       throw new Error('Leave year record not found');
+    if (payrollLocked)
+      throw new Error(`Payroll approved for year ${targetYear}. Adjustment blocked.`);
+
+    // ✅ جيب اسم الأدمن
+    const adminUser = await User.findOne({ _id: adminId, tenantId: req.tenantId })
+      .select('name').lean();
+
+    let yearDoc = await UserLeaveYear.findOne({
+      tenantId: req.tenantId,
+      user:     userId,
+      year:     targetYear
+    }).session(session);
+
+    if (!yearDoc) {
+      yearDoc = new UserLeaveYear({
+        tenantId:      req.tenantId,
+        user:          userId,
+        year:          targetYear,
+        annual:        { total: 0, usedPaid: 0 },
+        sick:          { total: 0, usedPaid: 0 },
+        unpaid:        { absentDays: 0, unpaidLeaveDays: 0 },
+        effectiveFrom: new Date(targetYear, 0, 1),
+        effectiveTo:   new Date(targetYear, 11, 31),
+        generatedFrom: 'admin',
+        lastCalculatedAt: new Date()
+      });
+    }
+
+    const leaveType = type.toLowerCase();
+    const op        = operation.toLowerCase();
 
     let before;
-    if (type === 'annual')     before = yearDoc.annual.total;
-    else if (type === 'sick')  before = yearDoc.sick.total;
+    if (leaveType === 'annual')    before = yearDoc.annual.total;
+    else if (leaveType === 'sick') before = yearDoc.sick.total;
     else throw new Error('Invalid leave type');
 
     let after = before;
-    if (operation === 'add')      after += amount;
-    if (operation === 'subtract') after = Math.max(0, after - amount);
-    if (operation === 'set')      after = amount;
+    if (op === 'add')                        after += Number(amount);
+    else if (op === 'deduct' || op === 'subtract') after = Math.max(0, after - Number(amount));
+    else if (op === 'set')                   after  = Number(amount);
+    else throw new Error('Invalid operation type');
 
-    if (type === 'annual') yearDoc.annual.total = after;
-    else                   yearDoc.sick.total   = after;
+    if (leaveType === 'annual') yearDoc.annual.total = after;
+    else                        yearDoc.sick.total   = after;
+
+    // ✅ حفظ الـ history
+    yearDoc.adjustmentHistory.push({
+      adminId,
+      adminName: adminUser?.name || 'Unknown',
+      type:      leaveType,
+      operation: op,
+      amount:    Number(amount),
+      before,
+      after,
+      reason,
+      date:      new Date()
+    });
 
     yearDoc.lastCalculatedAt = new Date();
 
     await Promise.all([
       yearDoc.save({ session }),
-      // ✅ tenantId في الـ Log.create
       Log.create([{
         tenantId: req.tenantId,
         userId,
-        action:   'adminAdjustLeaveBalance',
+        action:   'adjustLeaveBalance', // ✅ اسم صح
         status:   'success',
         reason,
-        metadata: { adminId, year: targetYear, type, operation, amount, before, after, note: 'Manual override – policy ignored' },
+        metadata: { adminId, year: targetYear, type, operation, amount, before, after },
       }], { session }),
     ]);
 
     await session.commitTransaction();
     session.endSession();
 
-    return res.json({ message: 'Leave balance adjusted successfully', year: targetYear, type, before, after });
+    return res.json({
+      message: 'Leave balance adjusted successfully',
+      year:    targetYear,
+      type,
+      before,
+      after,
+      adjustmentHistory: yearDoc.adjustmentHistory // ✅ رجّعه للفرونت
+    });
 
   } catch (err) {
     await session.abortTransaction();
     session.endSession();
-    return res.status(500).json({ message: 'Failed to adjust leave balance' });
+    console.error('adjustLeaveBalance error:', err);
+    return res.status(500).json({ message: err.message || 'Failed to adjust leave balance' });
   }
 };
-
 
 /* ======================================================
    👀 PREVIEW – Manual Adjustment

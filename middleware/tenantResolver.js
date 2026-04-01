@@ -49,6 +49,8 @@ const Tenant = require('../models/Tenant');
 
 module.exports = async (req, res, next) => {
   try {
+    if (req.path.startsWith('/platform')) return next()
+      
     const host = req.headers.host; 
 
     console.log("HOST:", host);

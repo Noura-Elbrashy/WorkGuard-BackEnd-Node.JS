@@ -10,6 +10,22 @@ const branchSchema = new mongoose.Schema({
       index: true },
       
   name: { type: String, required: true,trim: true },
+timezone: {
+  type: String,
+  default: null,
+  validate: {
+    validator: function (tz) {
+      if (!tz) return true; // null مسموح
+      try {
+        Intl.DateTimeFormat(undefined, { timeZone: tz });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    message: 'Invalid timezone'
+  }
+},
   location: {
     lat: { type: Number, required: true },
     lng: { type: Number, required: true },

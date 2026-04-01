@@ -6116,6 +6116,7 @@ const Attendance             = require('../models/Attendance');
 const Branch                 = require('../models/Branch');
 const User                   = require('../models/User');
 const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
+const Device = require('../models/Device');
 
 const calcPayrollForUser      = require('../helpers/calcPayrollForUser');
 const { recalculateMonthForUser } = require('../helpers/recalculateMonthForUser');
@@ -6580,21 +6581,138 @@ exports.getAdminWeeklyAttendance = async (req, res) => {
 
 /* ============================================================
    GET USER MONTHLY REPORT
+   لموظف واحد فقط
+لشهر كامل
+في جدول الحضور في بروفايل الموظف
 ============================================================ */
+// exports.getUserMonthlyReport = async (req, res) => {
+//   try {
+//     const { userId, year, month } = req.query;
+//     if (!userId || !year || !month) return res.status(400).json({ message: 'userId, year and month are required' });
+//     if (!isValidId(userId)) return res.sendStatus(400);
+
+//     const isAdmin = req.user.role === 'admin';
+//     const isOwner = String(req.user._id) === String(userId);
+//     if (!isAdmin && !isOwner) return res.status(403).json({ message: 'Forbidden' });
+//     if (isAdmin && !await scopeGuard.canAccessUser(req.user, userId))
+//       return res.status(403).json({ message: 'User outside your scope' });
+
+//     // ✅ tenantId ممرر لـ recalculateMonthForUser
+//     const report = await recalculateMonthForUser(userId, Number(year), Number(month), { tenantId: req.tenantId });
+//     return res.json({ report });
+
+//   } catch (err) {
+//     console.error('getUserMonthlyReport error:', err);
+//     res.status(500).json({ message: 'Failed to build report' });
+//   }
+// };
+
 exports.getUserMonthlyReport = async (req, res) => {
   try {
     const { userId, year, month } = req.query;
-    if (!userId || !year || !month) return res.status(400).json({ message: 'userId, year and month are required' });
+
+    if (!userId || !year || !month)
+      return res.status(400).json({ message: 'userId, year and month are required' });
+
     if (!isValidId(userId)) return res.sendStatus(400);
 
     const isAdmin = req.user.role === 'admin';
     const isOwner = String(req.user._id) === String(userId);
-    if (!isAdmin && !isOwner) return res.status(403).json({ message: 'Forbidden' });
+
+    if (!isAdmin && !isOwner)
+      return res.status(403).json({ message: 'Forbidden' });
+
     if (isAdmin && !await scopeGuard.canAccessUser(req.user, userId))
       return res.status(403).json({ message: 'User outside your scope' });
 
-    // ✅ tenantId ممرر لـ recalculateMonthForUser
-    const report = await recalculateMonthForUser(userId, Number(year), Number(month), { tenantId: req.tenantId });
+    const y = Number(year);
+    const m = Number(month);
+
+    /* =========================
+       🔑 Cache First
+    ========================= */
+    const cacheKey = `user:monthly:${req.tenantId}:${userId}:${y}:${m}`;
+    const cached = await cache.get(cacheKey);
+
+    if (cached) {
+      console.log('[Cache] HIT monthly-report:', cacheKey);
+      return res.json(cached);
+    }
+
+    /* =========================
+       📅 Date Range
+    ========================= */
+    const startDate = new Date(y, m - 1, 1);
+    const endDate   = new Date(y, m, 0, 23, 59, 59, 999);
+
+    /* =========================
+       📊 Try DB First (FAST)
+    ========================= */
+    const days = await DailyAttendanceSummary.find({
+      tenantId: req.tenantId,
+      user: userId,
+      date: { $gte: startDate, $lte: endDate }
+    }).lean();
+
+    let report;
+
+    const daysInMonth = new Date(y, m, 0).getDate();
+
+    /* =========================
+       🧠 If complete → build report
+    ========================= */
+    if (days.length >= daysInMonth) {
+
+      const totals = {
+        workingDays: 0,
+        absentDays: 0,
+        paidLeaveDays: 0,
+        unpaidLeaveDays: 0,
+        totalLateMinutes: 0,
+        totalEarlyLeaveMinutes: 0,
+        totalTransitDeductionMinutes: 0,
+        invalidDays: 0
+      };
+
+      days.forEach(d => {
+        if (d.dayStatus === 'working') totals.workingDays++;
+        if (d.dayStatus === 'absent') totals.absentDays++;
+        if (d.dayStatus === 'leave_paid') totals.paidLeaveDays++;
+        if (d.dayStatus === 'leave_unpaid') totals.unpaidLeaveDays++;
+        if (d.allInvalid) totals.invalidDays++;
+
+        totals.totalLateMinutes += d.totalLateMinutes || 0;
+        totals.totalEarlyLeaveMinutes += d.totalEarlyLeaveMinutes || 0;
+        totals.totalTransitDeductionMinutes += d.totalTransitDeductionMinutes || 0;
+      });
+
+      report = {
+        userId,
+        year: y,
+        month: m,
+        days,
+        totals,
+        salary: null // 👈 ممكن تضيفي حساب salary هنا أو تسيبيه service تاني
+      };
+
+    } else {
+      /* =========================
+         🧨 Fallback → Recalculate
+      ========================= */
+      console.log('[Recalculate] Monthly report');
+
+      report = await recalculateMonthForUser(userId, y, m, {
+        tenantId: req.tenantId
+      });
+    }
+
+    /* =========================
+       💾 Cache Result
+    ========================= */
+    await cache.set(cacheKey, { report }, 60); // 1 دقيقة
+
+    console.log('[Cache] SET monthly-report:', cacheKey);
+
     return res.json({ report });
 
   } catch (err) {
@@ -6602,7 +6720,6 @@ exports.getUserMonthlyReport = async (req, res) => {
     res.status(500).json({ message: 'Failed to build report' });
   }
 };
-
 
 /* ============================================================
    GET TOTAL SALARIES
@@ -6722,112 +6839,244 @@ exports.getYearlySalaries = async (req, res) => {
 /* ============================================================
    CREATE MANUAL ATTENDANCE
 ============================================================ */
+// exports.createManualAttendance = async (req, res) => {
+//   const session = await mongoose.startSession();
+//   try {
+//     const { userId, branchId, date, checkInTime, checkOutTime, invalidated = false, notes = '' } = req.body;
+//     if (!userId || !branchId || !date) return res.status(400).json({ message: 'Missing required fields' });
+
+//     const [canBranch, canUser] = await Promise.all([
+//       scopeGuard.canAccessBranch(req.user, branchId),
+//       scopeGuard.canAccessUser(req.user, userId),
+//     ]);
+//     if (!canBranch) return res.status(403).json({ message: 'Outside your scope' });
+//     if (!canUser)   return res.status(403).json({ message: 'Cannot manage this user' });
+
+//     const inTime  = checkInTime  ? new Date(checkInTime)  : null;
+//     const outTime = checkOutTime ? new Date(checkOutTime) : null;
+//     if (inTime  && isNaN(inTime.getTime()))  return res.status(400).json({ message: 'Invalid checkInTime' });
+//     if (outTime && isNaN(outTime.getTime())) return res.status(400).json({ message: 'Invalid checkOutTime' });
+
+//     let createdAttendance;
+//     await session.withTransaction(async () => {
+//       // ✅ tenantId في الـ User.findOne + Branch.findOne
+//       const [user, branch] = await Promise.all([
+//         User.findOne({ _id: userId, tenantId: req.tenantId }).session(session),
+//         Branch.findOne({ _id: branchId, tenantId: req.tenantId }).session(session),
+//       ]);
+//       if (!user)   throw new Error('User not found');
+//       if (!branch) throw new Error('Branch not found');
+
+//       // ✅ tenantId في الـ Attendance.create
+//       const docs = await Attendance.create(
+//         [{ tenantId: req.tenantId, user: userId, branch: branchId, checkInTime: inTime, checkOutTime: outTime, invalidated, notes, createdByAdmin: true }],
+//         { session }
+//       );
+//       createdAttendance = docs[0];
+//     });
+
+//     const baseDate = normalizeDay(createdAttendance.checkInTime || date);
+
+//     // ✅ tenantId ممرر لـ recalculateDayForUser
+//     const summary = await recalculateDayForUser(userId, req.tenantId, baseDate);
+
+//     const _ref = new Date(createdAttendance.checkInTime || date);
+//     const localDateStr = [_ref.getFullYear(), String(_ref.getMonth()+1).padStart(2,'0'), String(_ref.getDate()).padStart(2,'0')].join('-');
+
+//     await Promise.all([
+//       cache.delByPattern(cacheKeys.attSummaryPattern(String(req.user._id), req.tenantId)),
+//       cache.delByPattern(cacheKeys.attByUserPattern(String(userId), req.tenantId)),
+//       cache.del(cacheKeys.attDayDetails(String(userId), localDateStr, req.tenantId)),
+//     ]);
+//     console.log('[Cache] INVALIDATED after createManualAttendance');
+
+//     return res.status(201).json({ message: 'Attendance created & day recalculated', attendance: createdAttendance, summary });
+
+//   } catch (err) {
+//     console.error('createManualAttendance error:', err);
+//     res.status(500).json({ message: 'Failed to create attendance' });
+//   } finally {
+//     await session.endSession();
+//   }
+// };
 exports.createManualAttendance = async (req, res) => {
   const session = await mongoose.startSession();
+
   try {
-    const { userId, branchId, date, checkInTime, checkOutTime, invalidated = false, notes = '' } = req.body;
-    if (!userId || !branchId || !date) return res.status(400).json({ message: 'Missing required fields' });
+    const {
+      userId,
+      branchId,
+      date,
+      checkInTime,
+      checkOutTime,
+      invalidated = false,
+      notes = ''
+    } = req.body;
+
+    if (!userId || !branchId || !date)
+      return res.status(400).json({ message: 'Missing required fields' });
 
     const [canBranch, canUser] = await Promise.all([
       scopeGuard.canAccessBranch(req.user, branchId),
       scopeGuard.canAccessUser(req.user, userId),
     ]);
+
     if (!canBranch) return res.status(403).json({ message: 'Outside your scope' });
     if (!canUser)   return res.status(403).json({ message: 'Cannot manage this user' });
 
     const inTime  = checkInTime  ? new Date(checkInTime)  : null;
     const outTime = checkOutTime ? new Date(checkOutTime) : null;
-    if (inTime  && isNaN(inTime.getTime()))  return res.status(400).json({ message: 'Invalid checkInTime' });
-    if (outTime && isNaN(outTime.getTime())) return res.status(400).json({ message: 'Invalid checkOutTime' });
+
+    if (inTime  && isNaN(inTime.getTime()))
+      return res.status(400).json({ message: 'Invalid checkInTime' });
+
+    if (outTime && isNaN(outTime.getTime()))
+      return res.status(400).json({ message: 'Invalid checkOutTime' });
 
     let createdAttendance;
+
     await session.withTransaction(async () => {
-      // ✅ tenantId في الـ User.findOne + Branch.findOne
       const [user, branch] = await Promise.all([
         User.findOne({ _id: userId, tenantId: req.tenantId }).session(session),
         Branch.findOne({ _id: branchId, tenantId: req.tenantId }).session(session),
       ]);
+
       if (!user)   throw new Error('User not found');
       if (!branch) throw new Error('Branch not found');
 
-      // ✅ tenantId في الـ Attendance.create
       const docs = await Attendance.create(
-        [{ tenantId: req.tenantId, user: userId, branch: branchId, checkInTime: inTime, checkOutTime: outTime, invalidated, notes, createdByAdmin: true }],
+        [{
+          tenantId: req.tenantId,
+          user: userId,
+          branch: branchId,
+          checkInTime: inTime,
+          checkOutTime: outTime,
+          invalidated,
+          notes,
+          createdByAdmin: true
+        }],
         { session }
       );
+
       createdAttendance = docs[0];
     });
 
-    const baseDate = normalizeDay(createdAttendance.checkInTime || date);
+    // ✅ مرجع موحد
+    const referenceDate = createdAttendance.checkInTime || date;
 
-    // ✅ tenantId ممرر لـ recalculateDayForUser
-    const summary = await recalculateDayForUser(userId, req.tenantId, baseDate);
+    // ✅ اليوم حسب timezone
+    const baseDate = normalizeDay(referenceDate);
 
-    const _ref = new Date(createdAttendance.checkInTime || date);
-    const localDateStr = [_ref.getFullYear(), String(_ref.getMonth()+1).padStart(2,'0'), String(_ref.getDate()).padStart(2,'0')].join('-');
+    // ✅ مفتاح اليوم (للكاش وغيره)
+    const dayKey = baseDate.toISOString().slice(0, 10);
 
+    // ✅ إعادة الحساب
+    const summary = await recalculateDayForUser(
+      userId,
+      req.tenantId,
+      baseDate
+    );
+
+    // ✅ invalidate cache بنفس الـ dayKey
     await Promise.all([
       cache.delByPattern(cacheKeys.attSummaryPattern(String(req.user._id), req.tenantId)),
       cache.delByPattern(cacheKeys.attByUserPattern(String(userId), req.tenantId)),
-      cache.del(cacheKeys.attDayDetails(String(userId), localDateStr, req.tenantId)),
+      cache.del(cacheKeys.attDayDetails(String(userId), dayKey, req.tenantId)),
     ]);
+
     console.log('[Cache] INVALIDATED after createManualAttendance');
 
-    return res.status(201).json({ message: 'Attendance created & day recalculated', attendance: createdAttendance, summary });
+    return res.status(201).json({
+      message: 'Attendance created & day recalculated',
+      attendance: createdAttendance,
+      summary
+    });
 
   } catch (err) {
     console.error('createManualAttendance error:', err);
-    res.status(500).json({ message: 'Failed to create attendance' });
+    return res.status(500).json({ message: 'Failed to create attendance' });
+
   } finally {
     await session.endSession();
   }
 };
 
-
 /* ============================================================
    GET ADMIN DEVICES
+   Admin dashboard لكل الأجهزة لكل المستخدمين
 ============================================================ */
 exports.getAdminDevices = async (req, res) => {
   try {
-    const page   = Math.max(Number(req.query.page)  || 1,  1);
+    const page   = Math.max(Number(req.query.page)  || 1, 1);
     const limit  = Math.min(Number(req.query.limit) || 10, 50);
     const skip   = (page - 1) * limit;
+
     const status = req.query.status || 'all';
     const search = (req.query.search || '').trim();
 
-    // ✅ tenantId في الـ baseMatch
-    const baseMatch = { tenantId: req.tenantId, ...req.scopeFilter };
-    if (search) { const rx = { $regex: search, $options: 'i' }; baseMatch.$or = [{ name: rx }, { email: rx }]; }
+    const match = {
+      tenantId: req.tenantId
+    };
 
-    const computedStatus = { $cond: { if: { $not: ['$device.approved'] }, then: 'pending', else: { $cond: { if: '$device.isActive', then: 'approved', else: 'disabled' } } } };
+    // 🔍 search by user
+    if (search) {
+      const users = await User.find({
+        tenantId: req.tenantId,
+        $or: [
+          { name:  { $regex: search, $options: 'i' } },
+          { email: { $regex: search, $options: 'i' } }
+        ]
+      }).select('_id');
 
-    const afterUnwindStages = [
-      { $project: { _id: 0, userId: '$_id', userName: '$name', userEmail: '$email', device: '$registeredDevices' } },
-      { $project: { userId: 1, userName: 1, userEmail: 1, deviceId: '$device.deviceId', userAgent: '$device.userAgent', approved: '$device.approved', isActive: '$device.isActive', registeredAt: '$device.registeredAt', lastUsed: '$device.lastUsed', status: computedStatus } },
-      ...(status !== 'all' ? [{ $match: { status } }] : []),
-    ];
+      match.user = { $in: users.map(u => u._id) };
+    }
 
-    const [dataResult, statsResult] = await Promise.all([
-      User.aggregate([
-        { $match: baseMatch },
-        { $unwind: { path: '$registeredDevices', preserveNullAndEmptyArrays: false } },
-        ...afterUnwindStages,
-        { $sort: { registeredAt: -1 } },
-        { $facet: { data: [{ $skip: skip }, { $limit: limit }], totalCount: [{ $count: 'count' }] } },
-      ]),
-      User.aggregate([
-        { $match: baseMatch },
-        { $unwind: { path: '$registeredDevices', preserveNullAndEmptyArrays: false } },
-        { $addFields: { computedStatus: { $cond: { if: { $not: ['$registeredDevices.approved'] }, then: 'pending', else: { $cond: { if: '$registeredDevices.isActive', then: 'approved', else: 'disabled' } } } } } },
-        { $group: { _id: null, total: { $sum: 1 }, pending: { $sum: { $cond: [{ $eq: ['$computedStatus','pending']  },1,0] } }, approved: { $sum: { $cond: [{ $eq: ['$computedStatus','approved'] },1,0] } }, disabled: { $sum: { $cond: [{ $eq: ['$computedStatus','disabled'] },1,0] } } } },
-      ]),
+    // 🔥 status filter
+    if (status === 'pending') {
+      match.approved = false;
+    } else if (status === 'approved') {
+      match.approved = true;
+      match.isActive = true;
+    } else if (status === 'disabled') {
+      match.approved = true;
+      match.isActive = false;
+    }
+
+    const [devices, total, stats] = await Promise.all([
+
+      Device.find(match)
+        .populate('user', 'name email')
+        .sort({ registeredAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+
+      Device.countDocuments(match),
+
+      Device.aggregate([
+        { $match: { tenantId: req.tenantId } },
+        {
+          $group: {
+            _id: null,
+            total:    { $sum: 1 },
+            pending:  { $sum: { $cond: [{ $eq: ['$approved', false] }, 1, 0] } },
+            approved: { $sum: { $cond: [{ $and: ['$approved', '$isActive'] }, 1, 0] } },
+            disabled: { $sum: { $cond: [{ $and: ['$approved', { $eq: ['$isActive', false] }] }, 1, 0] } }
+          }
+        }
+      ])
     ]);
 
-    const devices = dataResult[0]?.data                   || [];
-    const total   = dataResult[0]?.totalCount?.[0]?.count || 0;
-    const stats   = statsResult[0] ? { total: statsResult[0].total, pending: statsResult[0].pending, approved: statsResult[0].approved, disabled: statsResult[0].disabled } : { total: 0, pending: 0, approved: 0, disabled: 0 };
-
-    res.json({ data: devices, pagination: { total, page, limit, pages: Math.ceil(total/limit) }, stats });
+    res.json({
+      data: devices,
+      pagination: {
+        total,
+        page,
+        limit,
+        pages: Math.ceil(total / limit)
+      },
+      stats: stats[0] || { total: 0, pending: 0, approved: 0, disabled: 0 }
+    });
 
   } catch (err) {
     console.error('getAdminDevices error:', err);

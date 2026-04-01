@@ -4506,6 +4506,7 @@
 const mongoose               = require('mongoose');
 const Attendance             = require('../models/Attendance');
 const User                   = require('../models/User');
+const UserLeaveYear = require('../models/UserLeaveYear');
 const Branch                 = require('../models/Branch');
 const { getEffectiveAttendancePolicy, clearPolicyCache } = require('../helpers/getEffectiveAttendancePolicy');
 const Leave                  = require('../models/leave.model');
@@ -4565,7 +4566,14 @@ module.exports = async function recalculateDayForUser(userId, tenantId, date, se
   if (dayStart > today) return { skipped: true, reason: 'future_day' };
 
   // ✅ tenantId في كل الـ parallel queries
-  const tenantFilter = tenantId ? { tenantId } : {};
+
+  if (!tenantId) {
+  throw new Error('tenantId is required');
+}
+
+const tenantFilter = { tenantId };
+
+  // const tenantFilter = tenantId ? { tenantId } : {};
 
   const [user, approvedLeave, existingSummary] = await Promise.all([
     // ✅ tenantId في الـ User query
@@ -4713,29 +4721,30 @@ module.exports = async function recalculateDayForUser(userId, tenantId, date, se
     userId, role: user.role, branchId: effectiveBranchId, date: dayStart,
   });
 
-  const hasRemotePermission = user.remotePermissions?.some(p => {
-    if (p.revoked) return false;
-    const pDate      = normalizeDay(p.date).getTime();
-    const branchMatch = !p.branchId || !effectiveBranchId || p.branchId.toString() === effectiveBranchId.toString();
-    return pDate === dayStart.getTime() && branchMatch;
-  });
+const hasRemotePermission = user.remotePermissions?.some(p => {
+  if (p.revoked) return false;
+  const pDate      = normalizeDay(p.date).getTime();
+  const branchMatch = !p.branchId || !effectiveBranchId || p.branchId.toString() === effectiveBranchId.toString();
+  return pDate === dayStart.getTime() && branchMatch;
+});
 
-  // Final decision
-  if (!isInsideEmployment) {
-    decisionType = 'NO_DATA'; finalDayStatus = 'no_data'; effectiveWorkingDay = false;
-  } else if (holiday) {
-    decisionType = 'NON_WORKING_DAY'; finalDayStatus = 'holiday'; effectiveWorkingDay = false;
-  } else if (!isWorkingDay) {
-    decisionType = 'NON_WORKING_DAY'; finalDayStatus = 'non_working_day'; effectiveWorkingDay = false;
-  } else if (approvedLeave) {
-    decisionType     = approvedLeave.leaveType === 'unpaid' ? 'LEAVE_UNPAID' : 'LEAVE_PAID';
-    finalDayStatus   = approvedLeave.leaveType === 'unpaid' ? 'leave_unpaid' : 'leave_paid';
-    effectiveWorkingDay = false;
-  } else if (validWorkingRecords.length === 0) {
-    decisionType = 'ABSENT_NO_PERMISSION'; finalDayStatus = 'absent'; effectiveWorkingDay = true;
-  } else {
-    decisionType = 'WORKING_DAY'; finalDayStatus = 'working'; effectiveWorkingDay = true;
-  }
+// Final decision
+if (!isInsideEmployment) {
+  decisionType = 'NO_DATA'; finalDayStatus = 'no_data'; effectiveWorkingDay = false;
+} else if (holiday) {
+  decisionType = 'NON_WORKING_DAY'; finalDayStatus = 'holiday'; effectiveWorkingDay = false;
+} else if (!isWorkingDay) {
+  decisionType = 'NON_WORKING_DAY'; finalDayStatus = 'non_working_day'; effectiveWorkingDay = false;
+} else if (approvedLeave) {
+  // ✅ وصلنا هنا = confirmed يوم عمل فعلي (مش holiday ومش weekly off)
+  decisionType     = approvedLeave.leaveType === 'unpaid' ? 'LEAVE_UNPAID' : 'LEAVE_PAID';
+  finalDayStatus   = approvedLeave.leaveType === 'unpaid' ? 'leave_unpaid' : 'leave_paid';
+  effectiveWorkingDay = false;
+} else if (validWorkingRecords.length === 0) {
+  decisionType = 'ABSENT_NO_PERMISSION'; finalDayStatus = 'absent'; effectiveWorkingDay = true;
+} else {
+  decisionType = 'WORKING_DAY'; finalDayStatus = 'working'; effectiveWorkingDay = true;
+}
 
   const workMode = validWorkingRecords.some(r => r.workMode === 'REMOTE') ? 'REMOTE' : 'ONSITE';
 
@@ -4877,8 +4886,11 @@ module.exports = async function recalculateDayForUser(userId, tenantId, date, se
   // ✅ tenantId ممرر لـ getEffectiveOvertimePolicy
   const overtimePolicy = await getEffectiveOvertimePolicy({ tenantId, userId, role: user.role, departmentId: user.department || null, branchId: effectiveBranchId, date: dayStart });
 
+
+
+      const overtimeEntries = [];
+
   if (overtimePolicy) {
-    const overtimeEntries = [];
 
     const bsRule = overtimePolicy.rules?.beforeShift;
     if (bsRule?.enabled && decisionType === 'WORKING_DAY' && earlyArrivalMinutes >= (bsRule.minMinutes || 0)) {
@@ -4921,8 +4933,28 @@ module.exports = async function recalculateDayForUser(userId, tenantId, date, se
       }], { session });
     }
 
-    console.log('🟠 OVERTIME ENTRIES SAVED', { date: dayStart.toISOString().slice(0, 10), count: overtimeEntries.length });
+
+
   }
+
+let dayOvertimeEntries = await OvertimeEntry.find({
+  user: userId,
+  date: dayStart,
+  status: 'approved',
+  ...tenantFilter
+}).lean();
+
+let bonusEntries = [];
+let overtimeOnlyEntries = [];
+
+for (const e of dayOvertimeEntries) {
+  if (e.type === 'EXCEPTIONAL') {
+    bonusEntries.push(e);
+  } else {
+    overtimeOnlyEntries.push(e);
+  }
+}
+
 
   const hasAnyInvalidRecord = dayAttendances.some(r => r.invalidated === true);
   const nonWorkingReason    = decisionType === 'NON_WORKING_DAY' ? (holiday ? 'HOLIDAY' : 'WEEKLY_OFF') : null;
@@ -4931,6 +4963,7 @@ module.exports = async function recalculateDayForUser(userId, tenantId, date, se
   const calculatedData = {
     ...tenantFilter,
     user:          userId,
+    year: dayStart.getFullYear(),
     branch:        firstValid?.branch || user.branch || null,
     decisionType, workMode, nonWorkingReason, branchesVisited,
     date:          dayStart, isWorkingDay, isHoliday: !!holiday,
@@ -4940,6 +4973,18 @@ module.exports = async function recalculateDayForUser(userId, tenantId, date, se
     workingRecordsCount: validWorkingRecords.length,
     attendancePolicySnapshot: { grace: { ...attendancePolicy.grace }, rates: { ...attendancePolicy.rates }, absence: { ...attendancePolicy.absence }, version: attendancePolicy.version || 1, policyId: attendancePolicy.policyId, scope: attendancePolicy.scope, scopeId: attendancePolicy.scopeId || null, role: attendancePolicy.role || null, capturedAt: new Date() },
     absenceSnapshot,
+overtime: {
+  total: overtimeOnlyEntries.reduce((sum, e) => sum + (e.amount || 0), 0),
+  entries: overtimeOnlyEntries
+},
+
+bonus: {
+  total: bonusEntries.reduce((sum, e) => sum + (e.amount || 0), 0),
+  entries: bonusEntries
+},
+hasOvertime: overtimeOnlyEntries.length > 0,
+hasBonus: bonusEntries.length > 0,
+
     totalLateMinutes, totalEarlyLeaveMinutes, totalTransitDeductionMinutes,
     earlyArrivalMinutes, lateDepartureMinutes, allInvalid,
     hasInvalidRecords: hasAnyInvalidRecord,
@@ -4959,6 +5004,36 @@ module.exports = async function recalculateDayForUser(userId, tenantId, date, se
     { $set: calculatedData },
     { upsert: true, session }
   );
+
+
+
+
+// absentCount and unpaidLeaveCount
+
+const year = dayStart.getFullYear();
+
+const [absentCount, unpaidLeaveCount] = await Promise.all([
+  DailyAttendanceSummary.countDocuments({
+    ...tenantFilter,
+    user:         userId,
+    year,
+    decisionType: 'ABSENT_NO_PERMISSION',
+  }),
+  DailyAttendanceSummary.countDocuments({
+    ...tenantFilter,
+    user:         userId,
+    year,
+    decisionType: 'LEAVE_UNPAID',
+  }),
+]);
+
+await UserLeaveYear.updateOne(
+  { ...tenantFilter, user: userId, year },
+  { $set: { 'unpaid.absentDays': absentCount, 'unpaid.unpaidLeaveDays': unpaidLeaveCount, lastCalculatedAt: new Date() } }
+);
+console.log('🔴 COUNTS', { absentCount, unpaidLeaveCount, year, userId: userId.toString(), tenantId: tenantId?.toString() });
+
+
 
   console.log('🟣 POLICY', { date: dayStart.toISOString().slice(0, 10), rates: attendancePolicy.rates, grace: attendancePolicy.grace });
 

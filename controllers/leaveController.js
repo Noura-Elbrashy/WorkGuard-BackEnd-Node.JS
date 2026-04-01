@@ -1846,6 +1846,9 @@ const Branch                 = require('../models/Branch');
 const UserLeaveYear          = require('../models/UserLeaveYear');
 const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
 const Log                    = require('../models/Log');
+const PayrollRun = require('../models/PayrollRun');
+
+const isPayrollLocked = require('../helpers/isPayrollLocked');
 
 const getResponsibleAdmins    = require('../helpers/getResponsibleAdmins');
 const scopeGuard              = require('../security/scopeGuard');
@@ -2114,6 +2117,44 @@ exports.getEffectiveLeavePolicyForUser = async (req, res) => {
 /* ============================================================
    GET USER LEAVE YEAR
    ============================================================ */
+// exports.getUserLeaveYear = async (req, res) => {
+//   try {
+//     const { userId } = req.params;
+//     const isAdmin    = req.user.role === 'admin';
+//     const isOwner    = String(req.user._id) === String(userId);
+
+//     if (!isAdmin && !isOwner) return res.status(403).json({ message: 'Forbidden' });
+
+//     if (isAdmin) {
+//       const allowed = await scopeGuard.canAccessUser(req.user, userId);
+//       if (!allowed) return res.status(403).json({ message: 'User outside your scope' });
+//     }
+
+//     const year = Number(req.query.year) || new Date().getFullYear();
+//     if (!userId) return res.status(400).json({ message: 'userId is required' });
+
+//     // ✅ tenantId في الـ findOne
+//     const record = await UserLeaveYear.findOne({ tenantId: req.tenantId, user: userId, year }).lean();
+
+//     if (!record) return res.json({ userId, year, exists: false, message: 'No leave year record found' });
+
+//     return res.json({
+//       userId, year, exists: true,
+//       annual:  { total: record.annual.total,  usedPaid: record.annual.usedPaid,  remaining: Math.max(0, record.annual.total - record.annual.usedPaid) },
+//       sick:    { total: record.sick.total,    usedPaid: record.sick.usedPaid,    remaining: Math.max(0, record.sick.total - record.sick.usedPaid) },
+//       unpaid:  record.unpaid,
+//             adjustmentHistory: record.adjustmentHistory || [], 
+//       meta:    { generatedFrom: record.generatedFrom, effectiveFrom: record.effectiveFrom, effectiveTo: record.effectiveTo, lastCalculatedAt: record.lastCalculatedAt },
+//     });
+
+//   } catch (err) {
+//     console.error('getUserLeaveYear error:', err);
+//     return res.status(500).json({ message: 'Failed to load leave year' });
+//   }
+// };
+
+
+
 exports.getUserLeaveYear = async (req, res) => {
   try {
     const { userId } = req.params;
@@ -2127,20 +2168,47 @@ exports.getUserLeaveYear = async (req, res) => {
       if (!allowed) return res.status(403).json({ message: 'User outside your scope' });
     }
 
-    const year = Number(req.query.year) || new Date().getFullYear();
+    const year     = Number(req.query.year)  || new Date().getFullYear();
+    const page     = Math.max(Number(req.query.historyPage)  || 1, 1);
+    const limit    = Math.min(Number(req.query.historyLimit) || 5, 20);
+
     if (!userId) return res.status(400).json({ message: 'userId is required' });
 
-    // ✅ tenantId في الـ findOne
-    const record = await UserLeaveYear.findOne({ tenantId: req.tenantId, user: userId, year }).lean();
+    const record = await UserLeaveYear.findOne({ 
+      tenantId: req.tenantId, 
+      user: userId, 
+      year 
+    }).lean();
 
-    if (!record) return res.json({ userId, year, exists: false, message: 'No leave year record found' });
+    if (!record) return res.json({ 
+      userId, year, exists: false, 
+      message: 'No leave year record found' 
+    });
+
+    // ✅ Pagination على الـ array
+    const allHistory  = [...(record.adjustmentHistory || [])].reverse(); // آخر تعديل أول
+    const total       = allHistory.length;
+    const pages       = Math.ceil(total / limit);
+    const history     = allHistory.slice((page - 1) * limit, page * limit);
 
     return res.json({
       userId, year, exists: true,
-      annual:  { total: record.annual.total,  usedPaid: record.annual.usedPaid,  remaining: Math.max(0, record.annual.total - record.annual.usedPaid) },
-      sick:    { total: record.sick.total,    usedPaid: record.sick.usedPaid,    remaining: Math.max(0, record.sick.total - record.sick.usedPaid) },
+      annual:  { total: record.annual.total,  usedPaid: record.annual.usedPaid,  remaining: Math.max(0, record.annual.total  - record.annual.usedPaid) },
+      sick:    { total: record.sick.total,    usedPaid: record.sick.usedPaid,    remaining: Math.max(0, record.sick.total    - record.sick.usedPaid) },
       unpaid:  record.unpaid,
-      meta:    { generatedFrom: record.generatedFrom, effectiveFrom: record.effectiveFrom, effectiveTo: record.effectiveTo, lastCalculatedAt: record.lastCalculatedAt },
+      adjustmentHistory: {
+        data:  history,
+        page,
+        pages,
+        total,
+        limit
+      },
+      meta: { 
+        generatedFrom:    record.generatedFrom, 
+        effectiveFrom:    record.effectiveFrom, 
+        effectiveTo:      record.effectiveTo, 
+        lastCalculatedAt: record.lastCalculatedAt 
+      },
     });
 
   } catch (err) {
@@ -2149,21 +2217,27 @@ exports.getUserLeaveYear = async (req, res) => {
   }
 };
 
-
 /* ============================================================
    GET LEAVES
    ============================================================ */
+
 exports.getLeaves = async (req, res) => {
   try {
     const { userId, status, year, page = 1, limit = 20 } = req.query;
 
+    //  const forceOwn = req.query.forceOwn === 'true';
+
+const forceOwn = req.forceOwnLeaves === true;
+
     const pageNum  = Math.max(Number(page), 1);
     const limitNum = Math.min(Number(limit), 50);
 
-    // ✅ tenantId أول حاجة دايماً
     const query = { tenantId: req.tenantId };
 
-    if (req.user.role !== 'admin') {
+  if (forceOwn) {
+      // ✅ /my route — دايماً إجازات المستخدم نفسه بغض النظر عن الـ role
+      query.user = req.user._id;
+    } else if (req.user.role !== 'admin') {
       query.user = req.user._id;
     } else {
       if (req.user.adminScope?.type === 'GLOBAL') {
@@ -2171,9 +2245,26 @@ exports.getLeaves = async (req, res) => {
       }
       if (req.user.adminScope?.type === 'BRANCH') {
         query.branch = { $in: req.user.adminScope.branches };
+        if (userId) query.user = userId;
       }
     }
 
+
+
+    // if (req.user.role !== 'admin') {
+    //   query.user = req.user._id;
+    // } else {
+    //   if (req.user.adminScope?.type === 'GLOBAL') {
+    //     if (userId) query.user = userId;
+    //   }
+    //   if (req.user.adminScope?.type === 'BRANCH') {
+    //     query.branch = { $in: req.user.adminScope.branches };
+    //     if (userId) query.user = userId; // ✅
+    //   }
+    // }
+console.log('forceOwn:', req.query.forceOwn, forceOwn);
+console.log('userId from query:', req.query.userId);
+console.log('user role:', req.user.role);
     if (year) {
       const y = Number(year);
       query.startDate = { $lte: new Date(y, 11, 31, 23, 59, 59) };
@@ -2191,13 +2282,68 @@ exports.getLeaves = async (req, res) => {
       Leave.countDocuments(query),
     ]);
 
-    return res.json({ leaves, pagination: { total, page: pageNum, pages: Math.ceil(total / limitNum) } });
+    return res.json({ 
+      leaves, 
+      pagination: { 
+        total, 
+        page: pageNum, 
+        pages: Math.ceil(total / limitNum) 
+      } 
+    });
 
   } catch (err) {
     console.error('getLeaves error:', err);
     return res.status(500).json({ message: 'Failed to fetch leaves' });
   }
 };
+
+
+
+// exports.getLeaves = async (req, res) => {
+//   try {
+//     const { userId, status, year, page = 1, limit = 20 } = req.query;
+
+//     const pageNum  = Math.max(Number(page), 1);
+//     const limitNum = Math.min(Number(limit), 50);
+
+//     // ✅ tenantId أول حاجة دايماً
+//     const query = { tenantId: req.tenantId };
+
+//     if (req.user.role !== 'admin') {
+//       query.user = req.user._id;
+//     } else {
+//       if (req.user.adminScope?.type === 'GLOBAL') {
+//         if (userId) query.user = userId;
+//       }
+//       if (req.user.adminScope?.type === 'BRANCH') {
+//         query.branch = { $in: req.user.adminScope.branches };
+//       }
+//     }
+
+//     if (year) {
+//       const y = Number(year);
+//       query.startDate = { $lte: new Date(y, 11, 31, 23, 59, 59) };
+//       query.endDate   = { $gte: new Date(y, 0, 1) };
+//     }
+//     if (status) query.status = status;
+
+//     const [leaves, total] = await Promise.all([
+//       Leave.find(query)
+//         .populate('user decidedBy', 'name email')
+//         .sort({ createdAt: -1 })
+//         .skip((pageNum - 1) * limitNum)
+//         .limit(limitNum)
+//         .lean(),
+//       Leave.countDocuments(query),
+//     ]);
+
+//     return res.json({ leaves, pagination: { total, page: pageNum, pages: Math.ceil(total / limitNum) } });
+
+//   } catch (err) {
+//     console.error('getLeaves error:', err);
+//     return res.status(500).json({ message: 'Failed to fetch leaves' });
+//   }
+// };
 
 
 /* ============================================================
@@ -2267,21 +2413,113 @@ exports.getLeaveAvailability = async (req, res) => {
 /* ============================================================
    GET LEAVE BREAKDOWN
    ============================================================ */
+// exports.getLeaveBreakdown = async (req, res) => {
+//   try {
+//     const leaveId = req.params.id;
+//     if (!leaveId) return res.status(400).json({ message: 'leave id required' });
+
+//     // ✅ tenantId في الـ findOne
+//     const leave = await Leave.findOne({ _id: leaveId, tenantId: req.tenantId }).lean();
+//     if (!leave) return res.status(404).json({ message: 'Leave not found' });
+
+//     // ✅ tenantId في الـ User.findOne
+//     const user = await User.findOne({ _id: leave.user, tenantId: req.tenantId })
+//       .select('name email').lean();
+//     if (!user) return res.status(404).json({ message: 'User not found' });
+
+//     const isoDateFn = (d) => { const x = new Date(d); x.setHours(0,0,0,0); return x.toISOString().slice(0,10); };
+
+//     const start = new Date(leave.startDate); start.setHours(0,0,0,0);
+//     const end   = new Date(leave.endDate);   end.setHours(0,0,0,0);
+
+//     const days = [];
+//     for (let dt = new Date(start); dt.getTime() <= end.getTime(); dt.setDate(dt.getDate() + 1)) {
+//       const dayStart = new Date(dt); dayStart.setHours(0,0,0,0);
+//       days.push({ date: new Date(dayStart), iso: isoDateFn(dayStart) });
+//     }
+
+//     const rangeStart = new Date(start);
+//     const rangeEnd   = new Date(end); rangeEnd.setHours(23,59,59,999);
+
+//     // ✅ tenantId في Attendance.find
+//     const attendances = await Attendance.find({
+//       tenantId: req.tenantId,
+//       user:     leave.user,
+//       checkInTime: { $gte: rangeStart, $lte: rangeEnd },
+//       $or: [{ invalidated: { $exists: false } }, { invalidated: false }],
+//     }).lean();
+
+//     const attByIso = Object.create(null);
+//     for (const a of attendances) {
+//       const d = new Date(a.checkInTime); d.setHours(0,0,0,0);
+//       const iso = d.toISOString().slice(0,10);
+//       if (!attByIso[iso]) attByIso[iso] = [];
+//       attByIso[iso].push({ _id: a._id, checkInTime: a.checkInTime, checkOutTime: a.checkOutTime, dayStatus: a.dayStatus, lateMinutes: a.lateMinutes || 0, earlyLeaveMinutes: a.earlyLeaveMinutes || 0, notes: a.notes || '' });
+//     }
+
+//     const meta          = leave.metadata || {};
+//     const paidDatesSet  = new Set(Array.isArray(meta.paidDates)   ? meta.paidDates.map(String)   : []);
+//     const unpaidDatesSet= new Set(Array.isArray(meta.unpaidDates) ? meta.unpaidDates.map(String) : []);
+
+//     // ✅ tenantId في getHolidaysMap
+//     const holidays = await getHolidaysMap({ startDate: leave.startDate, endDate: leave.endDate, branchId: leave.branch, tenantId: req.tenantId });
+
+//     const breakdown = days.map(d => {
+//       const iso      = d.iso;
+//       const holiday  = holidays.get(iso) || null;
+//       const att      = attByIso[iso] || [];
+
+//       let appliedStatus;
+//       if (holiday)                    appliedStatus = APPLIED_STATUS.HOLIDAY;
+//       else if (leave.status === 'approved') {
+//         if (paidDatesSet.has(iso))    appliedStatus = APPLIED_STATUS.LEAVE_PAID;
+//         else if (unpaidDatesSet.has(iso)) appliedStatus = APPLIED_STATUS.LEAVE_UNPAID;
+//         else                          appliedStatus = APPLIED_STATUS.UNASSIGNED;
+//       } else if (leave.status === 'pending') appliedStatus = APPLIED_STATUS.PENDING;
+//       else                            appliedStatus = APPLIED_STATUS.UNASSIGNED;
+
+//       const isLeaveDay = [APPLIED_STATUS.LEAVE_PAID, APPLIED_STATUS.LEAVE_UNPAID].includes(appliedStatus);
+
+//       return {
+//         date: iso,
+//         weekday: d.date.toLocaleString('en-US', { weekday: 'long' }),
+//         hasAttendance: att.length > 0, attendanceCount: att.length, attendances: att,
+//         appliedStatus, leaveApplied: isLeaveDay, deductionActive: isLeaveDay,
+//         holiday: holiday ? { name: holiday.name, scope: holiday.scope } : null,
+//       };
+//     });
+
+//     return res.json({
+//       leave:    { _id: leave._id, leaveType: leave.leaveType, startDate: leave.startDate, endDate: leave.endDate, totalDays: leave.totalDays, status: leave.status, metadata: leave.metadata || {} },
+//       user:     { _id: user._id, name: user.name, email: user.email },
+//       breakdown,
+//     });
+
+//   } catch (err) {
+//     console.error('getLeaveBreakdown error:', err);
+//     return res.status(500).json({ message: 'Failed to get breakdown' });
+//   }
+// };
+
 exports.getLeaveBreakdown = async (req, res) => {
   try {
     const leaveId = req.params.id;
     if (!leaveId) return res.status(400).json({ message: 'leave id required' });
 
-    // ✅ tenantId في الـ findOne
-    const leave = await Leave.findOne({ _id: leaveId, tenantId: req.tenantId }).lean();
+    const leave = await Leave.findOne({ _id: leaveId, tenantId: req.tenantId })
+      .populate('decidedBy', 'name email')
+      .lean();
     if (!leave) return res.status(404).json({ message: 'Leave not found' });
 
-    // ✅ tenantId في الـ User.findOne
+    // ✅ أضف departments
     const user = await User.findOne({ _id: leave.user, tenantId: req.tenantId })
-      .select('name email').lean();
+      .select('name email departments')
+      .populate('departments', 'name')
+      .lean();
     if (!user) return res.status(404).json({ message: 'User not found' });
 
-    const isoDateFn = (d) => { const x = new Date(d); x.setHours(0,0,0,0); return x.toISOString().slice(0,10); };
+    const branch = await Branch.findOne({ _id: leave.branch, tenantId: req.tenantId })
+      .select('name').lean();
 
     const start = new Date(leave.startDate); start.setHours(0,0,0,0);
     const end   = new Date(leave.endDate);   end.setHours(0,0,0,0);
@@ -2289,63 +2527,133 @@ exports.getLeaveBreakdown = async (req, res) => {
     const days = [];
     for (let dt = new Date(start); dt.getTime() <= end.getTime(); dt.setDate(dt.getDate() + 1)) {
       const dayStart = new Date(dt); dayStart.setHours(0,0,0,0);
-      days.push({ date: new Date(dayStart), iso: isoDateFn(dayStart) });
+      days.push({ date: new Date(dayStart), iso: isoDate(dayStart) });
     }
 
     const rangeStart = new Date(start);
     const rangeEnd   = new Date(end); rangeEnd.setHours(23,59,59,999);
 
-    // ✅ tenantId في Attendance.find
-    const attendances = await Attendance.find({
+    const dailySummaries = await DailyAttendanceSummary.find({
       tenantId: req.tenantId,
       user:     leave.user,
+      date:     { $gte: rangeStart, $lte: rangeEnd }
+    }).lean();
+
+    const dailyByIso = Object.create(null);
+    for (const s of dailySummaries) {
+      dailyByIso[isoDate(s.date)] = s;
+    }
+
+    const attendances = await Attendance.find({
+      tenantId:    req.tenantId,
+      user:        leave.user,
       checkInTime: { $gte: rangeStart, $lte: rangeEnd },
       $or: [{ invalidated: { $exists: false } }, { invalidated: false }],
     }).lean();
 
     const attByIso = Object.create(null);
     for (const a of attendances) {
-      const d = new Date(a.checkInTime); d.setHours(0,0,0,0);
-      const iso = d.toISOString().slice(0,10);
+      const iso = isoDate(new Date(a.checkInTime));
       if (!attByIso[iso]) attByIso[iso] = [];
-      attByIso[iso].push({ _id: a._id, checkInTime: a.checkInTime, checkOutTime: a.checkOutTime, dayStatus: a.dayStatus, lateMinutes: a.lateMinutes || 0, earlyLeaveMinutes: a.earlyLeaveMinutes || 0, notes: a.notes || '' });
+      attByIso[iso].push({
+        _id:               a._id,
+        checkInTime:       a.checkInTime,
+        checkOutTime:      a.checkOutTime,
+        lateMinutes:       a.lateMinutes       || 0,
+        earlyLeaveMinutes: a.earlyLeaveMinutes || 0,
+      });
     }
 
-    const meta          = leave.metadata || {};
-    const paidDatesSet  = new Set(Array.isArray(meta.paidDates)   ? meta.paidDates.map(String)   : []);
-    const unpaidDatesSet= new Set(Array.isArray(meta.unpaidDates) ? meta.unpaidDates.map(String) : []);
+    const meta           = leave.metadata || {};
+    const paidDatesSet   = new Set(Array.isArray(meta.paidDates)   ? meta.paidDates   : []);
+    const unpaidDatesSet = new Set(Array.isArray(meta.unpaidDates) ? meta.unpaidDates : []);
 
-    // ✅ tenantId في getHolidaysMap
-    const holidays = await getHolidaysMap({ startDate: leave.startDate, endDate: leave.endDate, branchId: leave.branch, tenantId: req.tenantId });
+    const holidays = await getHolidaysMap({
+      startDate: leave.startDate,
+      endDate:   leave.endDate,
+      branchId:  leave.branch,
+      tenantId:  req.tenantId
+    });
 
     const breakdown = days.map(d => {
-      const iso      = d.iso;
-      const holiday  = holidays.get(iso) || null;
-      const att      = attByIso[iso] || [];
+      const iso     = d.iso;
+      const holiday = holidays.get(iso) || null;
+      const att     = attByIso[iso]     || [];
+      const daily   = dailyByIso[iso]   || null;
 
       let appliedStatus;
-      if (holiday)                    appliedStatus = APPLIED_STATUS.HOLIDAY;
-      else if (leave.status === 'approved') {
-        if (paidDatesSet.has(iso))    appliedStatus = APPLIED_STATUS.LEAVE_PAID;
-        else if (unpaidDatesSet.has(iso)) appliedStatus = APPLIED_STATUS.LEAVE_UNPAID;
-        else                          appliedStatus = APPLIED_STATUS.UNASSIGNED;
-      } else if (leave.status === 'pending') appliedStatus = APPLIED_STATUS.PENDING;
-      else                            appliedStatus = APPLIED_STATUS.UNASSIGNED;
+      if (holiday) {
+        appliedStatus = 'HOLIDAY';
+      } else if (daily?.nonWorkingReason === 'WEEKLY_OFF') {
+        appliedStatus = 'WEEKLY_OFF';
+      } else if (daily?.decisionType === 'LEAVE_PAID') {
+        appliedStatus = APPLIED_STATUS.LEAVE_PAID;
+      } else if (daily?.decisionType === 'LEAVE_UNPAID') {
+        appliedStatus = APPLIED_STATUS.LEAVE_UNPAID;
+      } else if (leave.status === 'pending') {
+        appliedStatus = APPLIED_STATUS.PENDING;
+      } else if (paidDatesSet.has(iso)) {
+        appliedStatus = APPLIED_STATUS.LEAVE_PAID;
+      } else if (unpaidDatesSet.has(iso)) {
+        appliedStatus = APPLIED_STATUS.LEAVE_UNPAID;
+      } else {
+        appliedStatus = APPLIED_STATUS.UNASSIGNED;
+      }
 
-      const isLeaveDay = [APPLIED_STATUS.LEAVE_PAID, APPLIED_STATUS.LEAVE_UNPAID].includes(appliedStatus);
+      const isLeaveDay = [
+        APPLIED_STATUS.LEAVE_PAID,
+        APPLIED_STATUS.LEAVE_UNPAID
+      ].includes(appliedStatus);
 
       return {
-        date: iso,
-        weekday: d.date.toLocaleString('en-US', { weekday: 'long' }),
-        hasAttendance: att.length > 0, attendanceCount: att.length, attendances: att,
-        appliedStatus, leaveApplied: isLeaveDay, deductionActive: isLeaveDay,
-        holiday: holiday ? { name: holiday.name, scope: holiday.scope } : null,
+        date:             iso,
+        weekday:          d.date.toLocaleString('en-US', { weekday: 'long' }),
+        appliedStatus,
+        isLeaveDay,
+        isPaid:           appliedStatus === APPLIED_STATUS.LEAVE_PAID,
+        isUnpaid:         appliedStatus === APPLIED_STATUS.LEAVE_UNPAID,
+        hasAttendance:    att.length > 0,
+        attendanceCount:  att.length,
+        attendances:      att,
+        holiday:          holiday ? { name: holiday.name, scope: holiday.scope } : null,
+        isWeeklyOff:      daily?.nonWorkingReason === 'WEEKLY_OFF',
+        dayStatus:        daily?.dayStatus    || null,
+        decisionType:     daily?.decisionType || null,
+        adminOverride:    daily?.adminOverride || null,
       };
     });
 
     return res.json({
-      leave:    { _id: leave._id, leaveType: leave.leaveType, startDate: leave.startDate, endDate: leave.endDate, totalDays: leave.totalDays, status: leave.status, metadata: leave.metadata || {} },
-      user:     { _id: user._id, name: user.name, email: user.email },
+      leave: {
+        _id:             leave._id,
+        leaveType:       leave.leaveType,
+        startDate:       isoDate(leave.startDate),
+        endDate:         isoDate(leave.endDate),
+        totalDays:       leave.totalDays,
+        status:          leave.status,
+        reason:          leave.reason || null,
+        isPaid:          leave.isPaid,
+        leaveYear:       leave.leaveYear,
+        rejectionReason: leave.rejectionReason || null,
+        decidedBy:       leave.decidedBy
+          ? { name: leave.decidedBy.name, email: leave.decidedBy.email }
+          : null,
+        decidedAt: leave.decidedAt || null,
+        metadata: {
+          paidDays:   meta.paidDays   || 0,
+          unpaidDays: meta.unpaidDays || 0,
+          branchName: meta.branchName || branch?.name || '—',
+        }
+      },
+      user: {
+        _id:         user._id,
+        name:        user.name,
+        email:       user.email,
+         departments: (user.departments || []).map(d => 
+    typeof d === 'object' ? d.name : d  
+  ).filter(Boolean)
+      },
+      branch:    { _id: branch?._id, name: branch?.name || '—' },
       breakdown,
     });
 
@@ -2354,8 +2662,6 @@ exports.getLeaveBreakdown = async (req, res) => {
     return res.status(500).json({ message: 'Failed to get breakdown' });
   }
 };
-
-
 /* ============================================================
    APPROVE LEAVE
    ============================================================ */
@@ -2390,10 +2696,36 @@ exports.approveLeave = async (req, res) => {
     leave.metadata = { ...(leave.metadata || {}), settingsSnapshot: settings };
 
     const allDays = iterateDatesInclusive(new Date(leave.startDate), new Date(leave.endDate));
+// شيك لو أي يوم payroll locked
+// بعد حساب allDays وقبل الـ save
+const lockedDays = [];
+for (const d of allDays) {
+  const locked = await isPayrollLocked(user._id, d, req.tenantId);
+  if (locked) lockedDays.push(isoDate(d));
+}
 
+// لو فيه locked days — شيك على الـ force flag
+if (lockedDays.length > 0 && !req.body.forceApprove) {
+  await session.abortTransaction();
+  session.endSession();
+  return res.status(409).json({
+    requiresConfirmation: true,
+    lockedDays,
+    message: `${lockedDays.length} day(s) have locked payroll. Approve anyway?`
+  });
+}
     // ✅ tenantId في getHolidaysMap
     const holidays = await getHolidaysMap({ startDate: leave.startDate, endDate: leave.endDate, branchId, tenantId: req.tenantId });
-    const daysToApply = allDays.filter(d => !holidays.has(isoDate(d)));
+    // const daysToApply = allDays.filter(d => !holidays.has(isoDate(d)));
+
+    const daysToApply = allDays.filter(d => {
+  const iso = isoDate(d);
+  if (holidays.has(iso)) return false;
+  const weekday = d.toLocaleString('en-US', { weekday: 'long' });
+  if (Array.isArray(user.workingDaysNames) && !user.workingDaysNames.includes(weekday)) return false;
+  return true;
+});
+
 
     // ✅ tenantId في UserLeaveYear.findOne
     const yearDoc =
@@ -2427,7 +2759,12 @@ exports.approveLeave = async (req, res) => {
     yearDoc.lastCalculatedAt = new Date();
     await yearDoc.save({ session });
 
-    const paidDates = [], unpaidDates = [];
+    // const paidDates = [],
+    //  unpaidDates = [];
+
+const paidDates   = daysToApply.slice(0, paidDays).map(d => isoDate(d));
+const unpaidDates = daysToApply.slice(paidDays).map(d => isoDate(d));
+
     leave.metadata.effectiveDates = daysToApply.map(d => isoDate(d));
 
     leave.status      = 'approved';
@@ -2454,10 +2791,17 @@ exports.approveLeave = async (req, res) => {
     session.endSession();
 
     // ✅ tenantId في recalculateDayForUser
-    for (const d of allDays) {
-      await recalculateDayForUser(user._id, req.tenantId, d).catch(() => {});
-    }
+    // for (const d of allDays) {
+    //   await recalculateDayForUser(user._id, req.tenantId, d).catch(() => {});
+    // }
 
+
+// ✅ الصح — تجاهل الأيام المقفولة
+for (const d of allDays) {
+  const iso = isoDate(d);
+  if (lockedDays.includes(iso)) continue;
+  await recalculateDayForUser(user._id, req.tenantId, d).catch(() => {});
+}
     try {
       await sendAlert(user.email, 'Leave Request Approved',
         `<h3>Leave Request Approved</h3>
@@ -2554,6 +2898,132 @@ exports.rejectLeave = async (req, res) => {
 /* ============================================================
    CANCEL LEAVE
    ============================================================ */
+// exports.cancelLeave = async (req, res) => {
+//   const session = await mongoose.startSession();
+//   session.startTransaction();
+
+//   try {
+//     const leaveId = req.params.id;
+//     const actorId = req.user._id;
+//     const isAdmin = req.user.role === 'admin';
+
+//     // ✅ tenantId في الـ Leave.findOne
+//     const leave = await Leave.findOne({ _id: leaveId, tenantId: req.tenantId }).session(session);
+//     if (!leave) throw new Error('Leave not found');
+
+//     assertCanManageLeave(req, leave);
+
+//     // ✅ tenantId في User.findOne
+//     const actorUser = await User.findOne({ _id: actorId, tenantId: req.tenantId }).select('name email').lean();
+//     const cancelledBy = { role: isAdmin ? 'admin' : 'employee', userId: actorId, name: actorUser?.name || actorUser?.email || 'System' };
+
+//     /* ── Pending → simple cancel ── */
+//     if (leave.status === 'pending') {
+//       leave.status    = 'cancelled';
+//       leave.decision  = 'cancelled';
+//       leave.decidedBy = actorId;
+//       leave.decidedAt = new Date();
+//       leave.metadata  = { ...(leave.metadata || {}), cancelledBy, cancelledAt: new Date(), cancelledBeforeStart: new Date() < new Date(leave.startDate) };
+//       await leave.save({ session });
+
+//       // ✅ tenantId في Log
+//       await Log.create([{
+//         tenantId: req.tenantId,
+//         userId:   actorId,
+//         action:   'cancelLeave',
+//         status:   'success',
+//         metadata: { leaveId: leave._id, previousStatus: 'pending', cancelledBy },
+//       }], { session });
+
+//       await session.commitTransaction();
+//       session.endSession();
+
+//       try {
+//         const user = await User.findOne({ _id: leave.user, tenantId: req.tenantId }).select('name email').lean();
+//         await sendAlert(user.email, 'Leave Request Cancelled',
+//           `<h3>Leave Request Cancelled</h3>
+//            <p>Dear ${user.name},</p>
+//            <p>Your pending leave from ${leave.startDate.toLocaleDateString()} to ${leave.endDate.toLocaleDateString()} has been cancelled.</p>
+//            <p>Best regards,<br/>Human Resources Department</p>`, true, req.tenantId
+//         );
+//       } catch (_) {}
+
+//       return res.json({ message: 'Pending leave cancelled successfully', leave });
+//     }
+
+//     /* ── Approved → Admin only ── */
+//     if (leave.status !== 'approved') throw new Error('Leave cannot be cancelled in current state');
+//     if (!isAdmin) throw new Error('Only admin can cancel approved leave');
+
+//     // ✅ tenantId في DailyAttendanceSummary.find
+//     const summaries = await DailyAttendanceSummary.find({
+//       tenantId: req.tenantId,
+//       user:     leave.user,
+//       date:     { $gte: leave.startDate, $lte: leave.endDate },
+//       'adminOverride.applied': true,
+//     }).lean();
+
+//     if (summaries.length) throw new Error('Cannot cancel leave: one or more days have admin override decisions');
+
+//     // ✅ tenantId في UserLeaveYear.updateOne
+//     await UserLeaveYear.updateOne(
+//       { tenantId: req.tenantId, user: leave.user, year: leave.leaveYear },
+//       {
+//         $inc: {
+//           ...(leave.leaveType === 'annual' && { 'annual.usedPaid': -(leave.metadata.paidDays || 0) }),
+//           ...(leave.leaveType === 'sick'   && { 'sick.usedPaid':   -(leave.metadata.paidDays || 0) }),
+//           ...(leave.metadata?.unpaidDays > 0 && { 'unpaid.unpaidLeaveDays': -(leave.metadata.unpaidDays || 0) }),
+//         },
+//         $set: { lastCalculatedAt: new Date() },
+//       },
+//       { session }
+//     );
+
+//     leave.status    = 'cancelled';
+//     leave.decision  = 'cancelled';
+//     leave.decidedBy = actorId;
+//     leave.decidedAt = new Date();
+//     leave.metadata  = { ...(leave.metadata || {}), cancelledBy };
+//     await leave.save({ session });
+
+//     // ✅ tenantId في Log
+//     await Log.create([{
+//       tenantId: req.tenantId,
+//       userId:   actorId,
+//       action:   'cancelLeave',
+//       status:   'success',
+//       metadata: { leaveId: leave._id, previousStatus: 'approved', cancelledBy },
+//     }], { session });
+
+//     await session.commitTransaction();
+//     session.endSession();
+
+//     // ✅ tenantId في recalculateDayForUser
+//     const days = iterateDatesInclusive(new Date(leave.startDate), new Date(leave.endDate));
+//     for (const d of days) {
+//       await recalculateDayForUser(leave.user, req.tenantId, d).catch(() => {});
+//     }
+
+//     try {
+//       const user = await User.findOne({ _id: leave.user, tenantId: req.tenantId }).select('name email').lean();
+//       await sendAlert(user.email, 'Approved Leave Cancelled',
+//         `<h3>Approved Leave Cancelled</h3>
+//          <p>Dear ${user.name},</p>
+//          <p>Your approved leave from ${leave.startDate.toLocaleDateString()} to ${leave.endDate.toLocaleDateString()} has been cancelled by the administration.</p>
+//          <p>Any previously deducted leave balance has been restored.</p>
+//          <p>Best regards,<br/>Human Resources Department</p>`, true, req.tenantId
+//       );
+//     } catch (_) {}
+
+//     return res.json({ message: 'Approved leave cancelled successfully', leave });
+
+//   } catch (err) {
+//     await session.abortTransaction();
+//     session.endSession();
+//     return res.status(400).json({ message: 'Failed to cancel leave' });
+//   }
+// };
+
 exports.cancelLeave = async (req, res) => {
   const session = await mongoose.startSession();
   session.startTransaction();
@@ -2563,13 +3033,11 @@ exports.cancelLeave = async (req, res) => {
     const actorId = req.user._id;
     const isAdmin = req.user.role === 'admin';
 
-    // ✅ tenantId في الـ Leave.findOne
     const leave = await Leave.findOne({ _id: leaveId, tenantId: req.tenantId }).session(session);
     if (!leave) throw new Error('Leave not found');
 
     assertCanManageLeave(req, leave);
 
-    // ✅ tenantId في User.findOne
     const actorUser = await User.findOne({ _id: actorId, tenantId: req.tenantId }).select('name email').lean();
     const cancelledBy = { role: isAdmin ? 'admin' : 'employee', userId: actorId, name: actorUser?.name || actorUser?.email || 'System' };
 
@@ -2582,7 +3050,6 @@ exports.cancelLeave = async (req, res) => {
       leave.metadata  = { ...(leave.metadata || {}), cancelledBy, cancelledAt: new Date(), cancelledBeforeStart: new Date() < new Date(leave.startDate) };
       await leave.save({ session });
 
-      // ✅ tenantId في Log
       await Log.create([{
         tenantId: req.tenantId,
         userId:   actorId,
@@ -2611,7 +3078,6 @@ exports.cancelLeave = async (req, res) => {
     if (leave.status !== 'approved') throw new Error('Leave cannot be cancelled in current state');
     if (!isAdmin) throw new Error('Only admin can cancel approved leave');
 
-    // ✅ tenantId في DailyAttendanceSummary.find
     const summaries = await DailyAttendanceSummary.find({
       tenantId: req.tenantId,
       user:     leave.user,
@@ -2621,7 +3087,25 @@ exports.cancelLeave = async (req, res) => {
 
     if (summaries.length) throw new Error('Cannot cancel leave: one or more days have admin override decisions');
 
-    // ✅ tenantId في UserLeaveYear.updateOne
+    // ✅ شيك على locked days قبل الـ cancel
+    const allDays = iterateDatesInclusive(new Date(leave.startDate), new Date(leave.endDate));
+    const lockedDays = [];
+    for (const d of allDays) {
+      const locked = await isPayrollLocked(leave.user, d, req.tenantId);
+      if (locked) lockedDays.push(isoDate(d));
+    }
+
+    // ✅ لو فيه locked days — شيك على force flag
+    if (lockedDays.length > 0 && !req.body.forceCancel) {
+      await session.abortTransaction();
+      session.endSession();
+      return res.status(409).json({
+        requiresConfirmation: true,
+        lockedDays,
+        message: `${lockedDays.length} day(s) have locked payroll. These days will not be recalculated. Cancel anyway?`
+      });
+    }
+
     await UserLeaveYear.updateOne(
       { tenantId: req.tenantId, user: leave.user, year: leave.leaveYear },
       {
@@ -2639,24 +3123,23 @@ exports.cancelLeave = async (req, res) => {
     leave.decision  = 'cancelled';
     leave.decidedBy = actorId;
     leave.decidedAt = new Date();
-    leave.metadata  = { ...(leave.metadata || {}), cancelledBy };
+    leave.metadata  = { ...(leave.metadata || {}), cancelledBy, lockedDays }; // ✅ حفظ lockedDays في metadata
     await leave.save({ session });
 
-    // ✅ tenantId في Log
     await Log.create([{
       tenantId: req.tenantId,
       userId:   actorId,
       action:   'cancelLeave',
       status:   'success',
-      metadata: { leaveId: leave._id, previousStatus: 'approved', cancelledBy },
+      metadata: { leaveId: leave._id, previousStatus: 'approved', cancelledBy, lockedDays },
     }], { session });
 
     await session.commitTransaction();
     session.endSession();
 
-    // ✅ tenantId في recalculateDayForUser
-    const days = iterateDatesInclusive(new Date(leave.startDate), new Date(leave.endDate));
-    for (const d of days) {
+    // ✅ تجاهل الأيام المقفولة في الـ recalculate
+    for (const d of allDays) {
+      if (lockedDays.includes(isoDate(d))) continue;
       await recalculateDayForUser(leave.user, req.tenantId, d).catch(() => {});
     }
 
@@ -2667,20 +3150,23 @@ exports.cancelLeave = async (req, res) => {
          <p>Dear ${user.name},</p>
          <p>Your approved leave from ${leave.startDate.toLocaleDateString()} to ${leave.endDate.toLocaleDateString()} has been cancelled by the administration.</p>
          <p>Any previously deducted leave balance has been restored.</p>
+         ${lockedDays.length > 0 ? `<p>⚠️ Note: ${lockedDays.length} day(s) with locked payroll were not recalculated.</p>` : ''}
          <p>Best regards,<br/>Human Resources Department</p>`, true, req.tenantId
       );
     } catch (_) {}
 
-    return res.json({ message: 'Approved leave cancelled successfully', leave });
+    return res.json({
+      message: 'Approved leave cancelled successfully',
+      leave,
+      lockedDays  // ✅ رجّع lockedDays للفرونت
+    });
 
   } catch (err) {
     await session.abortTransaction();
     session.endSession();
-    return res.status(400).json({ message: 'Failed to cancel leave' });
+    return res.status(400).json({ message: err.message || 'Failed to cancel leave' });
   }
 };
-
-
 /* ============================================================
    GET LEAVE SUMMARY
    ============================================================ */

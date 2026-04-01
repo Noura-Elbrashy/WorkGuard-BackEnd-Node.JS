@@ -7,6 +7,7 @@ const adminScopeMiddleware = require("../middleware/adminScope.middleware")
 const canCreateUser =require('../middleware/createUserPermission.middleware')
 const enforceScopedAccess =require('../middleware/enforceScopedAccess')
 
+const protectAdminActions = require('../middleware/protectAdminActions');
 
 
 
@@ -34,6 +35,7 @@ router.patch(
   '/:userId/devices/:deviceId/approve',
   protect,
   adminOnly,
+  protectAdminActions,
    adminScopeMiddleware,
   //  enforceScopedAccess,
   approveUserDevice
@@ -64,6 +66,7 @@ router.put(
   '/:userId/devices/:deviceId',
   protect,
   adminOnly,
+  protectAdminActions,
   adminScopeMiddleware,
   // enforceScopedAccess,
   toggleUserDeviceStatus
@@ -74,6 +77,7 @@ router.delete(
   '/:userId/devices/:deviceId',
   protect,
   adminOnly,
+  protectAdminActions,
   adminScopeMiddleware,
   // enforceScopedAccess,
   removeUserDevice

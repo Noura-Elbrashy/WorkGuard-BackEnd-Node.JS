@@ -43,7 +43,8 @@ const userSchema = new mongoose.Schema({
   type: {
     type: String,
     enum: ['GLOBAL', 'BRANCH'],
-    default: 'GLOBAL'
+    // default: 'GLOBAL'
+    default: null
   },
   branches: [
     {
@@ -194,57 +195,59 @@ leaveYear: {
   }
 ]
 
-  ,registeredDevices: [
-  {
-    deviceId: {
-      type: String,
-      required: true
-    },
+  ,
+  
+//   registeredDevices: [
+//   {
+//     deviceId: {
+//       type: String,
+//       required: true
+//     },
 
-    userAgent: String,
-    platform: String,
+//     userAgent: String,
+//     platform: String,
 
-    approved: {
-      type: Boolean,
-      default: false
-    },
+//     approved: {
+//       type: Boolean,
+//       default: false
+//     },
 
-    approvedAt: Date,
-    approvedBy: {
-      type: mongoose.Schema.Types.ObjectId,
-      ref: 'User'
-    },
+//     approvedAt: Date,
+//     approvedBy: {
+//       type: mongoose.Schema.Types.ObjectId,
+//       ref: 'User'
+//     },
 
-    registeredAt: {
-      type: Date,
-      default: Date.now
-    },
+//     registeredAt: {
+//       type: Date,
+//       default: Date.now
+//     },
 
-    lastUsed: {
-      type: Date,
-      default: Date.now
-    },
+//     lastUsed: {
+//       type: Date,
+//       default: Date.now
+//     },
 
-    isActive: {
-      type: Boolean,
-      default: true
-    },
+//     isActive: {
+//       type: Boolean,
+//       default: true
+//     },
 
-    // Security flags 
-    securityFlags: {
-      suspiciousActivity: {
-        type: Boolean,
-        default: false
-      },
-      multipleFailedAttempts: {
-        type: Number,
-        default: 0
-      },
-      lastFailedAttempt: Date
-    }
-  }
-]
-,
+//     // Security flags 
+//     securityFlags: {
+//       suspiciousActivity: {
+//         type: Boolean,
+//         default: false
+//       },
+//       multipleFailedAttempts: {
+//         type: Number,
+//         default: 0
+//       },
+//       lastFailedAttempt: Date
+//     }
+//   }
+// ]
+// ,
 
 
 
@@ -311,7 +314,7 @@ biometricsLastVerifiedAt: Date,
 });
 
 //index
-userSchema.index({ tenantId: 1,'registeredDevices.approved': 1 });
+// userSchema.index({ tenantId: 1,'registeredDevices.approved': 1 });
 
 // userSchema.index({ name: 1 })
 // userSchema.index({tenantId: 1, _id: 1  });

@@ -36,6 +36,21 @@ const UserLeaveYearSchema = new mongoose.Schema({
     absentDays: { type: Number, default: 0 },
     unpaidLeaveDays: { type: Number, default: 0 }
   },
+
+  // في UserLeaveYearSchema أضف
+adjustmentHistory: [{
+  adminId:   { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  adminName: { type: String },
+  type:      { type: String, enum: ['annual', 'sick'] },
+  operation: { type: String, enum: ['add', 'deduct', 'set'] },
+  amount:    { type: Number },
+  before:    { type: Number },
+  after:     { type: Number },
+  reason:    { type: String },
+  date:      { type: Date, default: Date.now }
+}]
+,
+
 effectiveFrom: { type: Date, required: true },
 effectiveTo: { type: Date, default: null }
 ,

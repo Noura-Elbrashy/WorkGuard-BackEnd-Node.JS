@@ -29,7 +29,7 @@ router
   .route('/:id')
   .get(protect, adminOnly, adminScopeMiddleware, getPolicyById)
   .put(protect, adminOnly, adminScopeMiddleware, updatePolicy)
-  .delete(protect, adminOnly, deletePolicy);
+  .delete(protect, adminOnly, adminScopeMiddleware,deletePolicy);
 
 router.patch(
   '/:id/activate',

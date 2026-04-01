@@ -10,7 +10,7 @@ const LOG_ACTIONS = [
   // Attendance actions
   'checkIn',
   'checkOut',
-  
+  'adjustLeaveBalance',
   'transitRecorded',
   'transitExceededThreshold',
   'autoInvalidate_missingCheckout',

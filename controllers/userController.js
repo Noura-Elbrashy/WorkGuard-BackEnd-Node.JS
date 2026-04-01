@@ -3808,6 +3808,8 @@ const jwt       = require('jsonwebtoken');
 
 const Attendance             = require('../models/Attendance');
 const User                   = require('../models/User');
+const Feedback = require('../models/Feedback');
+
 const Log                    = require('../models/Log');
 const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
 const UserLeaveYear          = require('../models/UserLeaveYear');
@@ -3962,7 +3964,7 @@ exports.lookupUsers = exports.searchUsers;
 exports.addUser = async (req, res) => {
   try {
     const {
-      name, email, role, branches, departments, phone, address, salary,
+      name, email, role, branches, adminScope ,departments, phone, address, salary,
       requiredWorkingDays, workingDaysNames, workingHoursPerDay,
       workStartTime, workEndTime,
       absenceDeductionRate, lateDeductionRate, earlyLeaveDeductionRate,
@@ -4003,6 +4005,50 @@ exports.addUser = async (req, res) => {
       user.securitySettings.requireBiometrics = requireBiometrics;
     }
 
+
+
+if (role === 'admin') {
+
+  // ✅ validation
+  if (!adminScope?.type) {
+    return res.status(400).json({ message: 'adminScope type required' });
+  }
+
+  if (!['GLOBAL', 'BRANCH'].includes(adminScope.type)) {
+  return res.status(400).json({ message: 'Invalid adminScope type' });
+}
+
+
+  if (
+    adminScope.type === 'BRANCH' &&
+    (!adminScope.branches || adminScope.branches.length === 0)
+  ) {
+    return res.status(400).json({ message: 'Branches required for branch admin' });
+  }
+if (adminScope.type === 'BRANCH') {
+  const validBranches = await Branch.countDocuments({
+    _id: { $in: adminScope.branches },
+    tenantId: req.tenantId
+  });
+
+  if (validBranches !== adminScope.branches.length) {
+    return res.status(400).json({ message: 'Invalid branches' });
+  }
+}
+  // ✅ assign
+  user.adminScope = {
+    type: adminScope.type,
+    branches: adminScope.type === 'BRANCH' ? adminScope.branches : []
+  };
+
+} else {
+  user.adminScope = {
+    type: null,
+    branches: []
+  };
+}
+
+
     await user.save();
 
     const year          = now.getFullYear();
@@ -4021,43 +4067,6 @@ const activationUrl = buildFrontendUrl(
   `/activate/${activationToken}`
 );
 
-//     await Promise.all([
-//       UserLeaveYear.create({
-//         tenantId:      req.tenantId,
-//         user:          user._id,
-//         year,
-//         annual:        { total: leaveSettings.annualDays, usedPaid: 0 },
-//         sick:          { total: leaveSettings.sickDays,   usedPaid: 0 },
-//         unpaid:        { absentDays: 0, unpaidLeaveDays: 0 },
-//         effectiveFrom: new Date(year, 0, 1),
-//         policySnapshot: {
-//           scope:          leaveSettings._scope,
-//           scopeId:        leaveSettings._scopeId,
-//           annualDays:     leaveSettings.annualDays,
-//           sickDays:       leaveSettings.sickDays,
-//           accrualPerYear: leaveSettings.accrualPerYear,
-//           carryoverLimit: leaveSettings.carryoverLimit,
-//           unpaidAllowed:  leaveSettings.unpaidAllowed,
-//           effectiveDate:  now,
-//           source:         'UserCreation',
-//         },
-//         generatedFrom: 'system',
-//       }),
-
-//       // sendAlert(
-//       //   email,
-//       //   'Activate Your WorkGuard Account',
-//       //   `Hello ${name},\n\nPlease activate your account:\n${process.env.FRONTEND_URL}/activate/${activationToken}\n\nValid for 24 hours.`
-//       // ),
-
-
-// sendAlert(
-//   email,
-//   'Activate Your WorkGuard Account',
-//   `Hello ${name},\n\nPlease activate your account:\n${activationUrl}\n\nValid for 24 hours.`
-// );
-
-//     ]);
 await Promise.all([
   UserLeaveYear.create({
     tenantId: req.tenantId,
@@ -4417,155 +4426,160 @@ exports.validateToken = async (req, res) => {
 /* ============================================================
    FEEDBACK – ADD
    ============================================================ */
-exports.addFeedback = async (req, res) => {
-  try {
-    const { id } = req.params;
-    if (!isValidId(id)) return res.status(400).json({ message: 'Invalid id' });
+// exports.addFeedback = async (req, res) => {
+//   try {
+//     const { id } = req.params;
+//     if (!isValidId(id)) return res.status(400).json({ message: 'Invalid id' });
 
-    if (!(await scopeGuard.canAccessUser(req.user, id)))
-      return res.status(403).json({ message: 'User outside your scope' });
+//     if (!(await scopeGuard.canAccessUser(req.user, id)))
+//       return res.status(403).json({ message: 'User outside your scope' });
 
-    const { message, isWarning, visibleToEmployee } = req.body;
+//     const { message, isWarning, visibleToEmployee } = req.body;
 
-    const user = await User.findOneAndUpdate(
-      { _id: id, tenantId: req.tenantId },
-      { $push: { feedback: {
-          message,
-          isWarning:         !!isWarning,
-          visibleToEmployee: !!visibleToEmployee,
-          createdAt:         new Date(),
-      }}},
-      { new: true }
-    );
+//     const user = await User.findOneAndUpdate(
+//       { _id: id, tenantId: req.tenantId },
+//       { $push: { feedback: {
+//           message,
+//           isWarning:         !!isWarning,
+//           visibleToEmployee: !!visibleToEmployee,
+//           createdAt:         new Date(),
+//       }}},
+//       { new: true }
+//     );
 
-    if (!user) return res.status(404).json({ message: 'User not found' });
+//     if (!user) return res.status(404).json({ message: 'User not found' });
 
-    Log.create({
-      tenantId: req.tenantId,
-      userId:   req.user._id,
-      action:   'addFeedback',
-      status:   'success',
-      reason:   isWarning ? 'Warning issued' : 'Feedback added',
-      metadata: { targetUserId: id, isWarning: !!isWarning },
-    }).catch(() => {});
+//     Log.create({
+//       tenantId: req.tenantId,
+//       userId:   req.user._id,
+//       action:   'addFeedback',
+//       status:   'success',
+//       reason:   isWarning ? 'Warning issued' : 'Feedback added',
+//       metadata: { targetUserId: id, isWarning: !!isWarning },
+//     }).catch(() => {});
 
-    res.json({ message: 'Feedback added', feedback: user.feedback });
+//     res.json({ message: 'Feedback added', feedback: user.feedback });
 
-  } catch (err) {
-    console.error('addFeedback error:', err);
-    res.status(500).json({ message: 'Failed to add feedback' });
-  }
-};
-
-
-/* ============================================================
-   FEEDBACK – GET
-   ============================================================ */
-exports.getUserFeedbacks = async (req, res) => {
-  try {
-    const { userId } = req.params;
-    const isAdmin    = req.user.role === 'admin';
-
-    if (isAdmin) {
-      if (!isValidId(userId)) return res.status(400).json({ message: 'Invalid userId' });
-      if (!(await scopeGuard.canAccessUser(req.user, userId)))
-        return res.status(403).json({ message: 'User outside your scope' });
-    }
-
-    const page  = Math.max(Number(req.query.page)  || 1, 1);
-    const limit = Math.min(Number(req.query.limit)  || 5, 20);
-    const skip  = (page - 1) * limit;
-
-    const feedbackFilter = isAdmin ? {} : { visibleToEmployee: true };
-    if (req.query.onlyWarnings === 'true') feedbackFilter.isWarning = true;
-
-    const pipeline = [
-      { $match: { _id: new mongoose.Types.ObjectId(userId), tenantId: req.tenantId } },
-      { $project: { feedback: 1 } },
-      { $unwind: '$feedback' },
-      ...(Object.keys(feedbackFilter).length
-        ? [{ $match: { $and: Object.entries(feedbackFilter).map(([k,v]) => ({ [`feedback.${k}`]: v })) } }]
-        : []),
-      { $sort: { 'feedback.createdAt': -1 } },
-      { $facet: {
-          data:  [{ $skip: skip }, { $limit: limit }, { $replaceRoot: { newRoot: '$feedback' } }],
-          total: [{ $count: 'count' }],
-      }},
-    ];
-
-    const [result] = await User.aggregate(pipeline);
-    if (!result) return res.status(404).json({ message: 'User not found' });
-
-    const total = result.total?.[0]?.count || 0;
-    res.json({ data: result.data, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
-
-  } catch (err) {
-    console.error('getUserFeedbacks error:', err);
-    res.status(500).json({ message: 'Failed to load feedback' });
-  }
-};
+//   } catch (err) {
+//     console.error('addFeedback error:', err);
+//     res.status(500).json({ message: 'Failed to add feedback' });
+//   }
+// };
 
 
-/* ============================================================
-   FEEDBACK – UPDATE
-   ============================================================ */
-exports.updateFeedback = async (req, res) => {
-  try {
-    const { userId, feedbackId } = req.params;
-    if (!isValidId(userId) || !isValidId(feedbackId))
-      return res.status(400).json({ message: 'Invalid id' });
+// /* ============================================================
+//    FEEDBACK – GET
+//    ============================================================ */
+// exports.getUserFeedbacks = async (req, res) => {
+//   try {
+//     const { userId } = req.params;
+//     const isAdmin    = req.user.role === 'admin';
 
-    if (!(await scopeGuard.canAccessUser(req.user, userId)))
-      return res.status(403).json({ message: 'User outside your scope' });
+//     if (isAdmin) {
+//       if (!isValidId(userId)) return res.status(400).json({ message: 'Invalid userId' });
+//       if (!(await scopeGuard.canAccessUser(req.user, userId)))
+//         return res.status(403).json({ message: 'User outside your scope' });
+//     }
 
-    const { message, isWarning, visibleToEmployee } = req.body;
+//     const page  = Math.max(Number(req.query.page)  || 1, 1);
+//     const limit = Math.min(Number(req.query.limit)  || 5, 20);
+//     const skip  = (page - 1) * limit;
 
-    const user = await User.findOneAndUpdate(
-      { _id: userId, tenantId: req.tenantId, 'feedback._id': feedbackId },
-      { $set: {
-          'feedback.$.message':           message,
-          'feedback.$.isWarning':         isWarning,
-          'feedback.$.visibleToEmployee': visibleToEmployee,
-          'feedback.$.updatedAt':         new Date(),
-      }},
-      { new: true }
-    );
+//     const feedbackFilter = isAdmin ? {} : { visibleToEmployee: true };
+//     if (req.query.onlyWarnings === 'true') feedbackFilter.isWarning = true;
 
-    if (!user) return res.status(404).json({ message: 'Feedback not found' });
-    res.json({ message: 'Feedback updated' });
+//     const pipeline = [
+//       { 
+//   $match: { 
+//     _id: new mongoose.Types.ObjectId(userId), 
+//     tenantId: new mongoose.Types.ObjectId(req.tenantId) 
+//   } 
+// },
+//       { $project: { feedback: 1 } },
+//       { $unwind: '$feedback' },
+//       ...(Object.keys(feedbackFilter).length
+//         ? [{ $match: { $and: Object.entries(feedbackFilter).map(([k,v]) => ({ [`feedback.${k}`]: v })) } }]
+//         : []),
+//       { $sort: { 'feedback.createdAt': -1 } },
+//       { $facet: {
+//           data:  [{ $skip: skip }, { $limit: limit }, { $replaceRoot: { newRoot: '$feedback' } }],
+//           total: [{ $count: 'count' }],
+//       }},
+//     ];
 
-  } catch (err) {
-    console.error('updateFeedback error:', err);
-    res.status(500).json({ message: 'Failed to update feedback' });
-  }
-};
+//     const [result] = await User.aggregate(pipeline);
+//     if (!result) return res.status(404).json({ message: 'User not found' });
+
+//     const total = result.total?.[0]?.count || 0;
+//     res.json({ data: result.data, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
+
+//   } catch (err) {
+//     console.error('getUserFeedbacks error:', err);
+//     res.status(500).json({ message: 'Failed to load feedback' });
+//   }
+// };
 
 
-/* ============================================================
-   FEEDBACK – DELETE
-   ============================================================ */
-exports.deleteFeedback = async (req, res) => {
-  try {
-    const { userId, feedbackId } = req.params;
-    if (!isValidId(userId) || !isValidId(feedbackId)) return res.sendStatus(400);
+// /* ============================================================
+//    FEEDBACK – UPDATE
+//    ============================================================ */
+// exports.updateFeedback = async (req, res) => {
+//   try {
+//     const { userId, feedbackId } = req.params;
+//     if (!isValidId(userId) || !isValidId(feedbackId))
+//       return res.status(400).json({ message: 'Invalid id' });
 
-    if (!(await scopeGuard.canAccessUser(req.user, userId)))
-      return res.sendStatus(404);
+//     if (!(await scopeGuard.canAccessUser(req.user, userId)))
+//       return res.status(403).json({ message: 'User outside your scope' });
 
-    const user = await User.findOneAndUpdate(
-      { _id: userId, tenantId: req.tenantId },
-      { $pull: { feedback: { _id: feedbackId } } },
-      { new: true }
-    );
+//     const { message, isWarning, visibleToEmployee } = req.body;
 
-    if (!user) return res.sendStatus(404);
-    res.json({ message: 'Feedback deleted' });
+//     const user = await User.findOneAndUpdate(
+//       { _id: userId, tenantId: req.tenantId, 'feedback._id': feedbackId },
+//       { $set: {
+//           'feedback.$.message':           message,
+//           'feedback.$.isWarning':         isWarning,
+//           'feedback.$.visibleToEmployee': visibleToEmployee,
+//           'feedback.$.updatedAt':         new Date(),
+//       }},
+//       { new: true }
+//     );
 
-  } catch (err) {
-    console.error('deleteFeedback error:', err);
-    res.sendStatus(500);
-  }
-};
+//     if (!user) return res.status(404).json({ message: 'Feedback not found' });
+//     res.json({ message: 'Feedback updated' });
+
+//   } catch (err) {
+//     console.error('updateFeedback error:', err);
+//     res.status(500).json({ message: 'Failed to update feedback' });
+//   }
+// };
+
+
+// /* ============================================================
+//    FEEDBACK – DELETE
+//    ============================================================ */
+// exports.deleteFeedback = async (req, res) => {
+//   try {
+//     const { userId, feedbackId } = req.params;
+//     if (!isValidId(userId) || !isValidId(feedbackId)) return res.sendStatus(400);
+
+//     if (!(await scopeGuard.canAccessUser(req.user, userId)))
+//       return res.sendStatus(404);
+
+//     const user = await User.findOneAndUpdate(
+//       { _id: userId, tenantId: req.tenantId },
+//       { $pull: { feedback: { _id: feedbackId } } },
+//       { new: true }
+//     );
+
+//     if (!user) return res.sendStatus(404);
+//     res.json({ message: 'Feedback deleted' });
+
+//   } catch (err) {
+//     console.error('deleteFeedback error:', err);
+//     res.sendStatus(500);
+//   }
+// };
 
 
 /* ============================================================
@@ -4858,20 +4872,34 @@ exports.updateEmploymentStatus = async (req, res) => {
    GET PROFILE
   
    ============================================================ */
+
+
 exports.getProfile = async (req, res) => {
   try {
-    // ✅ tenantId في الـ findOne
-    const user = await User.findOne({ _id: req.user._id, tenantId: req.tenantId })
+    const user = await User.findOne({
+      _id: req.user._id,
+      tenantId: req.tenantId
+    })
       .select('-password')
       .populate('branches')
       .populate('adminScope.branches', 'name');
 
-
     if (!user)
       return res.status(404).json({ message: 'User not found' });
 
-    const currentEmployment  = user.employmentHistory?.at(-1);
-    const employmentStatus   = currentEmployment?.status || null;
+    const currentEmployment = user.employmentHistory?.at(-1);
+    const employmentStatus  = currentEmployment?.status || null;
+
+    // 🔥 هات آخر feedbacks (مثلاً آخر 5)
+    const feedback = await Feedback.find({
+      tenantId: req.tenantId,
+      user: user._id,
+      visibleToEmployee: true,
+      isDeleted: { $ne: true }
+    })
+      .sort({ createdAt: -1 })
+      .limit(5)
+      .lean();
 
     res.json({
       _id:                user._id,
@@ -4888,7 +4916,9 @@ exports.getProfile = async (req, res) => {
       workingHoursPerDay: user.workingHoursPerDay,
       branches:           user.branches,
       salary:             req.user.role === 'admin' ? user.salary : undefined,
-      feedback:           user.feedback,
+
+      
+      feedback,
     });
 
   } catch (err) {
@@ -4896,3 +4926,42 @@ exports.getProfile = async (req, res) => {
     res.status(500).json({ message: 'Failed to fetch profile' });
   }
 };
+
+// exports.getProfile = async (req, res) => {
+//   try {
+//     // ✅ tenantId في الـ findOne
+//     const user = await User.findOne({ _id: req.user._id, tenantId: req.tenantId })
+//       .select('-password')
+//       .populate('branches')
+//       .populate('adminScope.branches', 'name');
+
+
+//     if (!user)
+//       return res.status(404).json({ message: 'User not found' });
+
+//     const currentEmployment  = user.employmentHistory?.at(-1);
+//     const employmentStatus   = currentEmployment?.status || null;
+
+//     res.json({
+//       _id:                user._id,
+//       name:               user.name,
+//       email:              user.email,
+//       role:               user.role,
+//       adminScope:         user.adminScope,
+//       isActive:           user.isActive,
+//       employmentStatus,
+//       employmentStartDate:user.employmentStartDate,
+//       workingDaysNames:   user.workingDaysNames,
+//       workStartTime:      user.workStartTime,
+//       workEndTime:        user.workEndTime,
+//       workingHoursPerDay: user.workingHoursPerDay,
+//       branches:           user.branches,
+//       salary:             req.user.role === 'admin' ? user.salary : undefined,
+//       feedback:           user.feedback,
+//     });
+
+//   } catch (err) {
+//     console.error('Profile error:', err);
+//     res.status(500).json({ message: 'Failed to fetch profile' });
+//   }
+// };

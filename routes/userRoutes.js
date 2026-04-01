@@ -57,10 +57,10 @@ const {
   deleteUser,
 //   deactivateUser,
 //   rehireUser,
-  addFeedback,
-  updateFeedback,
-  getUserFeedbacks,
-  deleteFeedback,
+  // addFeedback,
+  // updateFeedback,
+  // getUserFeedbacks,
+  // deleteFeedback,
   getMonthlyReport,
   registerDevice,
   getPendingDevices,
@@ -83,6 +83,8 @@ const {
 } = require('../controllers/userController');
 
 const { protect, adminOnly } = require('../middleware/auth');
+const protectAdminActions = require('../middleware/protectAdminActions');
+
 const adminScopeMiddleware = require("../middleware/adminScope.middleware")
 const canCreateUser =require('../middleware/createUserPermission.middleware')
 const enforceScopedAccess =require('../middleware/enforceScopedAccess')
@@ -185,18 +187,18 @@ router.post('/', protect, adminOnly,adminScopeMiddleware,canCreateUser, addUser)
 /* =====================
    Feedback
 ===================== */
-router.post('/:id/feedback', protect, adminOnly,adminScopeMiddleware,
-  // enforceScopedAccess,
- addFeedback);
-router.get('/:userId/feedback', protect,
-  //  enforceScopedAccess,
-  getUserFeedbacks);
-router.put('/:userId/feedback/:feedbackId', protect, adminOnly,adminScopeMiddleware,
-  //  enforceScopedAccess,
-  updateFeedback);
-router.delete('/:userId/feedback/:feedbackId', protect, adminOnly,adminScopeMiddleware, 
-  // enforceScopedAccess,
-  deleteFeedback);
+// router.post('/:id/feedback', protect, adminOnly,adminScopeMiddleware,
+//   // enforceScopedAccess,
+//  addFeedback);
+// router.get('/:userId/feedback', protect,
+//   //  enforceScopedAccess,
+//   getUserFeedbacks);
+// router.put('/:userId/feedback/:feedbackId', protect, adminOnly,adminScopeMiddleware,
+//   //  enforceScopedAccess,
+//   updateFeedback);
+// router.delete('/:userId/feedback/:feedbackId', protect, adminOnly,adminScopeMiddleware, 
+//   // enforceScopedAccess,
+//   deleteFeedback);
 
 /* =====================
    Reports
@@ -234,12 +236,16 @@ router.get('/:userId/reports/monthly', protect, adminOnly,adminScopeMiddleware,
 router.put(
   '/:id/employment-status',
   protect,
-  adminOnly,adminScopeMiddleware,
+  adminOnly,
+  protectAdminActions,
+  adminScopeMiddleware,
   // enforceScopedAccess,
   updateEmploymentStatus
 );
 //===========biometrics requirement toggle
-router.put('/:id/biometrics/require', protect, adminOnly, adminScopeMiddleware,
+router.put('/:id/biometrics/require', protect, adminOnly, 
+  protectAdminActions,
+  adminScopeMiddleware,
   // enforceScopedAccess,
   toggleUserBiometricsRequirement);
 
@@ -251,12 +257,15 @@ router.get('/:id', protect, adminOnly,
    adminScopeMiddleware,
   //  enforceScopedAccess,
     getUserById);
-router.put('/:id', protect, adminOnly, adminScopeMiddleware,
+router.put('/:id', protect, adminOnly,
+  protectAdminActions,
+  adminScopeMiddleware,
   // enforceScopedAccess,
   updateUser);
 
 
-router.delete('/:id', protect, adminOnly, adminScopeMiddleware,
+router.delete('/:id', protect, adminOnly,
+  protectAdminActions, adminScopeMiddleware,
   // enforceScopedAccess,
   deleteUser);
 

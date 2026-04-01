@@ -12,6 +12,9 @@ const {
 } = require('../../controllers/overtimeBonus/overtimeEntry.controller');
 
 const { protect, adminOnly } = require('../../middleware/auth');
+
+const protectAdminActions = require('../../middleware/protectAdminActions');
+
 const adminScopeMiddleware = require('../../middleware/adminScope.middleware');
 
 /* ==============================================
@@ -44,6 +47,7 @@ router.post(
   '/exceptional',
   protect,
   adminOnly,
+  protectAdminActions,
   adminScopeMiddleware,
   addExceptional
 );

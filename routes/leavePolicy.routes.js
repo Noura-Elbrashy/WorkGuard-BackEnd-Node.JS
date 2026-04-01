@@ -5,6 +5,8 @@ const { rebuildYearForUser } = require('../controllers/adminLeaveTools');
 const {runYearlyLeaveReset, previewYearlyLeaveReset, runYearlySickReset,previewYearlySickReset,runYearlyLeaveResetUnified,previewYearlyLeaveResetUnified, adjustLeaveBalance,previewLeaveAdjustment} = require("../controllers/adminLeave.controller")
 const { protect, adminOnly } = require('../middleware/auth');
 const superAdminOnly = require('../middleware/superAdminOnly.middleware');
+const protectAdminActions = require('../middleware/protectAdminActions');
+
 const adminScopeMiddleware = require('../middleware/adminScope.middleware');
 
 // 🔐 حماية كاملة
@@ -46,7 +48,9 @@ router.post(
 );
 
 router.post(
-  '/leave-adjustments/:userId',adminScopeMiddleware,
+  '/leave-adjustments/:userId',
+  protectAdminActions,
+  adminScopeMiddleware,
   
   adjustLeaveBalance
 );

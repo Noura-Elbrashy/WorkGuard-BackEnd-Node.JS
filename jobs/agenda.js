@@ -442,7 +442,10 @@ async function startAgenda() {
   //12:05am
 
    // كل يوم الساعة 2 الصبح — بعد ما كل النايت شيفت خلصت
-   await agenda.every('0 2 * * *', 'auto-generate-payroll');
+  //  await agenda.every('0 2 * * *', 'auto-generate-payroll');
+
+ await agenda.every('5 0 * * *', 'auto-generate-payroll');
+
 
   console.log('Agenda started & jobs scheduled — polling every', agenda._processEvery);
 

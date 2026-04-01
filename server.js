@@ -127,6 +127,8 @@ const mongoose = require("mongoose");
 const tenantMiddleware = require('./middleware/tenant.middleware');
 const { protect } = require('./middleware/auth');
 const tenantResolver = require('./middleware/tenantResolver');
+const checkTenantActive =require('./middleware/Platform/checkTenantActive')
+
 
 const cors = require("cors");
 require("dotenv").config();
@@ -141,6 +143,9 @@ const cache = require('./services/cacheService');
 const helmet = require("helmet");
 const { apiLimiter } = require('./middleware/ratelimiter');
 
+
+
+const systemAdmin = require ('./routes/systemAdmin.routes');
 const { startAgenda, stopAgenda } = require('./jobs/agenda');
 
 const userRoutes = require("./routes/userRoutes");
@@ -153,6 +158,7 @@ const leaveRoutes = require('./routes/leave.routes');
 const testAgendaRoutes = require('./routes/testAgenda');
 const holidayRoutes = require('./routes/holiday');
 
+const feedbackRoutes = require('./routes/feedback.routes');
 const deviceRoutes = require('./routes/deviceRoutes');
 const leavePolicyRoutes = require('./routes/leavePolicy.routes');
 const payrollRoutes = require('./routes/payroll.routes');
@@ -165,6 +171,15 @@ const bonusPolicyRoutes = require('./routes/overtimeBonus/bonusPolicy.routes');
 const companyReportRoutes = require('./routes/companyReportRoutes');
 
 const tenantEmailRoutes = require('./routes/tenantEmail.routes')
+
+
+
+// Platform routes
+const platformAuthRoutes = require('./routes/Platform/platformAuth.routes');
+const platformTenant = require ('./routes/Platform/platformTenant.routes')
+const subscriptionPlan =require ('./routes/Platform/subscriptionPlan.routes')
+
+
 
 
 
@@ -258,13 +273,27 @@ app.use('/api', apiLimiter);
    Routes
 ===================== */
 app.use(tenantResolver);
+
+
+// app.use('/api', protect, checkTenantActive);
+
+
+// ✅ Platform routes — مستقلة عن الـ tenant system
+
+app.use('/platform/auth',    platformAuthRoutes);
+app.use('/platform/tenants', platformTenant);
+app.use('/platform/plans',   subscriptionPlan);
+
 // Public routes
 app.use("/api/auth", authRoutes);
 // Protected routes
 
 app.use('/api', protect,tenantMiddleware);
 
+
 app.use('/api/users', userRoutes);
+app.use('/api/feedbacks', feedbackRoutes);
+
 app.use("/api/attendance", attendanceRoutes);
 
 app.use("/api/admin", adminRoutes);
@@ -273,6 +302,7 @@ app.use("/api/report", reportRoutes);
 app.use('/api/leaves', leaveRoutes);
 app.use('/api/test', testAgendaRoutes);
 app.use('/api/holidays', holidayRoutes);
+
 
 app.use('/api/devices', deviceRoutes);
 app.use('/api/admin/leave-policies',
@@ -288,6 +318,10 @@ app.use('/api/bonus-policies', bonusPolicyRoutes);
 app.use('/api/reports', companyReportRoutes);
 // app.use('/api/settings-email', tenantEmailRoutes);
 app.use('/api/tenant-email', tenantEmailRoutes);
+
+app.use('/api/system-admin', systemAdmin);
+
+
 
 app.get("/", (req, res) => {
   res.send("Backend is running");

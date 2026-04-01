@@ -3974,6 +3974,9 @@ exports.bulkGrantRemotePermission = async (req, res) => {
    ============================================================ */
 exports.getRemotePermissions = async (req, res) => {
   try {
+    console.log('tenantId:', req.tenantId);
+    console.log('user adminScope:', req.user.adminScope);
+
     const {
       page = 1, limit = 20, branchId, userId,
       status = 'active', search, dateFrom, dateTo,
@@ -3990,7 +3993,11 @@ exports.getRemotePermissions = async (req, res) => {
     const skip     = (pageNum - 1) * limitNum;
 
     // ✅ tenantId أول حاجة في الـ filter
-    const filter = { tenantId: req.tenantId };
+    // const filter = { tenantId: req.tenantId };
+
+  const filter = { 
+  tenantId: new mongoose.Types.ObjectId(String(req.tenantId))  
+};
 
     const permScope = buildPermissionReadScope(req.user, 'standalone');
     if (permScope.$or) {
@@ -4033,6 +4040,7 @@ exports.getRemotePermissions = async (req, res) => {
         if (dateTo)   { const d = new Date(dateTo); d.setHours(23,59,59,999); filter.date.$lte = d; }
       }
     }
+    console.log('filter:', JSON.stringify(filter));
 
     const pipeline = [
       { $match: filter },
@@ -4089,10 +4097,16 @@ exports.getRemotePermissions = async (req, res) => {
 
     const total = countResult[0]?.total ?? 0;
 
+
+   console.log('total:', total);
+    console.log('permissions count:', permissions.length);
+
+
     return res.json({
       permissions,
       pagination: { page: pageNum, limit: limitNum, total, pages: Math.ceil(total / limitNum) },
     });
+
 
   } catch (err) {
     console.error('[getRemotePermissions]', err);

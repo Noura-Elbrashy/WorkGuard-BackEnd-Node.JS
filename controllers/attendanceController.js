@@ -5181,6 +5181,9 @@ const recalculateDayForUser           = require('../helpers/recalculateDayForUse
 const DailyAttendanceSummary          = require('../models/DailyAttendanceSummary');
 const Attendance                      = require('../models/Attendance');
 const User                            = require('../models/User');
+
+const Device = require('../models/Device');
+
 const Branch                          = require('../models/Branch');
 const { isWithinRadius }              = require('../helpers/location');
 const Log                             = require('../models/Log');
@@ -5213,42 +5216,113 @@ function _localDateStr(value) {
   return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
 }
 
+
+//______________________________________________________________
+// ✅ helper بيستخدم normalizeDay
+const formatDate = (date) => {
+  const d = normalizeDay(date);
+  return [
+    d.getFullYear(),
+    String(d.getMonth() + 1).padStart(2, '0'),
+    String(d.getDate()).padStart(2, '0')
+  ].join('-');
+};
+
 // ─────────────────────────────────────────────────────────────
 // verifyAndRegisterDevice
 // ─────────────────────────────────────────────────────────────
+
 const verifyAndRegisterDevice = async (user, deviceInfo, req) => {
   const { deviceId, browserFingerprint, userAgent, platform } = deviceInfo || {};
-  if (!deviceId) return { approved: false, isNewDevice: false, reason: 'missing_device_id' };
-  if (!Array.isArray(user.registeredDevices)) user.registeredDevices = [];
 
-  const registeredDevice = user.registeredDevices.find(d => d.deviceId === deviceId);
-
-  if (!registeredDevice) {
-    const isFirstDevice = user.registeredDevices.length === 0;
-    const newDevice = {
-      deviceId, userAgent, platform, deviceFingerprint: browserFingerprint,
-      approved: isFirstDevice, isActive: true,
-      registeredAt: new Date(), lastUsed: new Date(),
-      approvedAt: isFirstDevice ? new Date() : null,
-      approvedBy: isFirstDevice ? req.user?._id : null,
-    };
-    user.registeredDevices.push(newDevice);
-    await user.save();
-
-    if (!isFirstDevice) {
-      Log.create({ tenantId: user.tenantId, userId: user._id, action: 'newDevicePendingApproval', ip: req?.ip, deviceId, userAgent, status: 'pending' }).catch(() => {});
-      notifyAdminsNewDevice(user, newDevice).catch(() => {});
-    }
-    return { approved: isFirstDevice, isNewDevice: true };
+  if (!deviceId) {
+    return { approved: false, reason: 'missing_device_id', message: 'Device information is missing. Please try again.' };
   }
 
-  if (!registeredDevice.isActive) return { approved: false, status: 'disabled' };
-  if (!registeredDevice.approved) return { approved: false, status: 'pending' };
+  // 🔍 هل الجهاز موجود لهذا الموظف؟
+  let device = await Device.findOne({
+    tenantId: user.tenantId,
+    user:     user._id,
+    deviceId,
+  });
 
-  registeredDevice.lastUsed          = new Date();
-  registeredDevice.deviceFingerprint = browserFingerprint || registeredDevice.deviceFingerprint;
-  await user.save().catch(() => {});
-  return { approved: true, isNewDevice: false };
+  // 🆕 جهاز جديد
+  if (!device) {
+    const isFirstDevice = (await Device.countDocuments({
+      tenantId: user.tenantId,
+      user:     user._id,
+    })) === 0;
+
+    device = await Device.create({
+      tenantId:          user.tenantId,
+      user:              user._id,
+      deviceId,
+      userAgent,
+      platform,
+      deviceFingerprint: browserFingerprint,
+      approved:          isFirstDevice,
+      isActive:          isFirstDevice,
+      registeredAt:      new Date(),
+      lastUsed:          new Date(),
+      approvedAt:        isFirstDevice ? new Date() : null,
+      approvedBy:        isFirstDevice ? req.user?._id : null,
+    }).catch(err => {
+      if (err.code === 11000) {
+        const e = new Error('This device is already registered to another employee. Please contact your administrator.');
+        e.status = 409;
+        throw e;
+      }
+      throw err;
+    });
+
+    if (!isFirstDevice) {
+      Log.create({
+        tenantId: user.tenantId,
+        userId:   user._id,
+        action:   'newDevicePendingApproval',
+        deviceId,
+        userAgent,
+        status:   'pending',
+      }).catch(() => {});
+    }
+
+    return {
+      approved:    isFirstDevice,
+      isNewDevice: true,
+      message:     isFirstDevice
+        ? 'Device registered and approved automatically as your first device.'
+        : 'New device registered successfully. Please wait for administrator approval before you can check in.',
+    };
+  }
+
+  // ❌ disabled
+  if (!device.isActive) {
+    return {
+      approved: false,
+      status:   'disabled',
+      message:  'This device has been disabled. Please contact your administrator to re-enable it.',
+    };
+  }
+
+  // ❌ pending
+  if (!device.approved) {
+    return {
+      approved: false,
+      status:   'pending',
+      message:  'This device is pending administrator approval. You will be notified once it is approved.',
+    };
+  }
+
+  // ✅ update last used
+  device.lastUsed          = new Date();
+  device.deviceFingerprint = browserFingerprint || device.deviceFingerprint;
+  await device.save().catch(() => {});
+
+  return {
+    approved:    true,
+    isNewDevice: false,
+    message:     'Device verified successfully.',
+  };
 };
 
 
@@ -5290,8 +5364,17 @@ exports.checkIn = async (req, res) => {
     if (!branch || !user.branches.some(b => String(b._id) === String(branchId)))
       return res.status(400).json({ message: 'Invalid branch or employee not assigned to this branch' });
 
-    const deviceCheck = await verifyAndRegisterDevice(user, deviceInfo, req);
-    if (!deviceCheck.approved) return res.status(403).json({ message: 'Device not approved', deviceStatus: deviceCheck });
+    // const deviceCheck = await verifyAndRegisterDevice(user, deviceInfo, req);
+    // if (!deviceCheck.approved) return res.status(403).json({ message: 'Device not approved', deviceStatus: deviceCheck });
+
+
+const deviceCheck = await verifyAndRegisterDevice(user, deviceInfo, req);
+if (!deviceCheck.approved) return res.status(
+  deviceCheck.status === 'disabled' ? 403 :
+  deviceCheck.status === 'pending'  ? 202 : 403
+).json({ message: deviceCheck.message, deviceStatus: deviceCheck.status });
+
+
 
     await handleBiometricsOnCheck({ user, biometricVerified, type: 'checkIn', req });
 
@@ -5557,8 +5640,11 @@ const [user, branch, attendance] = await Promise.all([
     if (!branch || !user.branches.some(b => b._id.toString() === branchId))
       return res.status(400).json({ message: 'Invalid branch or user not assigned to this branch' });
 
-    const deviceCheck = await verifyAndRegisterDevice(user, deviceInfo, req);
-    if (!deviceCheck.approved) return res.status(403).json({ message: 'Device not approved', deviceStatus: deviceCheck });
+    // const deviceCheck = await verifyAndRegisterDevice(user, deviceInfo, req);
+    // if (!deviceCheck.approved) return res.status(403).json({ message: 'Device not approved', deviceStatus: deviceCheck });
+    
+const deviceCheck = await verifyAndRegisterDevice(user, deviceInfo, req);
+if (!deviceCheck.approved) return res.status(403).json({ message: 'Device not approved', deviceStatus: deviceCheck });
 
     await handleBiometricsOnCheck({ user, biometricVerified, type: 'checkOut', req });
 
@@ -5976,19 +6062,88 @@ exports.adminUpdateAttendance = async (req, res) => {
 /* ============================================================
    GET MONTHLY / YEARLY ABSENCE
 ============================================================ */
+// exports.getMonthlyAbsence = async (req, res) => {
+//   try {
+//     const { userId, year, month } = req.query;
+//     if (!await scopeGuard.canAccessUser(req.user, userId)) return res.status(403).json({ message: 'User outside your scope' });
+//     if (!userId || !year || !month) return res.status(400).json({ message: 'userId, year and month are required' });
+
+//     const y = Number(year), m = Number(month) - 1;
+//     const days = await DailyAttendanceSummary.find({ tenantId: req.tenantId, user: userId, date: { $gte: new Date(y, m, 1), $lte: new Date(y, m + 1, 0, 23, 59, 59, 999) }, decisionType: { $in: ['ABSENT_NO_PERMISSION', 'LEAVE_UNPAID'] } }).sort({ date: 1 }).lean();
+
+//     const absentWithoutPermission = days.filter(d => d.decisionType === 'ABSENT_NO_PERMISSION');
+//     const unpaidLeaveDays         = days.filter(d => d.decisionType === 'LEAVE_UNPAID');
+
+//     return res.json({ userId, year: y, month: m + 1, summary: { absentWithoutPermissionDays: absentWithoutPermission.length, unpaidLeaveDays: unpaidLeaveDays.length, totalDeductedDays: absentWithoutPermission.length + unpaidLeaveDays.length }, days: days.map(d => ({ date: d.date, dayStatus: d.dayStatus, absenceType: d.decisionType === 'ABSENT_NO_PERMISSION' ? 'without_permission' : 'approved_unpaid_leave', absenceSnapshot: d.absenceSnapshot || null, adminOverride: d.adminOverride || null, adminNotes: d.adminNotes || [] })) });
+//   } catch (err) {
+//     console.error('getMonthlyAbsence error:', err);
+//     return res.status(500).json({ message: 'Failed to load monthly absence' });
+//   }
+// };
+
+// exports.getYearlyAbsence = async (req, res) => {
+//   try {
+//     const { userId, year } = req.query;
+//     if (!await scopeGuard.canAccessUser(req.user, userId)) return res.status(403).json({ message: 'User outside your scope' });
+//     if (!userId || !year) return res.status(400).json({ message: 'userId and year are required' });
+
+//     const y    = Number(year);
+//     const days = await DailyAttendanceSummary.find({ tenantId: req.tenantId, user: userId, date: { $gte: new Date(y, 0, 1), $lte: new Date(y, 11, 31, 23, 59, 59, 999) }, decisionType: { $in: ['ABSENT_NO_PERMISSION', 'LEAVE_UNPAID'] } }).lean();
+
+//     const absentWithoutPermission = days.filter(d => d.decisionType === 'ABSENT_NO_PERMISSION');
+//     const unpaidLeaveDays         = days.filter(d => d.decisionType === 'LEAVE_UNPAID');
+
+//     return res.json({ userId, year: y, summary: { absentWithoutPermissionDays: absentWithoutPermission.length, unpaidLeaveDays: unpaidLeaveDays.length, totalDeductedDays: absentWithoutPermission.length + unpaidLeaveDays.length } });
+//   } catch (err) {
+//     console.error('getYearlyAbsence error:', err);
+//     return res.status(500).json({ message: 'Failed to load yearly absence' });
+//   }
+// };
+
+
+
+
+
+
 exports.getMonthlyAbsence = async (req, res) => {
   try {
     const { userId, year, month } = req.query;
-    if (!await scopeGuard.canAccessUser(req.user, userId)) return res.status(403).json({ message: 'User outside your scope' });
-    if (!userId || !year || !month) return res.status(400).json({ message: 'userId, year and month are required' });
+    if (!await scopeGuard.canAccessUser(req.user, userId))
+      return res.status(403).json({ message: 'User outside your scope' });
+    if (!userId || !year || !month)
+      return res.status(400).json({ message: 'userId, year and month are required' });
 
     const y = Number(year), m = Number(month) - 1;
-    const days = await DailyAttendanceSummary.find({ tenantId: req.tenantId, user: userId, date: { $gte: new Date(y, m, 1), $lte: new Date(y, m + 1, 0, 23, 59, 59, 999) }, decisionType: { $in: ['ABSENT_NO_PERMISSION', 'LEAVE_UNPAID'] } }).sort({ date: 1 }).lean();
+
+    const days = await DailyAttendanceSummary.find({
+      tenantId: req.tenantId,
+      user: userId,
+      date: { $gte: new Date(y, m, 1), $lte: new Date(y, m + 1, 0, 23, 59, 59, 999) },
+      decisionType: { $in: ['ABSENT_NO_PERMISSION', 'LEAVE_UNPAID'] }
+    }).sort({ date: 1 }).lean();
 
     const absentWithoutPermission = days.filter(d => d.decisionType === 'ABSENT_NO_PERMISSION');
     const unpaidLeaveDays         = days.filter(d => d.decisionType === 'LEAVE_UNPAID');
 
-    return res.json({ userId, year: y, month: m + 1, summary: { absentWithoutPermissionDays: absentWithoutPermission.length, unpaidLeaveDays: unpaidLeaveDays.length, totalDeductedDays: absentWithoutPermission.length + unpaidLeaveDays.length }, days: days.map(d => ({ date: d.date, dayStatus: d.dayStatus, absenceType: d.decisionType === 'ABSENT_NO_PERMISSION' ? 'without_permission' : 'approved_unpaid_leave', absenceSnapshot: d.absenceSnapshot || null, adminOverride: d.adminOverride || null, adminNotes: d.adminNotes || [] })) });
+    return res.json({
+      userId, year: y, month: m + 1,
+      summary: {
+        absentWithoutPermissionDays: absentWithoutPermission.length,
+        unpaidLeaveDays: unpaidLeaveDays.length,
+        totalDeductedDays: absentWithoutPermission.length + unpaidLeaveDays.length
+      },
+      days: days.map(d => ({
+        date: formatDate(d.date), // ✅ normalizeDay بيضمن consistency
+        dayStatus: d.dayStatus,
+        absenceType: d.decisionType === 'ABSENT_NO_PERMISSION'
+          ? 'without_permission'
+          : 'approved_unpaid_leave',
+        absenceSnapshot: d.absenceSnapshot || null,
+        adminOverride:   d.adminOverride   || null,
+        adminNotes:      d.adminNotes      || []
+      }))
+    });
+
   } catch (err) {
     console.error('getMonthlyAbsence error:', err);
     return res.status(500).json({ message: 'Failed to load monthly absence' });
@@ -5998,16 +6153,32 @@ exports.getMonthlyAbsence = async (req, res) => {
 exports.getYearlyAbsence = async (req, res) => {
   try {
     const { userId, year } = req.query;
-    if (!await scopeGuard.canAccessUser(req.user, userId)) return res.status(403).json({ message: 'User outside your scope' });
-    if (!userId || !year) return res.status(400).json({ message: 'userId and year are required' });
+    if (!await scopeGuard.canAccessUser(req.user, userId))
+      return res.status(403).json({ message: 'User outside your scope' });
+    if (!userId || !year)
+      return res.status(400).json({ message: 'userId and year are required' });
 
-    const y    = Number(year);
-    const days = await DailyAttendanceSummary.find({ tenantId: req.tenantId, user: userId, date: { $gte: new Date(y, 0, 1), $lte: new Date(y, 11, 31, 23, 59, 59, 999) }, decisionType: { $in: ['ABSENT_NO_PERMISSION', 'LEAVE_UNPAID'] } }).lean();
+    const y = Number(year);
+
+    const days = await DailyAttendanceSummary.find({
+      tenantId: req.tenantId,
+      user: userId,
+      date: { $gte: new Date(y, 0, 1), $lte: new Date(y, 11, 31, 23, 59, 59, 999) },
+      decisionType: { $in: ['ABSENT_NO_PERMISSION', 'LEAVE_UNPAID'] }
+    }).lean();
 
     const absentWithoutPermission = days.filter(d => d.decisionType === 'ABSENT_NO_PERMISSION');
     const unpaidLeaveDays         = days.filter(d => d.decisionType === 'LEAVE_UNPAID');
 
-    return res.json({ userId, year: y, summary: { absentWithoutPermissionDays: absentWithoutPermission.length, unpaidLeaveDays: unpaidLeaveDays.length, totalDeductedDays: absentWithoutPermission.length + unpaidLeaveDays.length } });
+    return res.json({
+      userId, year: y,
+      summary: {
+        absentWithoutPermissionDays: absentWithoutPermission.length,
+        unpaidLeaveDays: unpaidLeaveDays.length,
+        totalDeductedDays: absentWithoutPermission.length + unpaidLeaveDays.length
+      }
+    });
+
   } catch (err) {
     console.error('getYearlyAbsence error:', err);
     return res.status(500).json({ message: 'Failed to load yearly absence' });

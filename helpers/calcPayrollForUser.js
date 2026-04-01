@@ -1479,6 +1479,15 @@ async function calcPayrollForUser(userId, tenantId, year, month) {
   const dailyBreakdown  = [];
   const policyTimelineMap = new Map();
 
+
+
+//
+    const overtimeQuery = { user: userId, date: { $gte: startDate, $lte: endDate }, status: 'approved' };
+  if (tenantId) overtimeQuery.tenantId = tenantId;
+
+  const overtimeEntries = await OvertimeEntry.find(overtimeQuery).lean();
+
+
   /* =========================
      🔁 Monthly Loop
   ========================= */
@@ -1568,6 +1577,35 @@ async function calcPayrollForUser(userId, tenantId, year, month) {
     row.deductions.transit   = Number(transit.toFixed(2));
     row.total = Number((row.deductions.late + row.deductions.earlyLeave + row.deductions.transit).toFixed(2));
 
+
+    // 🔥 هاتي OT و Bonus لليوم ده
+const dayOT = overtimeEntries.filter(e =>
+  normalizeDay(e.date).getTime() === dayTs && e.type !== 'EXCEPTIONAL'
+);
+
+const dayBonus = overtimeEntries.filter(e =>
+  normalizeDay(e.date).getTime() === dayTs && e.type === 'EXCEPTIONAL'
+);
+
+// 🧮 totals
+const dayOTTotal = dayOT.reduce((sum, e) => sum + (e.amount || 0), 0);
+const dayBonusTotal = dayBonus.reduce((sum, e) => sum + (e.amount || 0), 0);
+
+// ✨ ضيفيهم للـ row
+row.overtime = {
+  total: Number(dayOTTotal.toFixed(2)),
+  entries: dayOT
+};
+
+row.bonus = {
+  total: Number(dayBonusTotal.toFixed(2)),
+  entries: dayBonus
+};
+
+// 🚩 flags (مهمين للفرونت)
+row.hasOvertime = dayOT.length > 0;
+row.hasBonus = dayBonus.length > 0;
+
     dailyBreakdown.push(row);
   }
 
@@ -1580,10 +1618,7 @@ async function calcPayrollForUser(userId, tenantId, year, month) {
      ⏱️ OVERTIME
   ========================= */
   // ✅ tenantId في الـ OvertimeEntry query
-  const overtimeQuery = { user: userId, date: { $gte: startDate, $lte: endDate }, status: 'approved' };
-  if (tenantId) overtimeQuery.tenantId = tenantId;
 
-  const overtimeEntries = await OvertimeEntry.find(overtimeQuery).lean();
 
   let totalOvertimeMinutes = 0;
   for (const entry of overtimeEntries) {

@@ -269,6 +269,7 @@ const attendanceController = require('../controllers/attendanceController');
 // const { protect, adminOnly } = auth || {};
 const { protect, adminOnly } = require('../middleware/auth');
 
+
 // helper: يتأكد أن الهاندلر دالة وإلا يرمى خطأ واضح وقت بدء السيرفر
 function ensureHandler(fn, name) {
   if (typeof fn !== 'function') {
@@ -299,6 +300,11 @@ const {
 const {
   getAttendanceDayDetails
 } = require('../controllers/adminController');
+
+
+const protectAdminActions = require('../middleware/protectAdminActions');
+
+
 const adminScopeMiddleware = require('../middleware/adminScope.middleware');
 
 // فحص الـ middlewares الأساسية
@@ -328,7 +334,8 @@ router.post('/toggle-emergency', protect, adminOnly,  adminScopeMiddleware,
 // router.post('/remote-permissions', protect, adminOnly, ensureHandler(bulkGrantRemotePermission, 'bulkGrantRemotePermission'));
 
 // تحديث سجل حضور يدوياً (Admin)
-router.patch('/attendance/:id', protect, adminOnly,  adminScopeMiddleware,
+router.patch('/attendance/:id', protect, adminOnly,
+  protectAdminActions,  adminScopeMiddleware,
  ensureHandler(adminUpdateAttendance, 'adminUpdateAttendance'));
 
 
@@ -463,14 +470,14 @@ router.use((req, res, next) => {
 router.get(
   '/absence/month',
   protect,
-  adminOnly,adminScopeMiddleware,
+  // adminOnly,adminScopeMiddleware,
   ensureHandler(getMonthlyAbsence, 'getMonthlyAbsence')
 );
 
 router.get(
   '/absence/year',
   protect,
-  adminOnly,adminScopeMiddleware,
+  // adminOnly,adminScopeMiddleware,
   ensureHandler(getYearlyAbsence, 'getYearlyAbsence')
 );
 
