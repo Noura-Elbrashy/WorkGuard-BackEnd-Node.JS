@@ -32,6 +32,10 @@ const {
   getSelfAttendanceSummary,
   getSelfDayDetails,
 
+adminRecalculateDay,
+adminBulkRecalculateDay,
+// adminCloseOpenAttendance,
+adminBulkCloseOpenAttendances,
 } = require("../controllers/adminController");
 
 // const { adminUpdateAttendance } = require("../controllers/attendanceController");
@@ -84,6 +88,14 @@ router.post('/attendance/manual', protect,adminOnly,
 // router.get("/attendance/day-details", protect, getAttendanceDayDetails);
 // router.put("/attendance/:id",protect,adminOnly, adminScopeMiddleware,adminUpdateAttendance );
 
+
+router.post('/attendance/recalculate-day',  protect, adminOnly, adminScopeMiddleware, adminRecalculateDay);
+router.post('/attendance/recalculate-bulk', protect, adminOnly, adminScopeMiddleware, adminBulkRecalculateDay);
+// router.post('/attendance/close-open',       protect, adminOnly, adminScopeMiddleware, adminCloseOpenAttendance);
+router.post('/attendance/close-open-bulk',  protect, adminOnly, adminScopeMiddleware, adminBulkCloseOpenAttendances);
+
+
+
 // ===== Payroll =====
 router.get("/total-salaries", protect, adminOnly, adminScopeMiddleware, getTotalSalaries);
 router.get("/yearly-salaries", protect, adminOnly, adminScopeMiddleware, getYearlySalaries);
@@ -108,4 +120,12 @@ router.get('/my-attendance/day-details', protect, getSelfDayDetails);
 
 //=====================leave year
 
+
+
+
+
+
+// router.post('/attendance/:id/close-open', protect, adminOnly, adminScopeMiddleware, adminCloseOpenAttendance);
+
+// router.post('/attendance/:id/recalculate-day', protect, adminOnly, adminScopeMiddleware, adminRecalculateDay);
 module.exports = router;

@@ -253,6 +253,11 @@ exports.togglePlan = async (req, res) => {
   try {
     const plan = await SubscriptionPlan.findById(req.params.id);
 
+if (!plan)
+  return res.status(404).json({ message: 'Plan not found' });
+
+
+
     if (req.platformUser.role !== 'owner_admin') {
   return res.status(403).json({ message: 'Only owner admin allowed' });
 }

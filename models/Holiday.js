@@ -56,6 +56,8 @@ plan: {
   activatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   cancelledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
 
+
+  timezone: String,
   activatedAt: Date,
   cancelledAt: Date
 }, { timestamps: true });

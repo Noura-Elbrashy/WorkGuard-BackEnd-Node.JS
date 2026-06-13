@@ -259,6 +259,22 @@ const OvertimePolicySchema = new Schema(
       },
     },
 
+    timezoneSnapshot: {
+  timezone: String,
+  source: {
+    type: String,
+    enum: [
+      'tenant',
+      'branch',
+      'user'
+    ]
+  },
+  capturedAt: {
+    type: Date,
+    default: Date.now
+  }
+},
+
     // -----------------------------------------------
     // 🗒️ Audit
     // -----------------------------------------------

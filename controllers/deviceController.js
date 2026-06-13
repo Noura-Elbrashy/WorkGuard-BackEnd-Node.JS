@@ -998,18 +998,42 @@ const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
    ============================================================ */
 exports.registerDevice = async (req, res) => {
   try {
-    const { userAgent, platform } = req.body;
+    const userAgent = req.headers['user-agent'] || 'unknown';
+const { platform } = req.body;
+const { fingerprint } = req.body;
+
+   // const { userAgent, platform } = req.body;
 
     const user = await User.findOne({ _id: req.user._id, tenantId: req.tenantId })
       .select('securitySettings');
     if (!user) return res.status(404).json({ message: 'User not found' });
 
+
+// const existing = await Device.findOne({
+//   tenantId: req.tenantId,
+//   user: req.user._id,
+//   userAgent,
+//   platform
+// });
+
+const existing = await Device.findOne({
+  tenantId: req.tenantId,
+  user: req.user._id,
+  $or: [
+    { deviceFingerprint: fingerprint }
+  ]
+});
+
+if (existing)
+  return res.status(400).json({ message: 'Device already registered' });
+
     const max = user.securitySettings?.maxDevicesAllowed || 3;
 
-    const deviceCount = await Device.countDocuments({
-      tenantId: req.tenantId,
-      user:     req.user._id,
-    });
+   const deviceCount = await Device.countDocuments({
+  tenantId: req.tenantId,
+  user: req.user._id,
+  isActive: true
+});
 
     if (deviceCount >= max)
       return res.status(403).json({ message: 'Maximum number of devices reached' });
@@ -1052,8 +1076,27 @@ exports.approveUserDevice = async (req, res) => {
     if (!userExists) return res.status(404).json({ message: 'User not found' });
 
     const device = await Device.findOne({ tenantId: req.tenantId, user: userId, deviceId });
+
+    
     if (!device)         return res.status(404).json({ message: 'Device not found' });
+
+  //   if (!device.isActive)
+  // return res.status(403).json({ message: 'Device is disabled' });
+
     if (device.approved) return res.status(400).json({ message: 'Device already approved' });
+
+    const conflict = await Device.findOne({
+  tenantId: req.tenantId,
+  deviceId,
+  isActive: true,
+  user: { $ne: userId }
+});
+
+if (conflict) {
+  return res.status(409).json({
+    message: 'Device already active for another employee'
+  });
+}
 
     device.approved   = true;
     device.isActive   = true;
@@ -1082,7 +1125,10 @@ exports.removeUserDevice = async (req, res) => {
 
     if (!userId || !deviceId) return res.status(400).json({ message: 'userId and deviceId are required' });
     if (!isValidId(userId))   return res.sendStatus(400);
-    if (!(await scopeGuard.canAccessUser(req.user, userId))) return res.sendStatus(404);
+
+if (!(await scopeGuard.canAccessUser(req.user, userId))) {
+  return res.status(404).json({ message: 'Device not found' });
+}
 
     const userExists = await User.exists({ _id: userId, tenantId: req.tenantId });
     if (!userExists) return res.status(404).json({ message: 'User not found' });
@@ -1125,6 +1171,12 @@ exports.toggleUserDeviceStatus = async (req, res) => {
     if (!device)          return res.status(404).json({ message: 'Device not found' });
     if (!device.approved) return res.status(400).json({ message: 'Cannot change status of unapproved device' });
 
+    if (typeof isActive !== 'boolean')
+  return res.status(400).json({ message: 'isActive must be boolean' });
+
+if (device.isActive === isActive) {
+  return res.status(400).json({ message: 'Device already in this state' });
+}
     device.isActive = Boolean(isActive);
     await device.save();
 
@@ -1178,7 +1230,7 @@ exports.getUserDevices = async (req, res) => {
       return res.status(403).json({ message: 'User outside your scope' });
 
     const user = await User.findOne({ _id: userId, tenantId: req.tenantId })
-      .select('name email').lean();
+      .select('name email workTimezone').lean();
     if (!user) return res.status(404).json({ message: 'User not found' });
 
     const [devices, total] = await Promise.all([
@@ -1194,6 +1246,12 @@ exports.getUserDevices = async (req, res) => {
       user:       { id: user._id, name: user.name, email: user.email },
       devices,
       pagination: { total, page, pages: Math.ceil(total / limit) },
+      meta: {
+  timezone:
+    user.workTimezone ||
+    req.tenantTimezone
+}
+
     });
 
   } catch (err) {
@@ -1217,7 +1275,7 @@ exports.getPendingDevices = async (req, res) => {
     const baseMatch = {
       tenantId: new mongoose.Types.ObjectId(String(req.tenantId)),
     };
-    console.log('baseMatch:', JSON.stringify(baseMatch));
+   
 
     // ─── Scope: لو الـ scopeGuard بيرجع user IDs محددة ────────────────────
     const scopedUserIds = await scopeGuard.getScopedUserIds(req.user);
@@ -1323,11 +1381,18 @@ exports.getPendingDevices = async (req, res) => {
     res.json({
       data:       devices,
       pagination: { total, page, pages: Math.ceil(total / limit) },
-      stats:      { total: stats.total, pending: stats.pending, approved: stats.approved, disabled: stats.disabled },
+      
+      stats:      { total: stats.total,
+        pending: stats.pending, approved: stats.approved, disabled: stats.disabled },
+
+
+        meta: {
+    timezone: req.tenantTimezone
+  }
+
     });
 
-    console.log('dataResult totalCount:', JSON.stringify(dataResult[0]?.totalCount));
-    console.log('devices count:', dataResult[0]?.data?.length);
+   
 
   } catch (err) {
     console.error('getPendingDevices error:', err);

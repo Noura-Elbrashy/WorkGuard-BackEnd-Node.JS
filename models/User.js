@@ -79,8 +79,16 @@ employmentHistory: [
       enum: ['active', 'resigned', 'terminated', 'suspended'],
       required: true
     },
-    reason: String
-  }
+
+    reason: String,
+
+    changedBy: {
+  type: mongoose.Schema.Types.ObjectId,
+  ref: 'User',
+  default: null,
+},
+  },
+  
 ]
 ,
 currentEmploymentStatus: {
@@ -105,6 +113,12 @@ rehireDate: Date,
       ref: 'Branch'
     },
   ],
+  workTimezone: { type: String, default: null },
+// لو null → يرجع لـ effectiveTZ (tenant أو branch)
+//Timezone خاص بالموظف (workTimezone)
+// ده للـ policy فقط
+//  (حساب الشيفت / late / early)
+
   phone: String,
   address: String,
   salary: Number,
@@ -196,59 +210,6 @@ leaveYear: {
 ]
 
   ,
-  
-//   registeredDevices: [
-//   {
-//     deviceId: {
-//       type: String,
-//       required: true
-//     },
-
-//     userAgent: String,
-//     platform: String,
-
-//     approved: {
-//       type: Boolean,
-//       default: false
-//     },
-
-//     approvedAt: Date,
-//     approvedBy: {
-//       type: mongoose.Schema.Types.ObjectId,
-//       ref: 'User'
-//     },
-
-//     registeredAt: {
-//       type: Date,
-//       default: Date.now
-//     },
-
-//     lastUsed: {
-//       type: Date,
-//       default: Date.now
-//     },
-
-//     isActive: {
-//       type: Boolean,
-//       default: true
-//     },
-
-//     // Security flags 
-//     securityFlags: {
-//       suspiciousActivity: {
-//         type: Boolean,
-//         default: false
-//       },
-//       multipleFailedAttempts: {
-//         type: Number,
-//         default: 0
-//       },
-//       lastFailedAttempt: Date
-//     }
-//   }
-// ]
-// ,
-
 
 
   activationToken: {

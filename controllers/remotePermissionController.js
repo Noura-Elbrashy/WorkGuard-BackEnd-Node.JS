@@ -3526,16 +3526,20 @@ const { validateRemotePermissionInput }                    = require('../helpers
 const scopeGuard                                           = require('../security/scopeGuard');
 const { buildUserScope, buildPermissionReadScope }         = require('../security/scopeQueryBuilder');
 const { sendAlert }                                        = require('../config/nodemailer');
-const normalizeDay                                         = require('../helpers/normalizeDay');
+const { normalizeDay, resolveTimezone } = require('../helpers/normalizeDay'); 
+
 
 const Tenant = require('../models/Tenant');
 const {buildFrontendUrl}=require('../helpers/urlBuilder');
-
+const getScopeTimezone = require('../helpers/getScopeTimezone');
 // ─────────────────────────────────────────────────────────────
 // Internal Helpers
 // ─────────────────────────────────────────────────────────────
 
-const midnight = normalizeDay;
+// const midnight = (date) => normalizeDay(date, req?.tenantTimezone || 'UTC');
+
+const midnight = (date, tz) => normalizeDay(date, tz);
+
 
 const resolveTargetBranches = (reqUser, branchId) => {
   if (branchId) return [mongoose.Types.ObjectId.createFromHexString(branchId)];
@@ -3575,7 +3579,27 @@ exports.grantRemotePermission = async (req, res) => {
   try {
     const { userId, branchId, date, reason } = req.body;
 
-    const validation = validateRemotePermissionInput({ userId, date, branchId, isSingle: true });
+    const [tenant, branchDoc] = await Promise.all([
+  req.tenantId ? Tenant.findById(req.tenantId).select('timezone').lean() : null,
+  branchId ? Branch.findById(branchId).select('timezone').lean() : null,
+]);
+
+// const tz = resolveTimezone(branchDoc, tenant);
+
+const scope =
+ branchId
+  ? 'branch'
+  : 'user';
+
+ const tz = await getScopeTimezone({
+ scope,
+ branch: branchId,
+ user: userId,
+ tenant
+});
+    const validation = validateRemotePermissionInput({ userId, date, branchId, isSingle: true },tz);
+
+    
     if (!validation.valid)
       return res.status(400).json({ code: validation.code, field: validation.field });
 
@@ -3611,16 +3635,25 @@ exports.grantRemotePermission = async (req, res) => {
       }
     }
 
-    const targetDate = midnight(date);
-    const today      = midnight(new Date());
-    if (targetDate < today)
+    // const targetDate = midnight(date);
+    // const today      = midnight(new Date());
+
+
+const targetDate = normalizeDay(date, tz);  
+
+
+const today      = normalizeDay(new Date(), tz); 
+
+     if (targetDate < today)
+    // if (!isFutureDate(date, tz))
       return res.status(400).json({ message: 'Cannot grant permission for a past date' });
 
     const targetBranches = resolveTargetBranches(req.user, branchId);
 
-    const nextDay = new Date(targetDate);
-    nextDay.setDate(nextDay.getDate() + 1);
-
+    // const nextDay = new Date(targetDate);
+    // nextDay.setDate(nextDay.getDate() + 1);
+const nextDay = new Date(targetDate);
+nextDay.setUTCDate(nextDay.getUTCDate() + 1);
     // ✅ tenantId في الـ RemotePermission.findOne
     const existing = await RemotePermission.findOne({
       tenantId: req.tenantId,
@@ -3643,6 +3676,7 @@ exports.grantRemotePermission = async (req, res) => {
       user:      userId,
       branch:    bId,
       date:      targetDate,
+      timezone:tz,
       grantedBy: adminId,
       grantedAt: new Date(),
       reason:    reason || 'Remote work permission',
@@ -3658,19 +3692,31 @@ exports.grantRemotePermission = async (req, res) => {
             ? (await Branch.findOne({ _id: branchId, tenantId: req.tenantId }).select('name').lean())?.name ?? 'Unknown'
             : 'All branches';
 
-          await sendAlert(
-            user.email,
-            'Remote Work Permission Granted',
-            `Hello ${user.name},\n\nYou have been granted a remote work permission.\n\n` +
-            `📅 Date: ${targetDate.toLocaleDateString('en-GB')}\n` +
-            `🏢 Branch: ${branchName}\n` +
-            `📝 Reason: ${reason || 'Remote work permission'}\n\n` +
-            `⚠️ Important: Remote work permission does NOT count as attendance.\n` +
-            `Failure to check in/out will result in an absence record.\n\n` +
-            `Human Resources Department`,
-            true,           
-  req.tenantId  
-          );
+   const formattedDate = targetDate.toLocaleDateString('en-GB', {
+  timeZone: tz,
+});
+
+const tzLabel = tz.replace('_', ' ');
+
+       await sendAlert(
+  user.email,
+  'Remote Work Permission Granted',
+  `Hello ${user.name},<br><br>
+
+You have been granted a remote work permission.<br><br>
+
+📅 Date: ${formattedDate}<br>
+🌍 Timezone: ${tzLabel}<br>
+🏢 Branch: ${branchName}<br>
+📝 Reason: ${reason || 'Remote work permission'}<br><br>
+
+⚠️ Important: Remote work permission does NOT count as attendance.<br>
+Failure to check in/out will result in an absence record.<br><br>
+
+Human Resources Department`,
+  true,
+  req.tenantId
+);
         }
       );
     }
@@ -3716,32 +3762,41 @@ exports.grantRemotePermission = async (req, res) => {
 /* ============================================================
    2. GRANT — bulk
    ============================================================ */
+
 exports.bulkGrantRemotePermission = async (req, res) => {
   const adminId = req.user._id;
 
   try {
     const { userIds, branchId, date, dateFrom, dateTo, reason } = req.body;
 
+    
+    // ✅ timezone
+const [tenant, branchDoc] = await Promise.all([
+  req.tenantId ? Tenant.findById(req.tenantId).select('timezone').lean() : null,
+  branchId ? Branch.findById(branchId).select('timezone').lean() : null,
+]);
+
+const tz = resolveTimezone(branchDoc, tenant);
+
     const validation = validateRemotePermissionInput({
       userIds, branchId, date, dateFrom, dateTo, isBulk: true,
-    });
+    },tz);
     if (!validation.valid)
       return res.status(400).json({ code: validation.code, field: validation.field });
 
     if (branchId === null && req.user.adminScope?.type !== 'GLOBAL')
       return res.status(403).json({ message: 'Only global admins can modify global permissions' });
 
-    // ✅ scopeQuery + tenantId معاً
     const scopeQuery = buildUserScope(req.user);
     let users = [];
 
     if (Array.isArray(userIds) && userIds.length > 0) {
       users = await User.find({
-        _id:                     { $in: userIds },
+        _id: { $in: userIds },
         currentEmploymentStatus: 'active',
         ...scopeQuery,
-        tenantId:                req.tenantId,   // ✅ آخر حاجة دايماً
-      }).select('name email branches').lean();
+        tenantId: req.tenantId,
+      }).select('name email branches workTimezone').lean();
 
       if (users.length === 0)
         return res.status(404).json({ message: 'No active employees found' });
@@ -3749,17 +3804,16 @@ exports.bulkGrantRemotePermission = async (req, res) => {
         return res.status(400).json({ message: 'Some employees were not found or are inactive' });
 
     } else if (branchId) {
-      // ✅ tenantId في الـ Branch.findOne
       const branch = await Branch.findOne({ _id: branchId, tenantId: req.tenantId })
         .select('name').lean();
       if (!branch) return res.status(404).json({ message: 'Branch not found' });
 
       users = await User.find({
         currentEmploymentStatus: 'active',
-        branches:                branchId,
+        branches: branchId,
         ...scopeQuery,
-        tenantId:                req.tenantId,   // ✅ آخر حاجة دايماً
-      }).select('name email branches').lean();
+        tenantId: req.tenantId,
+      }).select('name email branches workTimezone').lean();
 
       if (users.length === 0)
         return res.status(404).json({ message: `No active employees found in branch ${branch.name}` });
@@ -3768,22 +3822,28 @@ exports.bulkGrantRemotePermission = async (req, res) => {
       return res.status(400).json({ message: 'You must specify employees or a branch' });
     }
 
-    // Build date range
+
+
+    // ✅ build dates
     const targetDates = [];
+
     if (date) {
-      targetDates.push(midnight(date));
+      targetDates.push(normalizeDay(date, tz));
     } else if (dateFrom) {
-      const from = midnight(dateFrom);
-      const to   = dateTo ? midnight(dateTo) : midnight(dateFrom);
+      const from = normalizeDay(dateFrom, tz);
+      const to   = dateTo ? normalizeDay(dateTo, tz) : normalizeDay(dateFrom, tz);
+
       const diffDays = Math.ceil((to - from) / (1000 * 60 * 60 * 24));
       if (diffDays > 30)
         return res.status(400).json({ message: 'Cannot grant permissions for more than 30 days at once' });
-      for (let d = new Date(from); d <= to; d.setDate(d.getDate() + 1))
+
+      for (let d = new Date(from); d <= to; d.setUTCDate(d.getUTCDate() + 1)) {
         targetDates.push(new Date(d));
+      }
     }
 
-    const isBranchMode   = Boolean(branchId);
-    const fixedBranches  = isBranchMode ? resolveTargetBranches(req.user, branchId) : null;
+    const isBranchMode = Boolean(branchId);
+    const fixedBranches = isBranchMode ? resolveTargetBranches(req.user, branchId) : null;
 
     const userBranchMap = {};
     if (!isBranchMode) {
@@ -3799,34 +3859,68 @@ exports.bulkGrantRemotePermission = async (req, res) => {
           Object.values(userBranchMap).filter(Boolean).flat().map(String)
         )].map(b => b === 'null' ? null : mongoose.Types.ObjectId.createFromHexString(b));
 
-    const userObjectIds = users.map((u) => u._id);
+    const userObjectIds = users.map(u => u._id);
 
-    // ✅ tenantId في الـ RemotePermission.find
     const existingDocs = await RemotePermission.find({
       tenantId: req.tenantId,
-      user:     { $in: userObjectIds },
-      branch:   { $in: allBranchIds },
-      date:     { $in: targetDates },
+      user: { $in: userObjectIds },
+      branch: { $in: allBranchIds },
+      date: { $in: targetDates },
       isActive: true,
-    }).select('user branch date').lean();
+    }).select('user branch date timezone').lean();
 
+    // ✅ FIXED
     const existingSet = new Set();
-    for (const p of existingDocs)
-      existingSet.add(`${p.user}_${p.branch ?? 'null'}_${midnight(p.date).getTime()}`);
+    for (const p of existingDocs) {
+      existingSet.add(
+        `${p.user}_${p.branch ?? 'null'}_${normalizeDay(p.date, p.timezone || tz).getTime()}`
+      );
+    }
 
-    const toInsert    = [];
+    const toInsert = [];
     const userResults = {};
 
     for (const user of users) {
-      const uid          = String(user._id);
+      const uid = String(user._id);
+
+      const userTZ =
+    isBranchMode
+      ? tz
+      : await getScopeTimezone({
+          scope: 'user',
+          user: user._id,
+          tenant
+        });
+
       const userBranches = isBranchMode ? fixedBranches : userBranchMap[uid];
 
-      if (!userBranches) {
-        userResults[uid] = { userName: user.name, branches: [], grantedDates: [], skippedDates: [], skipReason: 'no_common_branch' };
-        continue;
-      }
+    if (!userBranches) {
+  
 
-      userResults[uid] = { userName: user.name, branches: userBranches.map(b => b ? String(b) : 'global'), grantedDates: [], skippedDates: [], skipReason: null };
+  userResults[uid] = {
+    userName: user.name,
+    timezone: userTZ, 
+    branches: [],
+    grantedDates: [],
+    skippedDates: [],
+    skipReason: 'no_common_branch'
+  };
+  continue;
+}
+
+     
+
+     
+
+     userResults[uid] = {
+        userName: user.name,
+        timezone: userTZ,
+        branches: userBranches.map(b => b ? String(b) : 'global'),
+        grantedDates: [],
+        skippedDates: [],
+        skipReason: null
+      };
+
 
       for (const targetDate of targetDates) {
         let dateGranted = false;
@@ -3834,31 +3928,60 @@ exports.bulkGrantRemotePermission = async (req, res) => {
 
         for (const bId of userBranches) {
           const key = `${user._id}_${bId ?? 'null'}_${targetDate.getTime()}`;
+
           if (existingSet.has(key)) {
             dateSkipped = true;
           } else {
-            // ✅ tenantId في كل document
             toInsert.push({
-              tenantId:  req.tenantId,
-              user:      user._id,
-              branch:    bId,
-              date:      new Date(targetDate),
+              tenantId: req.tenantId,
+              user: user._id,
+              branch: bId,
+              date: new Date(targetDate),
+              // timezone:tz,
+              timezone:userTZ,
               grantedBy: adminId,
               grantedAt: new Date(),
-              reason:    reason || 'Bulk remote work permission',
+              reason: reason || 'Bulk remote work permission',
             });
             dateGranted = true;
           }
         }
 
-        const dateStr = targetDate.toLocaleDateString('en-GB');
+        // const dateStr = normalizeDay(targetDate, tz)
+
+        const dateStr =
+ normalizeDay(
+   targetDate,
+   userTZ
+ )
+  .toISOString()
+  .slice(0, 10);
+
         if (dateGranted && !userResults[uid].grantedDates.includes(dateStr))
           userResults[uid].grantedDates.push(dateStr);
+
         if (dateSkipped && !userResults[uid].skippedDates.includes(dateStr))
           userResults[uid].skippedDates.push(dateStr);
       }
+
+      const granted = userResults[uid].grantedDates.length;
+const skipped = userResults[uid].skippedDates.length;
+
+if (granted > 0 && skipped > 0) {
+  userResults[uid].status = 'partial';
+} else if (granted > 0) {
+  userResults[uid].status = 'fully_granted';
+} else if (skipped > 0) {
+  userResults[uid].status = 'all_skipped';
+} else {
+  userResults[uid].status = 'no_access';
+}
+
     }
 
+
+
+    
     let successCount = 0;
     let skippedCount = existingDocs.length;
 
@@ -3870,103 +3993,108 @@ exports.bulkGrantRemotePermission = async (req, res) => {
         if (bulkErr.code === 11000 || bulkErr.name === 'BulkWriteError') {
           successCount  = bulkErr.result?.nInserted ?? 0;
           skippedCount += bulkErr.writeErrors?.length ?? 0;
-          if (bulkErr.writeErrors?.length) {
-            for (const we of bulkErr.writeErrors) {
-              const doc = toInsert[we.index];
-              if (doc && userResults[String(doc.user)]) {
-                const dateStr = new Date(doc.date).toLocaleDateString('en-GB');
-                userResults[String(doc.user)].grantedDates =
-                  userResults[String(doc.user)].grantedDates.filter(d => d !== dateStr);
-                if (!userResults[String(doc.user)].skippedDates.includes(dateStr))
-                  userResults[String(doc.user)].skippedDates.push(dateStr);
-              }
-            }
-          }
         } else {
           throw bulkErr;
         }
       }
     }
 
-    const results = Object.entries(userResults).map(([userId, info]) => {
-      let status;
-      if (info.skipReason === 'no_common_branch')         status = 'no_access';
-      else if (!info.grantedDates.length && !info.skippedDates.length) status = 'no_dates';
-      else if (!info.skippedDates.length)                 status = 'fully_granted';
-      else if (!info.grantedDates.length)                 status = 'all_skipped';
-      else                                                status = 'partial';
-      return { userId, userName: info.userName, branches: info.branches, grantedCount: info.grantedDates.length, skippedCount: info.skippedDates.length, grantedDates: info.grantedDates, skippedDates: info.skippedDates, skipReason: info.skipReason, status };
+    await auditLog({
+      tenantId: req.tenantId,
+      userId: adminId,
+      action: 'bulkGrantRemotePermission',
+      status: successCount === 0 ? 'warning' : 'success',
+      reason: `Bulk grant: ${successCount} created, ${skippedCount} skipped`,
     });
 
-    const allSkipped = successCount === 0;
-    const hasPartial = results.some(r => r.status === 'partial');
-    const allGranted = results.every(r => r.status === 'fully_granted');
+    for (const user of users) {
+  if (!user.email) continue;
 
-    const usersToEmail = users.filter((u) => userResults[String(u._id)]?.grantedDates.length > 0);
+  const uid = String(user._id);
+  const result = userResults[uid];
 
-    if (usersToEmail.length > 0) {
-      sendEmailSafe(
-        { tenantId: req.tenantId, userId: adminId, action: 'bulkRemotePermissionEmail' },
-        async () => {
-          const branchName = branchId
-            ? (await Branch.findOne({ _id: branchId, tenantId: req.tenantId }).select('name').lean())?.name ?? 'Unknown'
-            : 'All branches';
-          const fromStr = targetDates[0].toLocaleDateString('en-GB');
-          const toStr   = targetDates[targetDates.length - 1].toLocaleDateString('en-GB');
-          await Promise.allSettled(
-            usersToEmail.map((u) =>
-              sendAlert(u.email, 'Remote Work Permission Granted',
-                `Hello ${u.name},\n\nYou have been granted remote work permission.\n\n` +
-                `📅 Period: ${fromStr} to ${toStr}\n🏢 Branch: ${branchName}\n` +
-                `📝 Reason: ${reason || 'Bulk remote work permission'}\n\n` +
-                `⚠️ Important: Remote work permission does NOT count as attendance.\nHuman Resources Department`,
-                true,           
-  req.tenantId  
-              ).catch((e) => {
-                Log.create({ tenantId: req.tenantId, userId: adminId, action: 'bulkRemotePermissionEmail', status: 'warning', reason: `Failed to send to ${u.email}: ${e.message}` }).catch(() => {});
-              })
-            )
-          );
-        }
+  if (!result || result.grantedDates.length === 0) continue;
+
+  const userTZ = result.timezone;
+  const tzLabel = userTZ.replace('_', ' ');
+
+const formatDate = (d) =>
+  new Date(d).toLocaleDateString('en-GB', { timeZone: userTZ });
+
+const dates = result.grantedDates.sort();
+
+let dateDisplay = '';
+
+if (dates.length === 1) {
+  dateDisplay = `📅 Date: ${formatDate(dates[0])}`;
+} else {
+  const first = new Date(dates[0]);
+  const last  = new Date(dates[dates.length - 1]);
+
+  const diffDays = (last - first) / (1000 * 60 * 60 * 24);
+
+  if (diffDays === dates.length - 1) {
+    // ✅ متتالية
+    // dateDisplay = `📅 From ${dates[0]} → ${dates[dates.length - 1]}`;
+    dateDisplay = `📅 From ${formatDate(dates[0])} → ${formatDate(dates[dates.length - 1])}`;
+
+  } else {
+    // ❌ مش متتالية
+    // dateDisplay = dates.map(d => `📅 ${d}`).join('<br>');
+    dateDisplay = dates.map(d => `📅 ${formatDate(d)}`).join('<br>');
+  }
+}
+
+const branchLabel = branchId ? 'Selected Branch' : 'Multiple / Global';
+
+  sendEmailSafe(
+    { tenantId: req.tenantId, userId: adminId, action: 'bulkRemotePermissionEmail' },
+    async () => {
+      await sendAlert(
+        user.email,
+        'Remote Work Permission Granted (Bulk)',
+        `Hello ${user.name},<br><br>`+
+        `You have been granted remote work permissions:<br><br>` +
+
+`${dateDisplay}<br><br>` +
+        
+        `🌍 Timezone: ${tzLabel}<br>` +
+        `🏢 Scope: ${branchLabel}<br><br>`+
+
+        `⚠️ Important: Remote work permission does NOT count as attendance.<br>` +
+`Failure to check in/out will result in an absence record.<br><br>` +
+
+`Human Resources Department`,
+        true,
+        req.tenantId
       );
     }
-
-    // ✅ tenantId في الـ auditLog
-    await auditLog({
-      tenantId:  req.tenantId,
-      userId:    adminId,
-      action:    'bulkGrantRemotePermission',
-      branchId:  branchId || null,
-      status:    allSkipped ? 'warning' : 'success',
-      reason:    `Bulk grant: ${successCount} created, ${skippedCount} skipped (${users.length} employees, ${targetDates.length} days)`,
-      metadata:  { usersCount: users.length, datesCount: targetDates.length, successCount, skippedCount },
-    });
+  );
+}
 
     return res.status(200).json({
-      summary:      allGranted ? 'All permissions granted successfully' : allSkipped ? 'All permissions already exist — nothing was created' : `Partially granted: ${successCount} new, ${skippedCount} already existed`,
-      usersCount:   users.length,
-      datesCount:   targetDates.length,
+      usersCount: users.length,
+      datesCount: targetDates.length,
       successCount,
       skippedCount,
-      totalExpected: toInsert.length + existingDocs.length,
-      results,
-      allGranted,
-      allSkipped,
-      hasPartial,
+      results: Object.values(userResults),
     });
 
   } catch (err) {
     console.error('[bulkGrantRemotePermission]', err);
+
     await auditLog({
       tenantId: req.tenantId,
-      userId:   adminId,
-      action:   'bulkGrantRemotePermission',
-      status:   'error',
-      reason:   err.message,
+      userId: adminId,
+      action: 'bulkGrantRemotePermission',
+      status: 'error',
+      reason: err.message,
     });
+
     return res.status(500).json({ message: 'Failed to grant remote permissions' });
   }
 };
+
 
 
 /* ============================================================
@@ -3974,8 +4102,10 @@ exports.bulkGrantRemotePermission = async (req, res) => {
    ============================================================ */
 exports.getRemotePermissions = async (req, res) => {
   try {
-    console.log('tenantId:', req.tenantId);
-    console.log('user adminScope:', req.user.adminScope);
+    // if(process.env.NODE_ENV === 'development'){
+    //   console.log('tenantId:', req.tenantId);
+    //   console.log('user adminScope:', req.user.adminScope);
+    // }
 
     const {
       page = 1, limit = 20, branchId, userId,
@@ -3995,9 +4125,19 @@ exports.getRemotePermissions = async (req, res) => {
     // ✅ tenantId أول حاجة في الـ filter
     // const filter = { tenantId: req.tenantId };
 
-  const filter = { 
-  tenantId: new mongoose.Types.ObjectId(String(req.tenantId))  
+if (!mongoose.Types.ObjectId.isValid(req.tenantId)) {
+  return res.status(400).json({ message: 'Invalid tenantId' });
+}
+    const filter = { 
+  tenantId: new mongoose.Types.ObjectId(req.tenantId)
 };
+
+const tenant =
+ await Tenant.findById(req.tenantId)
+   .select('timezone')
+   .lean();
+
+
 
     const permScope = buildPermissionReadScope(req.user, 'standalone');
     if (permScope.$or) {
@@ -4016,40 +4156,181 @@ exports.getRemotePermissions = async (req, res) => {
       filter.branch = mongoose.Types.ObjectId.createFromHexString(branchId);
     }
 
-    const today = midnight(new Date());
+    if (dateFrom || dateTo) {
+ filter.date = {};
 
-    if (status === 'active') {
-      filter.isActive = true;
-      filter.date     = { $gte: dateFrom ? new Date(Math.max(new Date(dateFrom), today)) : today };
-      if (dateTo) filter.date.$lte = (() => { const d = new Date(dateTo); d.setHours(23,59,59,999); return d; })();
-    } else if (status === 'expired') {
-      filter.isActive = true;
-      filter.date     = { $lt: today };
-      if (dateFrom) filter.date.$gte = new Date(dateFrom);
-    } else if (status === 'revoked') {
-      filter.isActive = false;
-      if (dateFrom || dateTo) {
-        filter.date = {};
-        if (dateFrom) filter.date.$gte = new Date(dateFrom);
-        if (dateTo)   { const d = new Date(dateTo); d.setHours(23,59,59,999); filter.date.$lte = d; }
-      }
-    } else {
-      if (dateFrom || dateTo) {
-        filter.date = {};
-        if (dateFrom) filter.date.$gte = new Date(dateFrom);
-        if (dateTo)   { const d = new Date(dateTo); d.setHours(23,59,59,999); filter.date.$lte = d; }
-      }
+ if (dateFrom)
+   filter.date.$gte =
+      normalizeDay(
+        dateFrom,
+        tenant?.timezone || 'UTC'
+      );
+
+ if (dateTo){
+   const end =
+      new Date(
+        normalizeDay(
+          dateTo,
+          tenant?.timezone || 'UTC'
+        )
+      );
+
+   end.setUTCDate(
+      end.getUTCDate()+1
+   );
+
+   filter.date.$lt=end;
+ }
+}
+// const [tenant, branchDoc] = await Promise.all([
+//   req.tenantId ? Tenant.findById(req.tenantId).select('timezone').lean() : null,
+//   branchId ? Branch.findById(branchId).select('timezone').lean() : null,
+// ]);
+
+// const tz = resolveTimezone(branchDoc, tenant);
+
+
+// const today = normalizeDay(new Date(), tz); 
+
+    // const today = midnight(new Date());
+
+
+    // date ranges:
+// if (status === 'active') {
+//   filter.isActive = true;
+//   // const fromDate  = dateFrom
+//   //   ? new Date(Math.max(normalizeDay(dateFrom, tz), today))
+//   //   : today;
+//   const fromDate = dateFrom
+//   ? (normalizeDay(dateFrom, tz) > today
+//       ? normalizeDay(dateFrom, tz)
+//       : today)
+//   : today;
+  
+//   filter.date = { $gte: fromDate };
+//   if (dateTo) {
+//    const end = new Date(normalizeDay(dateTo, tz));
+// end.setUTCDate(end.getUTCDate() + 1); // ✅
+//     filter.date.$lt = end;
+//   }
+// } else if (status === 'expired') {
+//   filter.isActive = true;
+//   filter.date     = { $lt: today };
+//   if (dateFrom) filter.date.$gte = normalizeDay(dateFrom, tz); // ✅
+// }else
+  
+
+
+  if (status === 'revoked') {
+  filter.isActive = false;
+  if (dateFrom || dateTo) {
+    filter.date = {};
+    if (dateFrom) filter.date.$gte = normalizeDay(dateFrom, tz); // ✅
+    if (dateTo) {
+      const end = new Date(normalizeDay(dateTo, tz));
+end.setUTCDate(end.getUTCDate() + 1); // ✅
+      filter.date.$lt = end;
     }
-    console.log('filter:', JSON.stringify(filter));
+  }
+} else {
+  if (dateFrom || dateTo) {
+    filter.date = {};
+    if (dateFrom) filter.date.$gte = normalizeDay(dateFrom, 
+      tenant?.timezone || 'UTC'
+     // tz
+    ); // ✅
+    if (dateTo) {
+     const end = new Date(normalizeDay(dateTo, tenant?.timezone || 'UTC'
+    //  tz
+    ));
+end.setUTCDate(end.getUTCDate() + 1);
+
+      filter.date.$lt = end;
+    }
+  }
+}
+    // if (status === 'active') {
+    //   filter.isActive = true;
+    //   filter.date     = { $gte: dateFrom ? new Date(Math.max(new Date(dateFrom), today)) : today };
+    //   if (dateTo) filter.date.$lte = (() => { const d = new Date(dateTo); d.setHours(23,59,59,999); return d; })();
+    // } else if (status === 'expired') {
+    //   filter.isActive = true;
+    //   filter.date     = { $lt: today };
+    //   if (dateFrom) filter.date.$gte = new Date(dateFrom);
+    // } else if (status === 'revoked') {
+    //   filter.isActive = false;
+    //   if (dateFrom || dateTo) {
+    //     filter.date = {};
+    //     if (dateFrom) filter.date.$gte = new Date(dateFrom);
+    //     if (dateTo)   { const d = new Date(dateTo); d.setHours(23,59,59,999); filter.date.$lte = d; }
+    //   }
+    // } else {
+    //   if (dateFrom || dateTo) {
+    //     filter.date = {};
+    //     if (dateFrom) filter.date.$gte = new Date(dateFrom);
+    //     if (dateTo)   { const d = new Date(dateTo); d.setHours(23,59,59,999); filter.date.$lte = d; }
+    //   }
+    // }
+
+
+
+    // if (process.env.NODE_ENV === 'development') {
+    // console.log('filter:', JSON.stringify(filter));}
 
     const pipeline = [
       { $match: filter },
+{
+ $addFields:{
+   permissionStatus:{
+    $cond:[
+      {
+       $lt:[
+        '$date',
+        {
+         $dateTrunc:{
+          date:'$$NOW',
+          unit:'day',
+          timezone:{
+            $ifNull:[
+              '$timezone',
+              'UTC'
+            ]
+          }
+         }
+        }
+       ]
+      },
+      'expired',
+      'active'
+    ]
+   }
+ }
+},
+
       { $lookup: { from: 'users',    localField: 'user',      foreignField: '_id', as: '_user',      pipeline: [{ $project: { name: 1, email: 1 } }] } },
       { $unwind: { path: '$_user',      preserveNullAndEmptyArrays: true } },
       { $lookup: { from: 'branches', localField: 'branch',    foreignField: '_id', as: '_branch',    pipeline: [{ $project: { name: 1 } }] } },
       { $unwind: { path: '$_branch',    preserveNullAndEmptyArrays: true } },
       { $lookup: { from: 'users',    localField: 'grantedBy', foreignField: '_id', as: '_grantedBy', pipeline: [{ $project: { name: 1 } }] } },
+
+
       { $unwind: { path: '$_grantedBy', preserveNullAndEmptyArrays: true } },
+
+      {
+  $lookup: {
+    from: 'users',
+    localField: 'revokedBy',
+    foreignField: '_id',
+    as: '_revokedBy',
+    pipeline: [{ $project: { name: 1 } }]
+  }
+},
+{
+  $unwind: {
+    path: '$_revokedBy',
+    preserveNullAndEmptyArrays: true
+  }
+}
     ];
 
     if (search) {
@@ -4060,26 +4341,47 @@ exports.getRemotePermissions = async (req, res) => {
       ]}});
     }
 
+      if(
+ status==='active' ||
+ status==='expired'
+){
+ pipeline.push({
+   $match:{
+     permissionStatus:status
+   }
+ });
+}
     const sortField = sortBy === 'date' ? 'date' : '_user.name';
     pipeline.push({ $sort: { [sortField]: sortOrder === 'asc' ? 1 : -1 } });
+
+      const countPipeline = [...pipeline, { $count: 'total' }];
+    pipeline.push({ $skip: skip }, { $limit: limitNum });
+
 
     pipeline.push({ $project: {
       _id:       0,
       userId:    '$_user._id',
       userName:  '$_user.name',
       userEmail: '$_user.email',
+      
       permission: {
         _id:           '$_id',
         date:          '$date',
+        timezone:'$timezone',
         branchId:      '$_branch._id',
         branchName:    '$_branch.name',
         grantedBy:     '$_grantedBy._id',
         grantedByName: '$_grantedBy.name',
         grantedAt:     '$grantedAt',
+        permissionStatus:'$permissionStatus',
+        isActive:'$isActive',
+
         reason:        '$reason',
         revoked:       { $eq: ['$isActive', false] },
         revokedAt:     '$revokedAt',
-        revokedBy:     '$revokedBy',
+        revokedByName: {
+  $ifNull: ['$_revokedBy.name', null]
+},
         revokedReason: '$revokedReason',
         isUsed:        '$isUsed',
         usedAt:        '$usedAt',
@@ -4087,9 +4389,7 @@ exports.getRemotePermissions = async (req, res) => {
       },
     }});
 
-    const countPipeline = [...pipeline, { $count: 'total' }];
-    pipeline.push({ $skip: skip }, { $limit: limitNum });
-
+  
     const [countResult, permissions] = await Promise.all([
       RemotePermission.aggregate(countPipeline),
       RemotePermission.aggregate(pipeline),
@@ -4097,10 +4397,22 @@ exports.getRemotePermissions = async (req, res) => {
 
     const total = countResult[0]?.total ?? 0;
 
+// if (process.env.NODE_ENV === 'development') {
+//  console.log('total:', total);
+// console.log('permissions count:', permissions.length);}
 
-   console.log('total:', total);
-    console.log('permissions count:', permissions.length);
+// بعد const filter = { tenantId: req.tenantId };
+const rawCount = await RemotePermission.countDocuments({ tenantId: req.tenantId });
 
+// if (process.env.NODE_ENV === 'development') {
+// console.log('🔥 RAW COUNT:', rawCount);}
+
+// وده كمان
+const rawAll = await RemotePermission.find({ tenantId: req.tenantId }).limit(3).lean();
+
+
+// if (process.env.NODE_ENV === 'development') {
+// console.log('🔥 SAMPLE DOCS:', JSON.stringify(rawAll, null, 2));}
 
     return res.json({
       permissions,
@@ -4160,6 +4472,51 @@ exports.revokeRemotePermission = async (req, res) => {
 
     await permission.revoke(adminId, reason);
 
+    // ✅ email after revoke
+const user = await User.findOne({
+  _id: userId,
+  tenantId: req.tenantId,
+}).select('name email');
+
+if (user?.email) {
+  const tz = permission.timezone;
+
+  const formattedDate = new Date(permission.date).toLocaleDateString('en-GB', {
+    timeZone: tz,
+  });
+
+  const tzLabel = tz.replace('_', ' ');
+
+  const branchName = permission.branch
+    ? (await Branch.findOne({ _id: permission.branch, tenantId: req.tenantId })
+        .select('name')
+        .lean())?.name ?? 'Unknown'
+    : 'All branches';
+
+  sendEmailSafe(
+    { tenantId: req.tenantId, userId: adminId, action: 'revokeRemotePermissionEmail' },
+    async () => {
+      await sendAlert(
+        user.email,
+        'Remote Work Permission Revoked',
+        `Hello ${user.name},<br><br>
+
+Your remote work permission has been revoked.<br><br>
+
+📅 Date: ${formattedDate}<br>
+🌍 Timezone: ${tzLabel}<br>
+🏢 Branch: ${branchName}<br>
+📝 Reason: ${reason || 'Revoked by administrator'}<br><br>
+
+⚠️ Please ensure attendance is properly recorded for this day.<br><br>
+
+Human Resources Department`,
+        true,
+        req.tenantId
+      );
+    }
+  );
+}
     // ✅ tenantId في الـ auditLog
     await auditLog({
       tenantId: req.tenantId,
@@ -4191,10 +4548,26 @@ exports.getPermissionsStats = async (req, res) => {
         return res.status(403).json({ message: 'You are not allowed to access this branch' });
     }
 
-    const today = midnight(new Date());
+    const tenant =
+ await Tenant.findById(req.tenantId)
+   .select('timezone')
+   .lean();
+
+// const [tenant, branchDoc] = await Promise.all([
+//   req.tenantId ? Tenant.findById(req.tenantId).select('timezone').lean() : null,
+//   branchId ? Branch.findById(branchId).select('timezone').lean() : null,
+// ]);
+
+// const tz = resolveTimezone(branchDoc, tenant);
+
+
+// const today = normalizeDay(new Date(), tz); // ✅
+
+
+    // const today = midnight(new Date());
 
     // ✅ tenantId أول حاجة
-    const filter = { tenantId: req.tenantId, isActive: true };
+    const filter = { tenantId: new mongoose.Types.ObjectId(req.tenantId), isActive: true };
 
     const permScope = buildPermissionReadScope(req.user, 'standalone');
     if (permScope.$or) filter.$and = [{ $or: permScope.$or }];
@@ -4206,22 +4579,124 @@ exports.getPermissionsStats = async (req, res) => {
     }
 
     if (dateFrom || dateTo) {
-      filter.date = {};
-      if (dateFrom) filter.date.$gte = new Date(dateFrom);
-      if (dateTo) { const d = new Date(dateTo); d.setHours(23,59,59,999); filter.date.$lte = d; }
-    }
+  filter.date = {};
+  if (dateFrom) filter.date.$gte = normalizeDay(dateFrom, 
+    tenant?.timezone || 'UTC'
+  //  tz
+  ); // ✅
+  if (dateTo) {
+    const end = new Date(normalizeDay(dateTo,
+      tenant?.timezone || 'UTC'
+    //  tz
+    
+    ));
+end.setUTCDate(end.getUTCDate() + 1); // ✅
+    filter.date.$lt = end;
+  }
+}
+    // if (dateFrom || dateTo) {
+    //   filter.date = {};
+    //   if (dateFrom) filter.date.$gte = new Date(dateFrom);
+    //   if (dateTo) { const d = new Date(dateTo); d.setHours(23,59,59,999); filter.date.$lte = d; }
+    // }
 
-    const [result] = await RemotePermission.aggregate([
-      { $match: filter },
-      { $group: {
-          _id:         null,
-          total:       { $sum: 1 },
-          active:      { $sum: { $cond: [{ $gte: ['$date', today] }, 1, 0] } },
-          expired:     { $sum: { $cond: [{ $lt:  ['$date', today] }, 1, 0] } },
-          uniqueUsers: { $addToSet: '$user' },
-      }},
-      { $project: { _id: 0, total: 1, active: 1, expired: 1, uniqueUsers: { $size: '$uniqueUsers' } } },
-    ]);
+    // const [result] = await RemotePermission.aggregate([
+    //   { $match: filter },
+    //   { $group: {
+    //       _id:         null,
+    //       total:       { $sum: 1 },
+    //       active:      { $sum: { $cond: [{ $gte: ['$date', today] }, 1, 0] } },
+    //       expired:     { $sum: { $cond: [{ $lt:  ['$date', today] }, 1, 0] } },
+    //       uniqueUsers: { $addToSet: '$user' },
+    //   }},
+    //   { $project: { _id: 0, total: 1, active: 1, expired: 1, uniqueUsers: { $size: '$uniqueUsers' } } },
+    // ]);
+
+    const [result] =
+ await RemotePermission.aggregate([
+
+ { $match: filter },
+
+ {
+  $addFields:{
+   permissionStatus:{
+    $cond:[
+      {
+       $lt:[
+        '$date',
+        {
+         $dateTrunc:{
+          date:'$$NOW',
+          unit:'day',
+          timezone:{
+            $ifNull:[
+              '$timezone',
+              'UTC'
+            ]
+          }
+         }
+        }
+       ]
+      },
+      'expired',
+      'active'
+    ]
+   }
+  }
+ },
+
+ {
+  $group:{
+   _id:null,
+
+   total:{ $sum:1 },
+
+   active:{
+    $sum:{
+      $cond:[
+        {$eq:[
+          '$permissionStatus',
+          'active'
+        ]},
+        1,
+        0
+      ]
+    }
+   },
+
+   expired:{
+    $sum:{
+      $cond:[
+        {$eq:[
+          '$permissionStatus',
+          'expired'
+        ]},
+        1,
+        0
+      ]
+    }
+   },
+
+   uniqueUsers:{
+    $addToSet:'$user'
+   }
+  }
+ },
+
+ {
+  $project:{
+   _id:0,
+   total:1,
+   active:1,
+   expired:1,
+   uniqueUsers:{
+    $size:'$uniqueUsers'
+   }
+  }
+ }
+
+]);
+
 
     return res.json(result ?? { total: 0, active: 0, expired: 0, uniqueUsers: 0 });
 

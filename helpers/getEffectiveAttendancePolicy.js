@@ -507,54 +507,348 @@
 // };
 
 
-//-------------------------------------------------------------------------
 
-// helpers/getEffectiveAttendancePolicy.js
-// ✅ tenantId مضاف في كل query داخل الـ helper
-// ✅ المنطق الأصلي محفوظ 100%
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+// //-------------------------------------------------------------------------
+
+// // helpers/getEffectiveAttendancePolicy.js
+// // ✅ tenantId مضاف في كل query داخل الـ helper
+// // ✅ المنطق الأصلي محفوظ 100%
+
+// const AttendancePolicy = require('../models/AttendancePolicy');
+// const normalizeDay     = require('./normalizeDay');
+// const User             = require('../models/User');
+// const Branch           = require('../models/Branch');
+
+// // ─────────────────────────────────────────────────────────────
+// // Cache
+// // ─────────────────────────────────────────────────────────────
+// const policyCache = new Map();
+// const POLICY_TTL  = 30 * 60 * 1000; // 30 min
+
+// function makePolicyKey({ tenantId, userId, role, branchId, date }) {
+//   return [
+//     tenantId  || 'NO_TENANT',
+//     userId    || 'ALL',
+//     role      || 'NO_ROLE',
+//     branchId  || 'NO_BRANCH',
+//     normalizeDay(date).toISOString().slice(0, 10),
+//   ].join('|');
+// }
+
+// // ─────────────────────────────────────────────────────────────
+// // Main function
+// // ─────────────────────────────────────────────────────────────
+// async function getEffectiveAttendancePolicy({
+//   tenantId,          // ✅ مطلوب دايماً
+//   userId,
+//   role,
+//   branchId,
+//   date = new Date(),
+// }) {
+//   date = normalizeDay(date);
+
+//   // Cache check — tenantId جزء من الـ cache key
+//   const cacheKey = makePolicyKey({ tenantId, userId, role, branchId, date });
+//   const cached   = policyCache.get(cacheKey);
+//   if (cached && Date.now() < cached.expiresAt) return cached.data;
+
+//   // ─────────────────────────────────────────────────────────
+//   // Multi-branch check
+//   // ─────────────────────────────────────────────────────────
+//   // ✅ tenantId في الـ User.findById (findOne بـ tenantId أأمن)
+//   const user = userId
+//     ? await User.findOne({ _id: userId, ...(tenantId ? { tenantId } : {}) }).lean()
+//     : null;
+
+//   const isMultiBranch = user
+//     ? Array.isArray(user.branches) && user.branches.length > 1
+//     : false;
+
+//   // ─────────────────────────────────────────────────────────
+//   // Scope conditions
+//   // ─────────────────────────────────────────────────────────
+//   const scopeConditions = [{ scope: 'global' }];
+
+//   if (!isMultiBranch && branchId)
+//     scopeConditions.push({ scope: 'branch', scopeId: branchId });
+
+//   if (role)
+//     scopeConditions.push({ scope: 'role', role });
+
+//   if (userId)
+//     scopeConditions.push({ scope: 'user', scopeId: userId });
+
+//   // ─────────────────────────────────────────────────────────
+//   // Query — ✅ tenantId في الـ AttendancePolicy.find
+//   // ─────────────────────────────────────────────────────────
+//   const query = {
+//     active: true,
+//     $and: [
+//       { $or: scopeConditions },
+//       { effectiveFrom: { $lte: date } },
+//       { $or: [{ effectiveTo: null }, { effectiveTo: { $gte: date } }] },
+//     ],
+//   };
+
+//   // ✅ لو عندنا tenantId نضيفه
+//   if (tenantId) query.tenantId = tenantId;
+
+//   const policies = await AttendancePolicy.find(query).lean();
+
+//   // ─────────────────────────────────────────────────────────
+//   // Sort by priority
+//   // ─────────────────────────────────────────────────────────
+//   const priority = { global: 1, branch: 2, role: 3, user: 4 };
+
+//   policies.sort((a, b) => {
+//     const diff = (priority[a.scope] || 0) - (priority[b.scope] || 0);
+//     if (diff === 0 && a.version && b.version) return a.version - b.version;
+//     return diff;
+//   });
+
+//   const winningPolicy = policies.at(-1) || null;
+
+//   // ─────────────────────────────────────────────────────────
+//   // Debug log
+//   // ─────────────────────────────────────────────────────────
+//   console.log('🔍 Policy Resolution:', {
+//     tenantId:     tenantId?.toString().slice(-6),
+//     userId:       userId?.toString().slice(-6),
+//     role,
+//     branchId:     branchId?.toString().slice(-6),
+//     isMultiBranch,
+//     foundPolicies: policies.length,
+//     scopes:       policies.map(p => p.scope),
+//     selected:     winningPolicy?.scope || 'none',
+//   });
+
+//   if (winningPolicy) {
+//     console.log('✅ Selected Policy:', {
+//       scope: winningPolicy.scope,
+//       id:    winningPolicy._id.toString().slice(-6),
+//       grace: winningPolicy.grace,
+//       rates: winningPolicy.rates,
+//     });
+//   } else {
+//     console.warn('⚠️ No policy found - using hard defaults');
+//   }
+
+//   // ─────────────────────────────────────────────────────────
+//   // Build result with defaults
+//   // ─────────────────────────────────────────────────────────
+//   const result = {
+//     grace:   { lateMinutes: 0, earlyLeaveMinutes: 0 },
+//     rates:   { latePerMinute: 0, earlyLeavePerMinute: 0, transitPerMinute: 0 },
+//     absence: { deductSalary: true, dayRate: 1, paid: false },
+//   };
+
+//   if (winningPolicy?.grace)   Object.assign(result.grace,   winningPolicy.grace);
+//   if (winningPolicy?.rates)   Object.assign(result.rates,   winningPolicy.rates);
+//   if (winningPolicy?.absence) Object.assign(result.absence, winningPolicy.absence);
+
+//   // ─────────────────────────────────────────────────────────
+//   // Resolve scope name
+//   // ✅ tenantId في كل الـ sub-queries
+//   // ─────────────────────────────────────────────────────────
+//   let scopeName = null;
+
+//   if (winningPolicy) {
+//     if (winningPolicy.scope === 'branch' && winningPolicy.scopeId) {
+//       // ✅ tenantId في الـ Branch query
+//       const branchDoc = await Branch.findOne({
+//         _id:      winningPolicy.scopeId,
+//         ...(tenantId ? { tenantId } : {}),
+//       }).select('name').lean();
+//       scopeName = branchDoc?.name || null;
+//     }
+
+//     if (winningPolicy.scope === 'role')
+//       scopeName = winningPolicy.role;
+
+//     if (winningPolicy.scope === 'user') {
+//       // ✅ tenantId في الـ User query
+//       const userDoc = await User.findOne({
+//         _id:      winningPolicy.scopeId,
+//         ...(tenantId ? { tenantId } : {}),
+//       }).select('name').lean();
+//       scopeName = userDoc?.name || null;
+//     }
+
+//     if (winningPolicy.scope === 'global')
+//       scopeName = 'Global Policy';
+//   }
+
+//   // ─────────────────────────────────────────────────────────
+//   // Metadata
+//   // ─────────────────────────────────────────────────────────
+//   result.policyId           = winningPolicy?._id    || null;
+//   result.scope              = winningPolicy?.scope  || 'default';
+//   result.scopeId            = winningPolicy?.scopeId || null;
+//   result.role               = winningPolicy?.role   || null;
+//   result.version            = winningPolicy?.version || 1;
+//   result.dailySalarySnapshot = null;
+//   result.capturedAt         = new Date();
+//   result.scopeName          = scopeName;
+
+//   // Cache
+//   policyCache.set(cacheKey, { data: result, expiresAt: Date.now() + POLICY_TTL });
+
+//   return result;
+// }
+
+// module.exports = {
+//   getEffectiveAttendancePolicy,
+//   clearPolicyCache: () => policyCache.clear(),
+// };
+
+
+
+
+
+
+
+
+
+//-------------------------tz-------------------------------
+//helpers/getEffectiveAttendancePolicy
+
+// 🚨 POLICY RESOLUTION RULE:
+// - Multi-branch users DO NOT use branch policies
+// - Priority order:
+//   User > Role > Global
+// - Branch policies apply ONLY for single-branch users
+
+const mongoose = require('mongoose');
 const AttendancePolicy = require('../models/AttendancePolicy');
-const normalizeDay     = require('./normalizeDay');
-const User             = require('../models/User');
-const Branch           = require('../models/Branch');
+const { normalizeDay, resolveTimezone ,isValidTimezone, getDayBoundaries} = require('./normalizeDay'); // ✅
+const User   = require('../models/User');
+const Branch = require('../models/Branch');
+const Tenant = require('../models/Tenant'); // ✅ جديد
 
-// ─────────────────────────────────────────────────────────────
-// Cache
-// ─────────────────────────────────────────────────────────────
 const policyCache = new Map();
-const POLICY_TTL  = 30 * 60 * 1000; // 30 min
+const POLICY_TTL  = 30 * 60 * 1000;
 
-function makePolicyKey({ tenantId, userId, role, branchId, date }) {
+
+// formatDateKey(date, timezone),
+//     timezone || 'UTC' 
+
+function formatDateKey(date, timezone = 'UTC') {
+  return normalizeDay(date, timezone).toISOString().slice(0, 10);
+}
+
+function makePolicyKey({ tenantId, userId, role, branchId, date, timezone }) {
+  const tz = timezone || 'UTC';
+
   return [
     tenantId  || 'NO_TENANT',
     userId    || 'ALL',
     role      || 'NO_ROLE',
     branchId  || 'NO_BRANCH',
-    normalizeDay(date).toISOString().slice(0, 10),
+    formatDateKey(date, tz),
+    tz
   ].join('|');
 }
 
-// ─────────────────────────────────────────────────────────────
-// Main function
-// ─────────────────────────────────────────────────────────────
 async function getEffectiveAttendancePolicy({
-  tenantId,          // ✅ مطلوب دايماً
+  tenantId,
   userId,
   role,
   branchId,
   date = new Date(),
+   timezone
+  
 }) {
-  date = normalizeDay(date);
+   let tz = timezone;
+  let tenant = null;
+  let branch = null;
 
-  // Cache check — tenantId جزء من الـ cache key
-  const cacheKey = makePolicyKey({ tenantId, userId, role, branchId, date });
+// // ✅ fallback لو مفيش timezone
+//   if (!tz||!isValidTimezone(tz)) {
+//     [tenant, branch] = await Promise.all([
+//       tenantId
+//         ? Tenant.findById(tenantId).select('timezone').lean()
+//         : null,
+//       branchId
+//         ? Branch.findOne({ _id: branchId, ...(tenantId ? { tenantId } : {}) })
+//             .select('timezone').lean()
+//         : null,
+//     ]);
+
+//     tz = resolveTimezone(branch, tenant);
+
+//     // ✅ warning
+//     if (!branch?.timezone) {
+//       console.warn('⚠️ Fallback to tenant timezone', {
+//         tenantId,
+//         branchId,
+//         userId,
+//       });
+//     }
+//   }
+const validBranchId =
+  branchId && mongoose.Types.ObjectId.isValid(branchId)
+    ? branchId
+    : null;
+
+if (!tz || !isValidTimezone(tz)) {
+  [tenant, branch] = await Promise.all([
+    tenantId
+      ? Tenant.findById(tenantId).select('timezone').lean()
+      : null,
+
+    validBranchId
+      ? Branch.findOne({
+          _id: validBranchId,
+          ...(tenantId ? { tenantId } : {}),
+        }).select('timezone').lean()
+      : null,
+  ]);
+}
+  // ✅ normalize باستخدام tz
+  //date = normalizeDay(date, tz);
+console.log("🚨 BEFORE BRANCH QUERY", {
+  branchId,
+  type: typeof branchId
+});
+
+  const { summaryDate } = getDayBoundaries(date, tz);
+date = summaryDate;
+
+
+  // Cache check
+  //const cacheKey = makePolicyKey({ tenantId, userId, role, branchId, date });
+
+  const cacheKey = makePolicyKey({ tenantId, userId, role, branchId, date, timezone: tz });
+
   const cached   = policyCache.get(cacheKey);
   if (cached && Date.now() < cached.expiresAt) return cached.data;
 
-  // ─────────────────────────────────────────────────────────
   // Multi-branch check
-  // ─────────────────────────────────────────────────────────
-  // ✅ tenantId في الـ User.findById (findOne بـ tenantId أأمن)
   const user = userId
     ? await User.findOne({ _id: userId, ...(tenantId ? { tenantId } : {}) }).lean()
     : null;
@@ -563,23 +857,20 @@ async function getEffectiveAttendancePolicy({
     ? Array.isArray(user.branches) && user.branches.length > 1
     : false;
 
-  // ─────────────────────────────────────────────────────────
   // Scope conditions
-  // ─────────────────────────────────────────────────────────
   const scopeConditions = [{ scope: 'global' }];
+  // if (!isMultiBranch && branchId)
+  //   //if (branchId)
+  //   scopeConditions.push({ scope: 'branch', scopeId: branchId });
 
-  if (!isMultiBranch && branchId)
-    scopeConditions.push({ scope: 'branch', scopeId: branchId });
+  if (!isMultiBranch && validBranchId)
+  scopeConditions.push({ scope: 'branch', scopeId: validBranchId });
 
   if (role)
     scopeConditions.push({ scope: 'role', role });
-
   if (userId)
     scopeConditions.push({ scope: 'user', scopeId: userId });
-
-  // ─────────────────────────────────────────────────────────
-  // Query — ✅ tenantId في الـ AttendancePolicy.find
-  // ─────────────────────────────────────────────────────────
+console.log('POLICY INPUT:', { branchId });
   const query = {
     active: true,
     $and: [
@@ -588,17 +879,11 @@ async function getEffectiveAttendancePolicy({
       { $or: [{ effectiveTo: null }, { effectiveTo: { $gte: date } }] },
     ],
   };
-
-  // ✅ لو عندنا tenantId نضيفه
   if (tenantId) query.tenantId = tenantId;
 
   const policies = await AttendancePolicy.find(query).lean();
 
-  // ─────────────────────────────────────────────────────────
-  // Sort by priority
-  // ─────────────────────────────────────────────────────────
   const priority = { global: 1, branch: 2, role: 3, user: 4 };
-
   policies.sort((a, b) => {
     const diff = (priority[a.scope] || 0) - (priority[b.scope] || 0);
     if (diff === 0 && a.version && b.version) return a.version - b.version;
@@ -607,37 +892,21 @@ async function getEffectiveAttendancePolicy({
 
   const winningPolicy = policies.at(-1) || null;
 
-  // ─────────────────────────────────────────────────────────
-  // Debug log
-  // ─────────────────────────────────────────────────────────
   console.log('🔍 Policy Resolution:', {
-    tenantId:     tenantId?.toString().slice(-6),
-    userId:       userId?.toString().slice(-6),
+    tenantId:      tenantId?.toString().slice(-6),
+  timezone: tz,      
+    userId:        userId?.toString().slice(-6),
     role,
-    branchId:     branchId?.toString().slice(-6),
-    isMultiBranch,
+    branchId:      branchId?.toString().slice(-6),
+    // isMultiBranch,
     foundPolicies: policies.length,
-    scopes:       policies.map(p => p.scope),
-    selected:     winningPolicy?.scope || 'none',
+    scopes:        policies.map(p => p.scope),
+    selected:      winningPolicy?.scope || 'none',
   });
 
-  if (winningPolicy) {
-    console.log('✅ Selected Policy:', {
-      scope: winningPolicy.scope,
-      id:    winningPolicy._id.toString().slice(-6),
-      grace: winningPolicy.grace,
-      rates: winningPolicy.rates,
-    });
-  } else {
-    console.warn('⚠️ No policy found - using hard defaults');
-  }
-
-  // ─────────────────────────────────────────────────────────
-  // Build result with defaults
-  // ─────────────────────────────────────────────────────────
   const result = {
-    grace:   { lateMinutes: 0, earlyLeaveMinutes: 0 },
-    rates:   { latePerMinute: 0, earlyLeavePerMinute: 0, transitPerMinute: 0 },
+    grace:   { lateMinutes: 0, earlyLeaveMinutes: 0 ,gapMinutes: 0 },
+    rates:   { latePerMinute: 0, earlyLeavePerMinute: 0, transitPerMinute: 0, gapPerMinute: 0 },
     absence: { deductSalary: true, dayRate: 1, paid: false },
   };
 
@@ -645,53 +914,40 @@ async function getEffectiveAttendancePolicy({
   if (winningPolicy?.rates)   Object.assign(result.rates,   winningPolicy.rates);
   if (winningPolicy?.absence) Object.assign(result.absence, winningPolicy.absence);
 
-  // ─────────────────────────────────────────────────────────
   // Resolve scope name
-  // ✅ tenantId في كل الـ sub-queries
-  // ─────────────────────────────────────────────────────────
   let scopeName = null;
-
   if (winningPolicy) {
     if (winningPolicy.scope === 'branch' && winningPolicy.scopeId) {
-      // ✅ tenantId في الـ Branch query
       const branchDoc = await Branch.findOne({
-        _id:      winningPolicy.scopeId,
+        _id: winningPolicy.scopeId,
         ...(tenantId ? { tenantId } : {}),
       }).select('name').lean();
       scopeName = branchDoc?.name || null;
     }
-
-    if (winningPolicy.scope === 'role')
-      scopeName = winningPolicy.role;
-
+    if (winningPolicy.scope === 'role')   scopeName = winningPolicy.role;
     if (winningPolicy.scope === 'user') {
-      // ✅ tenantId في الـ User query
       const userDoc = await User.findOne({
-        _id:      winningPolicy.scopeId,
+        _id: winningPolicy.scopeId,
         ...(tenantId ? { tenantId } : {}),
       }).select('name').lean();
       scopeName = userDoc?.name || null;
     }
-
-    if (winningPolicy.scope === 'global')
-      scopeName = 'Global Policy';
+    if (winningPolicy.scope === 'global') scopeName = 'Global Policy';
   }
 
-  // ─────────────────────────────────────────────────────────
-  // Metadata
-  // ─────────────────────────────────────────────────────────
-  result.policyId           = winningPolicy?._id    || null;
-  result.scope              = winningPolicy?.scope  || 'default';
-  result.scopeId            = winningPolicy?.scopeId || null;
-  result.role               = winningPolicy?.role   || null;
-  result.version            = winningPolicy?.version || 1;
+  result.policyId            = winningPolicy?._id     || null;
+  result.scope               = winningPolicy?.scope   || 'default';
+  result.scopeId             = winningPolicy?.scopeId || null;
+  result.role                = winningPolicy?.role    || null;
+  result.version             = winningPolicy?.version || 1;
+ result.timezone = winningPolicy?.timezone || tz;              
   result.dailySalarySnapshot = null;
-  result.capturedAt         = new Date();
-  result.scopeName          = scopeName;
+  result.capturedAt   = new Date();
+ // result.capturedAt = normalizeDay(new Date(), tz);
 
-  // Cache
+  result.scopeName           = scopeName;
+
   policyCache.set(cacheKey, { data: result, expiresAt: Date.now() + POLICY_TTL });
-
   return result;
 }
 

@@ -47,7 +47,9 @@ adjustmentHistory: [{
   before:    { type: Number },
   after:     { type: Number },
   reason:    { type: String },
-  date:      { type: Date, default: Date.now }
+  date:      { type: Date, default: Date.now },
+  timezone: String,
+    timezoneSource: String
 }]
 ,
 
@@ -63,6 +65,13 @@ policySnapshot: {
   carryoverLimit: Number,
 
   effectiveDate: Date,
+
+  timezoneSnapshot: {
+    timezone: String,
+    source: String,
+    capturedAt: Date
+  },
+  
   source: { type: String, default: 'YearlyReset' }
 
 
@@ -99,6 +108,18 @@ UserLeaveYearSchema.pre('save', function(next) {
 
   if (this.sick.usedPaid > this.sick.total) {
     return next(new Error('Sick used exceeds total'));
+  }
+
+  // ✅ prevent negative values (important for partial cancel)
+  if (this.annual.usedPaid < 0) this.annual.usedPaid = 0;
+  if (this.sick.usedPaid < 0) this.sick.usedPaid = 0;
+
+  if (this.unpaid.unpaidLeaveDays < 0) {
+    this.unpaid.unpaidLeaveDays = 0;
+  }
+
+  if (this.unpaid.absentDays < 0) {
+    this.unpaid.absentDays = 0;
   }
 
   next();

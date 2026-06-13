@@ -1,5 +1,5 @@
 
-const mongoose = require('mongoose');
+//const mongoose = require('mongoose');
 
 /**
  * ✅ Validate Remote Permission input
@@ -178,7 +178,24 @@ const mongoose = require('mongoose');
 
 //   return { valid: true };
 // };
-exports.validateRemotePermissionInput = (data) => {
+
+
+
+
+
+
+
+
+
+
+//helpers/RemotePermissionvalidationHelper.js
+/* ✅ Validate date format*/
+
+const mongoose = require('mongoose');
+const { normalizeDay } = require('../helpers/normalizeDay');
+
+
+exports.validateRemotePermissionInput = (data,timezone) => {
   const {
     userId,
     userIds,
@@ -215,13 +232,23 @@ exports.validateRemotePermissionInput = (data) => {
       };
     }
 
-    if (isNaN(new Date(date).getTime())) {
-      return {
-        valid: false,
-        code: 'REMOTE_PERMISSION.DATE_INVALID',
-        field: 'date'
-      };
-    }
+    // if (isNaN(new Date(date).getTime())) {
+    //   return {
+    //     valid: false,
+    //     code: 'REMOTE_PERMISSION.DATE_INVALID',
+    //     field: 'date'
+    //   };
+    // }
+
+    const normalized = normalizeDay(date, timezone);
+
+if (!normalized) {
+  return {
+    valid: false,
+    code: 'REMOTE_PERMISSION.DATE_INVALID',
+    field: 'date'
+  };
+}
 
     if (branchId && !mongoose.Types.ObjectId.isValid(branchId)) {
       return {
@@ -240,19 +267,45 @@ exports.validateRemotePermissionInput = (data) => {
       };
     }
 
-    if (!date && !dateFrom) {
+    //if (!date && !dateFrom) 
+      if (!date && (!dateFrom || !dateTo)){
       return {
         valid: false,
         code: 'REMOTE_PERMISSION.DATE_RANGE_REQUIRED'
       };
     }
 
-    if (dateTo && new Date(dateTo) < new Date(dateFrom)) {
-      return {
-        valid: false,
-        code: 'REMOTE_PERMISSION.DATE_RANGE_INVALID'
-      };
-    }
+//     const from = normalizeDay(dateFrom, timezone);
+// const to   = normalizeDay(dateTo, timezone);
+let from = null;
+let to   = null;
+
+if (dateFrom) from = normalizeDay(dateFrom, timezone);
+if (dateTo)   to   = normalizeDay(dateTo, timezone);
+
+if ((dateFrom || dateTo) && (!from || !to || to < from)) {
+  return {
+    valid: false,
+    code: 'REMOTE_PERMISSION.DATE_RANGE_INVALID'
+  };
+}
+
+// //if (to < from)
+//   if (!from || !to || to < from) {
+//   return {
+//     valid: false,
+//     code: 'REMOTE_PERMISSION.DATE_RANGE_INVALID'
+//   };
+// }
+
+    // if (dateTo && new Date(dateTo) < new Date(dateFrom)) {
+    //   return {
+    //     valid: false,
+    //     code: 'REMOTE_PERMISSION.DATE_RANGE_INVALID'
+    //   };
+    // }
+
+
   }
 
   return { valid: true };
@@ -269,13 +322,13 @@ exports.isValidDate = (dateString) => {
 /**
  * ✅ Check if date is today or in the future
  */
-exports.isFutureDate = (dateString) => {
-  const date = new Date(dateString);
-  date.setHours(0, 0, 0, 0);
-  
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  
+exports.isFutureDate = (dateString, timezone) => {
+  if (!timezone) throw new Error('timezone is required');
+
+  const date  = normalizeDay(dateString, timezone);
+  const today = normalizeDay(new Date(), timezone);
+if (!date || !today) return false;
+
   return date >= today;
 };
 
@@ -295,7 +348,7 @@ exports.sanitizeReason = (reason) => {
   }
 
   // Remove HTML tags
-  let sanitized = reason.replace(/<[^>]*>/g, '');
+  let sanitized = reason.replace(/<[^>]*>?/gm, '');
   
   // Trim whitespace
   sanitized = sanitized.trim();

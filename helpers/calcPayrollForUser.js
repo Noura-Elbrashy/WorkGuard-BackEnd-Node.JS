@@ -1047,7 +1047,7 @@
 // const overtimePolicy = await getEffectiveOvertimePolicy({
 //   userId,
 //   role: user.role,
-//   departmentId: user.department || null,
+//   departmentId: user.departments || null,
 //   branchId: effectiveBranchId
 // });
 
@@ -1159,7 +1159,7 @@
 // const bonusPolicy = await getEffectiveBonusPolicy({
 //   userId,
 //   role:         user.role,
-//   departmentId: user.department || null,
+//   departmentId: user.departments || null,
 //   branchId:     effectiveBranchId
 // });
 
@@ -1338,23 +1338,95 @@
 // module.exports = calcPayrollForUser;
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 //---------------------------------------------------------------------------------------
 
 /* ============================================================
    helpers/calcPayrollForUser.js
    ✅ Multi-tenant SaaS — tenantId في كل query بدون استثناء
-   ✅ المنطق الأصلي محفوظ 100%
-   ============================================================ */
+// Holiday fallback uses holiday snapshot timezone via getHolidaysMap   ============================================================ */
+const mongoose = require('mongoose');
 
 const User                   = require('../models/User');
 const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
 const OvertimeEntry          = require('../models/OvertimeEntry');
 const getHolidaysMap         = require('../helpers/getHolidaysMap');
-const normalizeDay           = require('./normalizeDay');
+
 const holidaysCache          = require('../helpers/holidaysCache');
 const getEffectiveBonusPolicy   = require('../helpers/overtimeBonus/getEffectiveBonusPolicy');
 const getEffectiveOvertimePolicy = require('../helpers/overtimeBonus/getEffectiveOvertimePolicy');
 
+const { normalizeDay, resolveTimezone ,getDayBoundaries} = require('./normalizeDay');
+const Branch = require('../models/Branch');
+const Tenant = require('../models/Tenant');
 /* ============================================================
    🔁 Decision Resolver — SOURCE OF TRUTH
 ============================================================ */
@@ -1378,7 +1450,10 @@ function resolveDecision(summary) {
    🧾 calcPayrollForUser
    ✅ tenantId parameter مضاف
 ============================================================ */
-async function calcPayrollForUser(userId, tenantId, year, month) {
+
+
+// timezone: للعرض في الـ response فقط — الحسابات بتستخدم workTimezone
+async function calcPayrollForUser(userId, tenantId, year, month,timezone = null) {
   if (!userId) throw new Error('userId is required');
 
   year  = Number(year);
@@ -1392,29 +1467,156 @@ async function calcPayrollForUser(userId, tenantId, year, month) {
   const user = await User.findOne(userQuery).lean();
   if (!user) throw new Error('User not found');
 
-  /* =========================
-     📆 Period
-  ========================= */
-  const startDate  = new Date(year, month - 1, 1);
-  const endDate    = new Date(year, month, 0, 23, 59, 59, 999);
-  const daysInMonth = endDate.getDate();
+
+
+// define effectiveDeptId based on whether user has multiple departments
+const isMultiDepartmentUser = 
+  Array.isArray(user.departments) && user.departments.length > 1;
+
+const effectiveDeptId = isMultiDepartmentUser 
+  ? null 
+  : (user.departments?.[0] || null);
 
   /* =========================
      🗓️ Holidays
   ========================= */
-  const isMultiBranch    = Array.isArray(user.branches) && user.branches.length > 1;
-  const effectiveBranchId = isMultiBranch ? null : (user.branches?.[0] || user.branch);
+  // const isMultiBranch    = Array.isArray(user.branches) && user.branches.length > 1;
+  
+  // const effectiveBranchId = isMultiBranch ? null : (user.branches?.[0] || user.branch);
 
-  const cacheKey = holidaysCache.makeKey({ startDate, endDate, branchId: effectiveBranchId, userId: user._id });
+
+    // ── بعد جلب الـ user ──
+// ✅ جيب timezone
+
+
+// let tz = timezone;
+
+
+
+// if (!tz) {
+//   const tenant = await Tenant.findById(tenantId).select('timezone').lean();
+//   // tz = tenant?.timezone || 'UTC';
+//   tz = resolveTimezone(null, tenant);
+
+// }
+
+
+
+const tenant = await Tenant.findById(tenantId).select('timezone').lean();
+const tenantTZ = resolveTimezone(null, tenant);
+
+
+const tz = user.workTimezone || tenantTZ;
+
+
+// if (!tz) {
+//   console.warn('⚠️ timezone not provided, resolving from DB');
+
+// const [tenant, branchDoc] = await Promise.all([
+//   tenantId ? Tenant.findById(tenantId).select('timezone').lean() : null,
+//   effectiveBranchId
+//     ? Branch.findOne({ _id: effectiveBranchId, ...(tenantId ? { tenantId } : {}) })
+//         .select('timezone').lean()
+//     : null,
+// ]);
+//   tz = resolveTimezone(branchDoc, tenant);
+
+// }
+
+
+
+
+
+
+// const tz = resolveTimezone(branchDoc, tenant);
+
+
+
+
+
+  /* =========================
+     📆 Period
+  ========================= */
+  // const startDate  = new Date(year, month - 1, 1);
+  // const endDate    = new Date(year, month, 0, 23, 59, 59, 999);
+
+
+//   const startDate = new Date(Date.UTC(year, month - 1, 1));
+// const endDate   = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
+
+// const { queryStart: startDate } =
+//   getDayBoundaries(new Date(Date.UTC(year, month - 1, 1)), tz);
+
+// const { queryEnd: endDate } =
+//   getDayBoundaries(new Date(Date.UTC(year, month - 1, daysInMonth)), tz);
+
+
+  // const daysInMonth = endDate.getDate();
+// const daysInMonth = endDate.getUTCDate();
+
+
+const lastDay = normalizeDay(new Date(year, month, 0), tz);
+const daysInMonth = lastDay.getUTCDate();
+
+
+// const startDate   = new Date(Date.UTC(year, month - 1, 1));
+// const endDate     = new Date(Date.UTC(year, month, 0));
+
+const { queryStart: startDate } =
+  getDayBoundaries(new Date(year, month - 1, 1), tz);
+
+const { queryEnd: endDate } =
+  getDayBoundaries(new Date(year, month - 1, daysInMonth), tz);
+
+//
+ const summaryQuery = { user: userId,
+     //date: { $gte: startDate, $lte: endDate } 
+date: { $gte: startDate, $lt: endDate },
+
+
+};
+  if (tenantId) summaryQuery.tenantId = tenantId;
+
+  const summaries = await DailyAttendanceSummary.find(summaryQuery).lean();
+
+// const dynamicBranchId =
+//    summaries?.find(s => s.branch)?.branch || effectiveBranchId || null;
+
+//   const branchIds = [
+//   ...new Set(summaries.map(s => s.branch).filter(Boolean))
+// ];
+
+// const dynamicBranchId =
+//   branchIds.length === 1 ? branchIds[0] : null;
+
+
+// لو user عنده أكتر من branch → نسقط branch priority
+const policyBranchId =
+  user.branches?.length === 1
+    ? user.branches[0]
+    : null;
+
+  const cacheKey = holidaysCache.makeKey({
+  startDate,
+  endDate,
+  //branchId: effectiveBranchId,
+branchId: policyBranchId,
+  userId: user._id,
+  timezone: tz
+});
+
+  
   let holidaysMap = holidaysCache.get(cacheKey);
 
   if (!holidaysMap) {
     // ✅ tenantId في الـ getHolidaysMap
     holidaysMap = await getHolidaysMap({
       startDate, endDate,
-      branchId: effectiveBranchId,
+branchId: policyBranchId,      
+//      branchId: effectiveBranchId,
       userId:   user._id,
       tenantId,
+      timezone: tz
     });
     holidaysCache.set(cacheKey, holidaysMap);
   }
@@ -1425,7 +1627,25 @@ async function calcPayrollForUser(userId, tenantId, year, month) {
   let expectedWorkingDays = 0;
   if (Array.isArray(user.workingDaysNames) && user.workingDaysNames.length) {
     for (let d = 1; d <= daysInMonth; d++) {
-      const dayName = new Date(year, month - 1, d).toLocaleString('en-US', { weekday: 'long' });
+
+
+//       const tempDate = normalizeDay(new Date(year, month - 1, d), tz);
+
+// const dayName = tempDate.toLocaleString('en-US', {
+//   weekday: 'long',
+//   timeZone: 'UTC'
+// });
+
+// ✅ أبسط وأصح — Date.UTC مباشرة
+const dayName = normalizeDay(new Date(year, month - 1, d), tz)
+  .toLocaleString('en-US', { weekday: 'long', timeZone: tz });
+
+  
+
+      // const dayName = new Date(year, month - 1, d).toLocaleString('en-US', { weekday: 'long' });
+
+
+
       if (user.workingDaysNames.includes(dayName)) expectedWorkingDays++;
     }
   }
@@ -1456,25 +1676,56 @@ async function calcPayrollForUser(userId, tenantId, year, month) {
      📑 Daily Summaries
   ========================= */
   // ✅ tenantId في الـ DailyAttendanceSummary query
-  const summaryQuery = { user: userId, date: { $gte: startDate, $lte: endDate } };
-  if (tenantId) summaryQuery.tenantId = tenantId;
 
-  const summaries = await DailyAttendanceSummary.find(summaryQuery).lean();
 
-  const summaryMap = new Map();
-  summaries
-    .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
-    .forEach(s => {
-      const d = normalizeDay(s.date).getTime();
-      if (!summaryMap.has(d)) summaryMap.set(d, s);
-    });
+  // ✅ الصح — UTC midnight عادي لأن date field دايماً UTC midnight
+// const rangeStart = new Date(Date.UTC(year, month - 1, 1));
+// const rangeEnd   = new Date(Date.UTC(year, month, 0));
+ 
 
+  // const summaryMap = new Map();
+  // summaries
+  //   .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt))
+  //   .forEach(s => {
+  //     // const d = normalizeDay(s.date).getTime();
+  //     const d = normalizeDay(s.date, tz).getTime();
+
+
+  //     if (!summaryMap.has(d)) summaryMap.set(d, s);
+  //   });
+//   const summaryMap = new Map();
+// summaries.forEach(s => {
+//   const key = new Date(s.date).toISOString().slice(0, 10); // ✅ '2025-04-03'
+//   if (!summaryMap.has(key)) summaryMap.set(key, s);
+// });
+
+
+const summaryMap = new Map();
+
+summaries
+  .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt)) // 👈 الأحدث الأول
+  .forEach(s => {
+    const key = normalizeDay(s.date, tz).toISOString().slice(0, 10);
+    if (!summaryMap.has(key)) summaryMap.set(key, s);
+  });
+
+if (summaries.length !== summaryMap.size) {
+  console.log("⚠️ DUPLICATE SUMMARIES DETECTED");
+}
+
+// const summaryMap = new Map();
+// summaries.forEach(s => {
+//   // ✅ استخدم الـ date string مباشرة بدون normalizeDay تاني
+//   const key = new Date(s.date).toISOString().slice(0, 10);
+//   if (!summaryMap.has(key)) summaryMap.set(key, s);
+// });
   /* =========================
      📊 Counters
   ========================= */
   let actualWorkingDays = 0, paidLeaveDays = 0, approvedUnpaidDays = 0, absences = 0;
   let absenceDeduction = 0, lateDeduction = 0, earlyDeduction = 0, transitDeduction = 0;
   let lateDeductionDays = 0, totalLateMinutes = 0;
+   let gapDeduction = 0;
 
   const dailyBreakdown  = [];
   const policyTimelineMap = new Map();
@@ -1482,18 +1733,85 @@ async function calcPayrollForUser(userId, tenantId, year, month) {
 
 
 //
-    const overtimeQuery = { user: userId, date: { $gte: startDate, $lte: endDate }, status: 'approved' };
+    const overtimeQuery = { user: userId, 
+      //date: { $gte: startDate, $lte: endDate },
+    date: { $gte: startDate, $lt: endDate },
+    status: 'approved' };
   if (tenantId) overtimeQuery.tenantId = tenantId;
 
   const overtimeEntries = await OvertimeEntry.find(overtimeQuery).lean();
+  const overtimePoliciesUsed = [];
 
+//
+//   const overtimeMap = new Map();
+
+// for (const e of overtimeEntries) {
+//   const key = normalizeDay(e.date, tz).getTime();
+
+//   if (!overtimeMap.has(key)) {
+//     overtimeMap.set(key, {
+//       ot: [],
+//       bonus: []
+//     });
+//   }
+
+//   if (e.type === 'EXCEPTIONAL') {
+//     overtimeMap.get(key).bonus.push(e);
+//   } else {
+//     overtimeMap.get(key).ot.push(e);
+//   }
+// }
+const overtimeMap = new Map();
+for (const e of overtimeEntries) {
+  const key = normalizeDay(e.date, tz).toISOString().slice(0, 10); // ✅ string
+
+  if (!overtimeMap.has(key)) {
+    overtimeMap.set(key, { ot: [], bonus: [] });
+  }
+
+  if (e.type === 'EXCEPTIONAL') {
+    overtimeMap.get(key).bonus.push(e);
+  } else {
+    overtimeMap.get(key).ot.push(e);
+  }
+}
+
+
+//console.log
+if (process.env.NODE_ENV !== 'production') {
+
+// 🔍 DEBUG — شيل بعد التحقق
+console.log('🔍 summaries count:', summaries.length);
+console.log('🔍 summaryMap keys:', [...summaryMap.keys()].slice(0, 5));
+console.log('🔍 daysInMonth:', daysInMonth);
+console.log('🔍 tz:', tz);
+
+}
 
   /* =========================
      🔁 Monthly Loop
   ========================= */
   for (let d = 1; d <= daysInMonth; d++) {
-    const currentDate = normalizeDay(new Date(year, month - 1, d));
-    const dayTs       = currentDate.getTime();
+    // const currentDate = normalizeDay(new Date(year, month - 1, d));
+
+
+    // const currentDate = normalizeDay(new Date(year, month - 1, d), tz);
+// ✅ استخدم Date.UTC عشان مش تعتمد على السيرفر timezone
+
+
+const currentDate = normalizeDay(
+  new Date(Date.UTC(year, month - 1, d)),
+  tz
+);
+
+
+
+
+    const dayTs  = currentDate.toISOString().slice(0, 10); 
+
+    // const dayTs = normalizeDay(currentDate, tz).toISOString().slice(0, 10);
+
+    //currentDate.getTime();
     const summary     = summaryMap.get(dayTs);
 
     // No summary + holiday
@@ -1515,8 +1833,83 @@ async function calcPayrollForUser(userId, tenantId, year, month) {
     // Policy timeline
     if (snap?.policyId && snap?.version != null) {
       const key = `${snap.policyId}_${snap.version}`;
+
+      
       if (!policyTimelineMap.has(key)) {
-        policyTimelineMap.set(key, { policyId: snap.policyId, version: snap.version, scope: snap.scope, scopeId: snap.scopeId, role: snap.role, from: currentDate, to: currentDate, grace: snap.grace, rates: snap.rates, absence: snap.absence });
+
+        //let policyTZ = tz;
+        
+    // ✅ TZ السياسة من الـ snapshot نفسه (اتحفظ في attendancePolicySnapshot)
+    // let policyTZ = snap.timezone || tz;
+let policyTZ = snap.timezone || 'UTC';
+// if (snap?.scope === 'branch' && summary?.branch) {
+//   const branchDoc = await Branch.findById(summary.branch).select('timezone').lean();
+//  policyTZ = resolveTimezone(branchDoc, { timezone: tz });
+// }
+
+console.log('🚨 summary.branch:', summary.branch);
+
+
+// if (
+//   snap?.scope === 'branch' &&
+//   policyBranchId &&
+//   mongoose.Types.ObjectId.isValid(policyBranchId)
+// ) {
+//   const branchDoc = await Branch.findById(policyBranchId).select('timezone').lean();
+
+//   if (branchDoc) {
+//     policyTZ = resolveTimezone(branchDoc, { timezone: tz });
+//   }
+// }
+
+
+// // if (
+// //   snap?.scope === 'branch' &&
+// //   summary?.branch &&
+// //   mongoose.Types.ObjectId.isValid(summary.branch)
+// // ) {
+// //   const branchDoc = await Branch.findById(summary.branch).select('timezone').lean();
+
+// //   if (branchDoc) {
+// //     policyTZ = resolveTimezone(branchDoc, { timezone: tz });
+// //   }
+// // }
+
+
+
+// if (snap?.scope === 'user' && user?.workTimezone) {
+//   policyTZ = user.workTimezone;
+// }
+
+
+        policyTimelineMap.set(key, { policyId: snap.policyId,
+          name: snap.name || 'Attendance Policy',
+           version: snap.version,
+           effectiveFrom: snap.effectiveFrom || currentDate,
+         effectiveTo: snap.effectiveTo || null,
+            scope: snap.scope, scopeId: snap.scopeId, role: snap.role, from: currentDate, to: currentDate, grace: snap.grace, rates: snap.rates, absence: snap.absence,
+          gap: {
+    minutes: snap.grace?.gapMinutes || 0,
+    rate: snap.rates?.gapPerMinute || 0
+  },
+
+  late: {
+    grace: snap.grace?.lateMinutes || 0,
+    rate: snap.rates?.latePerMinute || 0
+  },
+
+  earlyLeave: {
+    grace: snap.grace?.earlyLeaveMinutes || 0,
+    rate: snap.rates?.earlyLeavePerMinute || 0
+  },
+
+  transit: {
+    rate: snap.rates?.transitPerMinute || 0
+  },
+          
+          
+          
+          timezone: policyTZ });
       } else {
         policyTimelineMap.get(key).to = currentDate;
       }
@@ -1532,7 +1925,11 @@ async function calcPayrollForUser(userId, tenantId, year, month) {
     /* ===== Absence / Unpaid Leave ===== */
     if (decision === 'ABSENT_NO_PERMISSION' || decision === 'LEAVE_UNPAID') {
       const isHolidayDay    = holidaysMap.has(dayTs);
-      const weekdayName     = currentDate.toLocaleString('en-US', { weekday: 'long' });
+      // const weekdayName     = currentDate.toLocaleString('en-US', { weekday: 'long' });
+  const weekdayName = currentDate.toLocaleString('en-US', {
+  weekday: 'long',
+  timeZone: tz
+});
       const hasWorkingList  = Array.isArray(user.workingDaysNames) && user.workingDaysNames.length > 0;
       const isDayOff        = hasWorkingList && !user.workingDaysNames.includes(weekdayName);
 
@@ -1543,11 +1940,32 @@ async function calcPayrollForUser(userId, tenantId, year, month) {
         continue;
       }
 
-      const dayRate = snap?.absence?.deductSalary === true ? (snap.absence.dayRate ?? 1) : 0;
-      const a       = dailySalary * dayRate;
-      absenceDeduction        += a;
-      row.deductions.absence   = Number(a.toFixed(2));
-      row.total                = row.deductions.absence;
+      // const dayRate = snap?.absence?.deductSalary === true ? (snap.absence.dayRate ?? 1) : 0;
+      // const a       = dailySalary * dayRate;
+      // absenceDeduction        += a;
+      // row.deductions.absence   = Number(a.toFixed(2));
+
+    let absenceAmount = 0;
+
+    // ❗ لو مفيش خصم أصلاً
+     if (!snap?.absence?.deductSalary) {
+           absenceAmount = 0;
+
+             // ❗ لو Paid Absence
+           } else if (snap?.absence?.paid) {
+             absenceAmount = 0;
+   
+              // ❗ لو Unpaid
+            } else {
+             const dayRate = snap?.absence?.dayRate ?? 1;
+             absenceAmount = dailySalary * dayRate;
+       }
+
+absenceDeduction      += absenceAmount;
+row.deductions.absence = Number(absenceAmount.toFixed(2));
+
+
+      row.total   = row.deductions.absence;
       if (decision === 'ABSENT_NO_PERMISSION') absences++;
       if (decision === 'LEAVE_UNPAID')         approvedUnpaidDays++;
       dailyBreakdown.push(row);
@@ -1565,27 +1983,61 @@ async function calcPayrollForUser(userId, tenantId, year, month) {
     const early   = ((summary.totalEarlyLeaveMinutes  || 0) / 60) * hourlySalary * (rates.earlyLeavePerMinute  || 0);
     const transit = ((summary.totalTransitDeductionMinutes || 0) / 60) * hourlySalary * (rates.transitPerMinute || 0);
 
+    const gapMinutes = summary.totalGapMinutes || 0;
+const gapRate    = rates.gapPerMinute || 0;
+
+const gapAmount  = (gapMinutes / 60) * hourlySalary * gapRate;
+
+    // const gap = ((summary.totalGapMinutes || 0) / 60) * hourlySalary * (rates.gapPerMinute || 0);
+    
+
+ 
+
+
     totalLateMinutes += summary.totalLateMinutes || 0;
     if ((summary.totalLateMinutes || 0) > 0) lateDeductionDays++;
 
     lateDeduction    += late;
     earlyDeduction   += early;
     transitDeduction += transit;
-
+    // gapDeduction += gap;
+gapDeduction += gapAmount;
     row.deductions.late      = Number(late.toFixed(2));
     row.deductions.earlyLeave = Number(early.toFixed(2));
     row.deductions.transit   = Number(transit.toFixed(2));
-    row.total = Number((row.deductions.late + row.deductions.earlyLeave + row.deductions.transit).toFixed(2));
+    // row.deductions.gap = Number(gap.toFixed(2));
+    row.deductions.gap = Number(gapAmount.toFixed(2));
+
+row.gap = gapMinutes > 0 ? {
+  minutes: gapMinutes,
+  rate: gapRate,
+  amount: Number(gapAmount.toFixed(2))
+} : null;
+
+    row.total = Number((row.deductions.late + row.deductions.earlyLeave + row.deductions.transit +
+    row.deductions.gap).toFixed(2));
 
 
     // 🔥 هاتي OT و Bonus لليوم ده
-const dayOT = overtimeEntries.filter(e =>
-  normalizeDay(e.date).getTime() === dayTs && e.type !== 'EXCEPTIONAL'
-);
+// const dayOT = overtimeEntries.filter(e =>
+//   // normalizeDay(e.date).getTime() === dayTs 
+  
+//   normalizeDay(e.date, tz).getTime() === dayTs
+// && e.type !== 'EXCEPTIONAL'
+// );
 
-const dayBonus = overtimeEntries.filter(e =>
-  normalizeDay(e.date).getTime() === dayTs && e.type === 'EXCEPTIONAL'
-);
+// const dayBonus = overtimeEntries.filter(e =>
+//  // normalizeDay(e.date).getTime() === dayTs
+  
+//   normalizeDay(e.date, tz).getTime() === dayTs
+// && e.type === 'EXCEPTIONAL'
+// );
+
+const dayData = overtimeMap.get(dayTs) || { ot: [], bonus: [] };
+
+const dayOT = dayData.ot;
+const dayBonus = dayData.bonus;
+
 
 // 🧮 totals
 const dayOTTotal = dayOT.reduce((sum, e) => sum + (e.amount || 0), 0);
@@ -1612,7 +2064,8 @@ row.hasBonus = dayBonus.length > 0;
   /* =========================
      🧮 Total Deductions
   ========================= */
-  const totalDeductions = absenceDeduction + lateDeduction + earlyDeduction + transitDeduction;
+  const totalDeductions = absenceDeduction + lateDeduction + earlyDeduction + transitDeduction +
+  gapDeduction;
 
   /* =========================
      ⏱️ OVERTIME
@@ -1627,14 +2080,69 @@ row.hasBonus = dayBonus.length > 0;
   }
 
   // ✅ tenantId ممرر لـ getEffectiveOvertimePolicy
+
+  //يعرف دوره monthlyCap.maxHoursovertime الحقيقي اتحسب واتخزن قبل كدا
   const overtimePolicy = await getEffectiveOvertimePolicy({
-    tenantId, userId, role: user.role, departmentId: user.department || null, branchId: effectiveBranchId,
+    // tenantId, userId, role: user.role, departmentId: user.departments || null, 
+     departmentId:   effectiveDeptId,
+    //branchId: effectiveBranchId,
+    branchId: policyBranchId,
+     isMultiBranchOvertimeDay: false,   // في الـ payroll مش بنعرف
+  isMultiDepartmentUser, 
   });
 
-  let overtimePolicySnapshot = null;
-  if (overtimePolicy) {
-    overtimePolicySnapshot = { policyId: overtimePolicy._id, name: overtimePolicy.name, version: overtimePolicy.version, scope: overtimePolicy.scope, scopeId: overtimePolicy.scopeId, resolvedScope: overtimePolicy._resolvedScope, monthlyCap: overtimePolicy.monthlyCap || null, capturedAt: new Date() };
-  }
+
+  let overtimePolicySnapshot = [];
+
+if (overtimePolicy) {
+  overtimePolicySnapshot.push({
+    policyId: overtimePolicy._id,
+    name: overtimePolicy.name || 'Overtime Policy',
+
+    version: overtimePolicy.version || 1,
+
+    timezone:
+      overtimePolicy._timezone || 'UTC',
+
+    scope: overtimePolicy.scope || 'global',
+
+    scopeId:
+      overtimePolicy.scopeId || null,
+
+    role:
+      overtimePolicy.role || null,
+
+    monthlyCap:
+      overtimePolicy.monthlyCap || null,
+
+    overtimeTypes:
+      overtimePolicy.overtimeTypes || [],
+
+    active:
+      overtimePolicy.active,
+
+    capturedAt: new Date(),
+  });
+}
+
+//   let overtimePolicySnapshot = null;
+//   if (overtimePolicy) {
+//     overtimePolicySnapshot = { policyId: overtimePolicy._id, name: overtimePolicy.name, 
+//       version: overtimePolicy.version,
+//       timezone:
+//   overtimePolicy._timezone || 'UTC',
+
+// timezoneSource:
+//   overtimePolicy._timezoneSource || 'tenant',
+
+
+//       scope: overtimePolicy.scope, scopeId: overtimePolicy.scopeId, resolvedScope: overtimePolicy._resolvedScope,
+//        monthlyCap: overtimePolicy.monthlyCap || null,
+//       // capturedAt: normalizeDay(new Date(), tz) 
+        
+//         capturedAt: new Date()
+//       };
+//   }
 
   let paidOvertimeMinutes = totalOvertimeMinutes;
   if (overtimePolicy?.monthlyCap?.enabled && Number.isFinite(overtimePolicy.monthlyCap.maxHours)) {
@@ -1646,10 +2154,34 @@ row.hasBonus = dayBonus.length > 0;
   let totalOvertimeAmount = 0;
   const overtimeBreakdown = [];
   for (const entry of overtimeEntries) {
+
+if (entry.policySnapshot) {
+
+  const exists = overtimePoliciesUsed.some(
+    p =>
+      String(p.policyId) ===
+        String(entry.policySnapshot.policyId)
+      &&
+      String(p.version) ===
+        String(entry.policySnapshot.version)
+  );
+
+  if (!exists) {
+    overtimePoliciesUsed.push({
+      ...entry.policySnapshot
+    });
+  }
+}
+
     if (entry.type === 'EXCEPTIONAL') continue;
     const adjustedAmount = entry.amount * paymentRatio;
+    
     totalOvertimeAmount += adjustedAmount;
-    overtimeBreakdown.push({ date: entry.date, type: entry.type, minutes: Math.round(entry.cappedMinutes * paymentRatio), multiplier: entry.multiplier, rateType: entry.rateType, amount: Number(adjustedAmount.toFixed(2)), source: entry.source, notes: entry.notes || null });
+    overtimeBreakdown.push({ date: entry.date, type: entry.type, minutes: Math.round(entry.cappedMinutes * paymentRatio), multiplier: entry.multiplier, rateType: entry.rateType, amount: Number(adjustedAmount.toFixed(2)), source: entry.source, notes: entry.notes || null ,
+       policySnapshot:
+    entry.policySnapshot || null
+    });
+    
   }
 
   /* =========================
@@ -1657,18 +2189,27 @@ row.hasBonus = dayBonus.length > 0;
   ========================= */
   // ✅ tenantId ممرر لـ getEffectiveBonusPolicy
   const bonusPolicy = await getEffectiveBonusPolicy({
-    tenantId, userId, role: user.role, departmentId: user.department || null, branchId: effectiveBranchId,
+    tenantId, userId, role: user.role,
+    
+    //departmentId: user.departments || null, 
+
+    departmentId:   effectiveDeptId,  
+    branchId: policyBranchId,
+    //branchId: effectiveBranchId,
+    isMultiBranchDay:      false,
+  isMultiDepartmentUser,  
   });
 
+  
   let bonusPolicySnapshot = null;
   if (bonusPolicy) {
-    bonusPolicySnapshot = { policyId: bonusPolicy._id, name: bonusPolicy.name, version: bonusPolicy.version, scope: bonusPolicy.scope, scopeId: bonusPolicy.scopeId, resolvedScope: bonusPolicy._resolvedScope, capturedAt: new Date() };
+    bonusPolicySnapshot = { policyId: bonusPolicy._id, name: bonusPolicy.name, version: bonusPolicy.version, scope: bonusPolicy.scope, scopeId: bonusPolicy.scopeId, resolvedScope: bonusPolicy._resolvedScope, capturedAt: normalizeDay(new Date(), tz) };
   }
 
   let totalBonusAmount = 0;
   const bonusBreakdown = [];
-
-  console.log('BONUS POLICY RESULT:', bonusPolicy);
+const bonusPoliciesUsed = [];
+ 
 
   if (bonusPolicy) {
     // Attendance Bonus
@@ -1679,13 +2220,135 @@ row.hasBonus = dayBonus.length > 0;
         lateDeductionDays  <= (ab.condition.maxLateDays        ?? Infinity) &&
         totalLateMinutes   <= (ab.condition.maxLateMinutesTotal ?? Infinity) &&
         approvedUnpaidDays <= (ab.condition.maxUnpaidDays      ?? Infinity);
+if (qualifies) {
 
-      if (qualifies) {
-        const bonusAmount = ab.reward.type === 'fixed' ? ab.reward.value : baseSalary * (ab.reward.value / 100);
-        totalBonusAmount += bonusAmount;
-        bonusBreakdown.push({ type: 'ATTENDANCE_BONUS', amount: Number(bonusAmount.toFixed(2)) });
-      }
+  const bonusAmount =
+    ab.reward.type === 'fixed'
+      ? ab.reward.value
+      : baseSalary * (ab.reward.value / 100);
+
+  totalBonusAmount += bonusAmount;
+
+  // ✅ immutable snapshot
+  const bonusSnapshot = {
+    policyId: bonusPolicy._id,
+
+    name: bonusPolicy.name,
+
+    version: bonusPolicy.version || 1,
+
+    scope: bonusPolicy.scope,
+
+    scopeId: bonusPolicy.scopeId || null,
+
+    role: bonusPolicy.role || null,
+
+    effectiveFrom:
+      bonusPolicy.effectiveFrom || null,
+
+    effectiveTo:
+      bonusPolicy.effectiveTo || null,
+
+    timezone:
+      bonusPolicy._timezone || tenantTZ,
+
+    timezoneSource:
+      bonusPolicy._timezoneSource || 'tenant',
+
+    rules:
+      bonusPolicy.rules || {},
+
+    capturedAt: new Date(),
+  };
+
+  // ✅ policy timeline
+  const exists = bonusPoliciesUsed.some(
+    p =>
+      String(p.policyId) ===
+        String(bonusSnapshot.policyId)
+      &&
+      String(p.version) ===
+        String(bonusSnapshot.version)
+  );
+
+  if (!exists) {
+    bonusPoliciesUsed.push(bonusSnapshot);
+  }
+
+  bonusBreakdown.push({
+    type: 'ATTENDANCE_BONUS',
+
+    policyName:
+      bonusPolicy.name || 'Attendance Bonus',
+
+    amount:
+      Number(bonusAmount.toFixed(2)),
+
+    policySnapshot: bonusSnapshot,
+
+    status: 'approved',
+
+    date: new Date(),
+
+    notes:
+      'Attendance bonus generated automatically',
+  });
+}
     }
+
+//       if (qualifies) {
+//         const bonusAmount = ab.reward.type === 'fixed' ? ab.reward.value : baseSalary * (ab.reward.value / 100);
+//         totalBonusAmount += bonusAmount;
+
+        
+//        bonusBreakdown.push({
+//   type: 'ATTENDANCE_BONUS',
+
+//   policyName:
+//     bonusPolicy.name || 'Attendance Bonus',
+
+//   amount:
+//     Number(bonusAmount.toFixed(2)),
+// policySnapshot: {
+//   policyId: bonusPolicy._id,
+
+//   name: bonusPolicy.name,
+
+//   version: bonusPolicy.version || 1,
+
+//   scope: bonusPolicy.scope,
+
+//   scopeId: bonusPolicy.scopeId || null,
+
+//   role: bonusPolicy.role || null,
+
+//   effectiveFrom:
+//     bonusPolicy.effectiveFrom || null,
+
+//   effectiveTo:
+//     bonusPolicy.effectiveTo || null,
+
+//   timezone:
+//     bonusPolicy._timezone || tenantTZ,
+
+//   timezoneSource:
+//     bonusPolicy._timezoneSource || 'tenant',
+
+//   rules:
+//     bonusPolicy.rules || {},
+
+//   capturedAt: new Date(),
+// },
+
+//   status: 'approved',
+
+//   date: new Date(),
+
+//   notes:
+//     'Attendance bonus generated automatically',
+// });
+//       }
+//     }
 
     // Fixed Bonus
     const fb = bonusPolicy.rules?.fixedBonus;
@@ -1693,19 +2356,129 @@ row.hasBonus = dayBonus.length > 0;
       const qualifies = fb.condition === 'always' || (fb.condition === 'active_only' && approvedUnpaidDays === 0);
       if (qualifies) {
         totalBonusAmount += fb.amount;
-        bonusBreakdown.push({ type: 'FIXED_BONUS', amount: Number(fb.amount.toFixed(2)) });
+        const bonusSnapshot = {
+  policyId: bonusPolicy._id,
+
+  name: bonusPolicy.name,
+
+  version: bonusPolicy.version || 1,
+
+  scope: bonusPolicy.scope,
+
+  scopeId: bonusPolicy.scopeId || null,
+
+  role: bonusPolicy.role || null,
+
+  effectiveFrom:
+    bonusPolicy.effectiveFrom || null,
+
+  effectiveTo:
+    bonusPolicy.effectiveTo || null,
+
+  timezone:
+    bonusPolicy._timezone || tenantTZ,
+
+  timezoneSource:
+    bonusPolicy._timezoneSource || 'tenant',
+
+  rules:
+    bonusPolicy.rules || {},
+
+  capturedAt: new Date(),
+};
+
+const exists = bonusPoliciesUsed.some(
+  p =>
+    String(p.policyId) ===
+      String(bonusSnapshot.policyId)
+    &&
+    String(p.version) ===
+      String(bonusSnapshot.version)
+);
+
+if (!exists) {
+  bonusPoliciesUsed.push(bonusSnapshot);
+}
+
+
+       bonusBreakdown.push({
+  type: 'FIXED_BONUS',
+
+  policyName:
+    bonusPolicy.name || 'Fixed Monthly Bonus',
+
+  amount:
+    Number(fb.amount.toFixed(2)),
+policySnapshot: {
+  policyId: bonusPolicy._id,
+
+  name: bonusPolicy.name,
+
+  version: bonusPolicy.version || 1,
+
+  scope: bonusPolicy.scope,
+
+  scopeId: bonusPolicy.scopeId || null,
+
+  role: bonusPolicy.role || null,
+
+  effectiveFrom:
+    bonusPolicy.effectiveFrom || null,
+
+  effectiveTo:
+    bonusPolicy.effectiveTo || null,
+
+  timezone:
+    bonusPolicy._timezone || tenantTZ,
+
+  timezoneSource:
+    bonusPolicy._timezoneSource || 'tenant',
+
+  rules:
+    bonusPolicy.rules || {},
+
+  capturedAt: new Date(),
+},
+  status: 'approved',
+
+  date: new Date(),
+
+  notes:
+    'Fixed monthly bonus',
+});
       }
     }
   }
 
-  console.log('BONUS POLICY USED:', bonusPolicy);
+  
 
   // Exceptional Bonus
   const exceptionalEntries = overtimeEntries.filter(e => e.type === 'EXCEPTIONAL');
   const exceptionalTotal   = exceptionalEntries.reduce((sum, e) => sum + e.amount, 0);
   totalBonusAmount += exceptionalTotal;
   for (const e of exceptionalEntries) {
-    bonusBreakdown.push({ type: 'EXCEPTIONAL', amount: Number(e.amount.toFixed(2)), notes: e.notes || null, date: e.date });
+  bonusBreakdown.push({
+  type: 'EXCEPTIONAL',
+
+  policyName:
+    'Exceptional Bonus',
+
+  amount:
+    Number(e.amount.toFixed(2)),
+
+  notes:
+    e.notes || null,
+
+  status:
+    e.status || 'approved',
+policySnapshot: {
+  name: 'Exceptional Bonus',
+  type: 'manual',
+  capturedAt: new Date(),
+},
+  date:
+    e.date,
+});
   }
 
   /* =========================
@@ -1729,27 +2502,110 @@ row.hasBonus = dayBonus.length > 0;
       late:      Number(lateDeduction.toFixed(2)),
       earlyLeave:Number(earlyDeduction.toFixed(2)),
       transit:   Number(transitDeduction.toFixed(2)),
+      gap:       Number(gapDeduction.toFixed(2)),
       total:     Number(totalDeductions.toFixed(2)),
     },
-    overtime: {
-      total:         Number(totalOvertimeAmount.toFixed(2)),
-      actualMinutes: totalOvertimeMinutes,
-      paidMinutes:   paidOvertimeMinutes,
-      breakdown:     overtimeBreakdown,
-    },
+    // overtime: {
+    //   total:         Number(totalOvertimeAmount.toFixed(2)),
+    //   actualMinutes: totalOvertimeMinutes,
+    //   paidMinutes:   paidOvertimeMinutes,
+    //   breakdown:     overtimeBreakdown,
+      
+    // },
+    
+overtime: {
+  total:         Number(totalOvertimeAmount.toFixed(2)),
+  actualMinutes: totalOvertimeMinutes,
+  paidMinutes:   paidOvertimeMinutes,
+
+  breakdown:
+    overtimeBreakdown,
+// policyTimeline:
+//     overtimePolicySnapshot,
+ policyTimeline: overtimePoliciesUsed,
+  // policyTimeline:
+  //   overtimePolicy
+  //     ? [{
+  //         policyId: overtimePolicy._id,
+
+  //         name:
+  //           overtimePolicy.name,
+
+  //         version:
+  //           overtimePolicy.version,
+
+  //         scope:
+  //           overtimePolicy.scope,
+
+  //         scopeId:
+  //           overtimePolicy.scopeId || null,
+
+  //         role:
+  //           overtimePolicy.role || null,
+
+  //         timezone:
+  //           overtimePolicy._timezone || tenantTZ,
+
+  //         monthlyCap:
+  //           overtimePolicy.monthlyCap || null,
+
+  //         overtimeTypes:
+  //           overtimePolicy.overtimeTypes || [],
+
+  //         capturedAt:
+  //           new Date(),
+  //       }]
+  //     : [],
+},
+
+
     bonus: {
       total:     Number(totalBonusAmount.toFixed(2)),
       breakdown: bonusBreakdown,
+ policyTimeline: bonusPoliciesUsed,
+  // policyTimeline:
+  // bonusPolicy
+  //   ? [{
+  //       policyId: bonusPolicy._id,
+
+  //       name:
+  //         bonusPolicy.name,
+
+  //       version:
+  //         bonusPolicy.version,
+
+  //       scope:
+  //         bonusPolicy.scope,
+
+  //       scopeId:
+  //         bonusPolicy.scopeId || null,
+
+  //       role:
+  //         bonusPolicy.role || null,
+
+  //       timezone:
+  //         bonusPolicy._timezone || tenantTZ,
+
+  //       rules:
+  //         bonusPolicy.rules || {},
+
+  //       capturedAt:
+  //         new Date(),
+  //     }]
+  //   : [],
+    
     },
     netSalary: Number(netSalary.toFixed(2)),
     bonusPolicySnapshot,
-    overtimePolicySnapshot,
+    // overtimePolicySnapshot,
     details: { paidLeaveDays, approvedUnpaidDays, absences, lateDeductionDays },
     audit: {
       daily:    dailyBreakdown,
       policies: Array.from(policyTimelineMap.values()).sort((a, b) => new Date(a.from) - new Date(b.from)),
       source:   'DailyAttendanceSummary',
     },
+    // generatedAt: normalizeDay(new Date(), tz)
+    
     generatedAt: new Date(),
   };
 }

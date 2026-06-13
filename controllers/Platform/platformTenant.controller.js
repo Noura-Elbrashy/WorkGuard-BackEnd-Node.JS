@@ -370,7 +370,7 @@
 
 
 // controllers/Platform/platformTenant.controller.js
-'use strict';
+
 
 const mongoose        = require('mongoose');
 const jwt             = require('jsonwebtoken');
@@ -604,7 +604,7 @@ exports.createTenant = async (req, res) => {
   const session = await mongoose.startSession();
 
   try {
-    const { companyName, adminName, adminEmail, planSlug = 'trial' } = req.body;
+    const { companyName, adminName, adminEmail, planSlug = 'trial',timezone } = req.body;
 
     // ── 1. Validation ─────────────────────────────
     const errs = validateCreatePayload({ companyName, adminEmail, adminName });
@@ -613,6 +613,13 @@ exports.createTenant = async (req, res) => {
     }
 
     const email = adminEmail.trim().toLowerCase();
+const tz = timezone || 'UTC';
+
+try {
+  Intl.DateTimeFormat(undefined, { timeZone: tz });
+} catch {
+  return res.status(400).json({ message: 'Invalid timezone' });
+}
 
     // ── 2. Pre-checks ─────────────────────────────
     const plan = await SubscriptionPlan.findOne({
@@ -648,6 +655,7 @@ exports.createTenant = async (req, res) => {
         status: 'active',
         subscriptionPlan: plan.slug,
         createdBy: req.platformUser._id,
+         timezone:tz,
       }], { session });
 
       // ✅ STEP 2: Create subscription + admin
@@ -790,7 +798,7 @@ exports.createTenant = async (req, res) => {
 
 exports.updateTenantStatus = async (req, res) => {
   try {
-    const { status, reason } = req.body;
+    const { status, reason ,companyName, timezone,} = req.body;
     const tenantId = req.params.id;
 
     if (!STATUS_ALLOWED.has(status))
@@ -803,6 +811,14 @@ exports.updateTenantStatus = async (req, res) => {
     ).lean();
 
     if (!tenant) return res.status(404).json({ message: 'Company not found' });
+
+    if (timezone) {
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: timezone });
+  } catch {
+    return res.status(400).json({ message: 'Invalid timezone' });
+  }
+}
 
     // 🔥 أهم جزء
     if (status === 'suspended' || status === 'inactive') {
@@ -841,8 +857,7 @@ exports.activateAccount = async (req, res) => {
   try {
     const { token, password } = req.body;
 
-    console.log('👉 TOKEN FROM FRONT:', token);
-    console.log('👉 PASSWORD:', password);
+   
 
     if (!token || !password) {
       return res.status(400).json({
@@ -915,6 +930,45 @@ exports.activateAccount = async (req, res) => {
     });
   }
 };
+
+
+exports.updateTenant = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const ALLOWED = ['companyName', 'internalNotes', 'timezone'];
+    const update  = {};
+
+    for (const key of ALLOWED) {
+      if (req.body[key] !== undefined) update[key] = req.body[key];
+    }
+
+    if (update.timezone) {
+      try { Intl.DateTimeFormat(undefined, { timeZone: update.timezone }); }
+      catch { return res.status(400).json({ message: 'Invalid timezone' }); }
+    }
+
+    if (!Object.keys(update).length)
+      return res.status(400).json({ message: 'No valid fields to update' });
+
+    const tenant = await Tenant.findByIdAndUpdate(
+      id, { $set: update }, { new: true, runValidators: true }
+    );
+    if (!tenant) return res.status(404).json({ message: 'Tenant not found' });
+
+    PlatformLog.create({
+      userId: req.platformUser._id, tenantId: id,
+      action: 'updateTenant', status: 'success', ip: req.ip,
+      metadata: update,
+    }).catch(() => {});
+
+    return res.json({ success: true, data: tenant });
+  } catch (err) {
+    console.error('[updateTenant]', err);
+    return res.status(500).json({ message: 'Failed to update tenant' });
+  }
+};
+
+
 
 // exports.activateAccount = async (req, res) => {
 //   try {

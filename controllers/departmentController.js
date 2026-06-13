@@ -621,6 +621,24 @@ exports.createDepartment = async (req, res) => {
 
     if (!name)
       return res.status(400).json({ message: 'Department name is required' });
+const deptExists  = await Department.exists({
+  tenantId: req.tenantId,
+  name: { $regex: `^${name}$`, $options: 'i' }
+});
+
+if (manager) {
+  const managerExists = await User.exists({
+    _id: manager,
+    tenantId: req.tenantId
+  });
+
+  if (!managerExists)
+    return res.status(400).json({ message: 'Invalid manager' });
+}
+
+if (deptExists )
+  return res.status(400).json({ message: 'Department already exists' });
+
 
     if (branches?.length) {
       for (const branchId of branches) {
@@ -795,6 +813,7 @@ exports.updateDepartment = async (req, res) => {
       const allowed = dept.branches.some(b =>
         req.user.adminScope.branches.map(String).includes(String(b))
       );
+      
       if (!allowed) return res.status(403).json({ message: 'Department outside your scope' });
     }
 
@@ -810,7 +829,21 @@ exports.updateDepartment = async (req, res) => {
   dept.branches = branches;
 };
 
-    if (manager !== undefined)          dept.manager  = manager;
+    if (manager !== undefined) {
+  if (manager) {
+    const exists = await User.exists({
+      _id: manager,
+      tenantId: req.tenantId
+    });
+
+    if (!exists)
+      return res.status(400).json({ message: 'Invalid manager' });
+  }
+
+  dept.manager = manager;
+}
+
+
     if (typeof isActive === 'boolean')  dept.isActive = isActive;
 
     await dept.save();
@@ -867,6 +900,9 @@ exports.assignEmployees = async (req, res) => {
     const { userIds } = req.body;
 
     if (!isValidId(id)) return res.status(400).json({ message: 'Invalid department id' });
+if (!Array.isArray(userIds) || !userIds.length)
+  return res.status(400).json({ message: 'userIds must be a non-empty array' });
+
 
     // ✅ tenantId في الـ findOne
     const dept = await Department.findOne({ _id: id, tenantId: req.tenantId });
@@ -906,10 +942,15 @@ exports.removeEmployee = async (req, res) => {
       return res.status(403).json({ message: 'User outside your scope' });
 
     // ✅ tenantId في الـ findOneAndUpdate
-    await User.findOneAndUpdate(
+    const updated =await User.findOneAndUpdate(
       { _id: userId, tenantId: req.tenantId },
       { $pull: { departments: mongoose.Types.ObjectId.createFromHexString(id) } }
     );
+
+if (!updated) {
+  return res.status(404).json({ message: 'User not found' });
+}
+
 
     return res.json({ message: 'Employee removed from department' });
 

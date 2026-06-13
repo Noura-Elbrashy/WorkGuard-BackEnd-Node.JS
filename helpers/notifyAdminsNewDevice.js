@@ -48,6 +48,15 @@
 
 //------------------------------------------------------
 
+
+
+
+
+
+
+
+
+
 // helpers/notifyAdminsNewDevice.js
 // ✅ tenantId في كل query — بنبعت للأدمنز داخل نفس الشركة بس
 
@@ -91,7 +100,7 @@ Hello,
 A new device has been registered for an employee and requires approval.
 
 👤 Employee: ${user.name}
-🏢 Branches ${user.branches}
+🏢 Branches: ${(user.branches || []).join(', ')}
 📱 Device: ${device.userAgent || 'Unknown'}
 🆔 Device ID: ${device.deviceId}
 

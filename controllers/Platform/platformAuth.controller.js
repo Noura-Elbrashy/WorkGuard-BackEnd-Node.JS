@@ -355,6 +355,11 @@ await PlatformUser.updateOne(
       ).catch(e => console.error('[Platform Reset Email]', e.message));
     }
 
+    await logAction({
+  userId: user._id,
+  action: 'forgotPasswordPlatform',
+  req,
+});
     // ✅ دايماً نفس الرد
     return res.json({ message: 'If this email exists, a reset link has been sent.' });
 
@@ -398,6 +403,12 @@ exports.resetPassword = async (req, res) => {
     user.loginAttempts = 0;
      user.lockUntil = null;
     await user.save();
+
+    await logAction({
+  userId: user._id,
+  action: 'resetPasswordPlatform',
+  req,
+});
 
     return res.json({ success: true, message: 'Password reset successfully. Please login.' });
 
@@ -543,6 +554,12 @@ exports.updatePlatformUser = async (req, res) => {
     }
 
     await user.save();
+await logAction({
+  userId: req.platformUser._id,
+  action: 'updatePlatformUser',
+  req,
+  metadata: { updatedUserId: user._id }
+});
 
     return res.json({ success: true, user: safeUser(user) });
 

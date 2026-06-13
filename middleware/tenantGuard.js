@@ -100,6 +100,9 @@
 //   }
 // };
 
+
+// middleware/tanentGuard.js
+
 module.exports = (req, res, next) => {
   try {
     if (!req.user) {

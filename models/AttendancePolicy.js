@@ -44,8 +44,12 @@ version: {
       min:0
       ,default: 0 },        // سماح تأخير
     earlyLeaveMinutes: { type: Number, min:0,
-       default: 0 }   // سماح انصراف
-  },
+       default: 0 } , 
+        // سماح انصراف
+    gapMinutes: { type: Number, 
+      min:0
+      ,default: 0 }
+},
 
   /* =========================
      Deduction Rates
@@ -60,7 +64,8 @@ version: {
       type: Number,
       min: 0,
       default: 0
-    }
+    },
+    gapPerMinute: { type: Number, min: 0, default: 0 }
 
 },
 
@@ -116,6 +121,10 @@ absence: {
 ,
   effectiveFrom: { type: Date, required: true },
   effectiveTo: { type: Date, default: null },
+  timezone: {
+  type: String,
+  required: true
+},
 activationHistory: [
   {
     active: Boolean,
@@ -193,17 +202,33 @@ attendancePolicySchema.pre('validate', function(next) {
   next();
 });
 
-attendancePolicySchema.pre('validate', function(next) {
-  if (this.scope === 'role' && !this.role) {
-    return next(new Error('Role is required when scope is role'));
-  }
-  next();
-});
+
 
 attendancePolicySchema.pre('save', function(next) {
-  if (!this.isNew) {
+
+  // new policy → keep version 1
+  if (this.isNew) {
+    return next();
+  }
+
+  const importantFields = [
+    'grace',
+    'rates',
+    'absence',
+    'effectiveFrom',
+    'effectiveTo',
+    'scope',
+    'scopeId',
+    'role',
+  ];
+
+  const shouldBumpVersion =
+    importantFields.some(field => this.isModified(field));
+
+  if (shouldBumpVersion) {
     this.version += 1;
   }
+
   next();
 });
 

@@ -656,7 +656,7 @@
 // module.exports = generateCompanyPdf;
 
 
-'use strict';
+
 /**
  * helpers/reports/generateCompanyPdf.js
  * ✅ Fully aligned with generateCompanyExcel.js
@@ -939,7 +939,7 @@ function buildCoverPage(doc, report) {
 
   y = ty + tileH + 24;
 
-  const genAt = new Date(report.meta?.generatedAt || new Date()).toLocaleString('en-GB');
+  const genAt = new Date(report.meta?.generatedAt || new Date()).toLocaleString('en-GB', { timeZone: 'UTC' });
   doc.font('Helvetica').fontSize(8).fillColor(C.grey)
      .text(
        `Generated: ${genAt}    |    Employees skipped (no approved payroll): ${report.meta?.totalUsersSkipped ?? 0}`,
@@ -1310,8 +1310,8 @@ function buildDayBreakdownPage(doc, report) {
           d.decisionType || '—',
           d.dayStatus    || '—',
           d.workMode     || '—',
-          d.firstCheckInTime  ? new Date(d.firstCheckInTime).toLocaleTimeString('en-GB')  : '—',
-          d.lastCheckOutTime  ? new Date(d.lastCheckOutTime).toLocaleTimeString('en-GB')  : '—',
+          d.firstCheckInTime  ? new Date(d.firstCheckInTime).toLocaleString('en-GB', { timeZone: 'UTC' })  : '—',
+          d.lastCheckOutTime  ? new Date(d.lastCheckOutTime).toLocaleString('en-GB', { timeZone: 'UTC' })  : '—',
           // ✅ aligned with Excel field names
           fmtNum(d.totalLateMinutes, 0),
           fmtNum(d.totalEarlyLeaveMinutes, 0),

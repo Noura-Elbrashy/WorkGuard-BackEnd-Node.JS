@@ -1497,6 +1497,15 @@
 /* ============================================================
    controllers/payroll.controller.js
    ✅ Multi-tenant + Bulk Generate + Bulk Approve
+
+
+   | المكان                        | timezone         |
+| ----------------------------- | ---------------- |
+| calcPayrollForUser            | ✅ workTimezone   |
+| controller (preview/generate) | ❌ لا يتحكم       |
+| controller (display فقط)      | ✅ tenantTimezone |
+
+
    ============================================================ */
 
 const mongoose           = require('mongoose');
@@ -1506,30 +1515,14 @@ const Branch             = require('../models/Branch');
 const User               = require('../models/User');
 const Log                = require('../models/Log');
 const scopeGuard         = require('../security/scopeGuard');
+const Tenant              = require('../models/Tenant');
+const {resolveTimezone, normalizeDay } = require('../helpers/normalizeDay');
+const enrichPoliciesWithBranchNames = require('../helpers/payroll/enrichPoliciesWithBranchNames');
+
 
 const BULK_BATCH_SIZE = 10; // parallel workers في الـ bulk generate
 
-// ─────────────────────────────────────────────────────────────
-// Helper — enrich policies بأسماء الـ branches
-// ─────────────────────────────────────────────────────────────
-async function enrichPoliciesWithBranchNames(policies = [], tenantId) {
-  const branchIds = policies
-    .filter(p => p.scope === 'branch' && p.scopeId)
-    .map(p => p.scopeId);
 
-  if (!branchIds.length) return policies;
-
-  const branches = await Branch.find({ _id: { $in: branchIds }, tenantId })
-    .select('_id name').lean();
-
-  const branchMap = new Map(branches.map(b => [b._id.toString(), b.name]));
-
-  return policies.map(p => ({
-    ...p,
-    branchName: p.scope === 'branch' && p.scopeId
-      ? branchMap.get(p.scopeId.toString()) : null,
-  }));
-}
 
 // ─────────────────────────────────────────────────────────────
 // Helper — build scoped user query
@@ -1543,8 +1536,26 @@ async function buildUserQuery(req, { branchId, departmentId, year, month } = {})
 
   let statusCondition;
   if (year && month) {
-    const monthStart = new Date(Number(year), Number(month) - 1, 1, 0, 0, 0, 0);
-    const monthEnd   = new Date(Number(year), Number(month),     0, 23, 59, 59, 999);
+    // const monthStart = new Date(Number(year), Number(month) - 1, 1, 0, 0, 0, 0);
+    // const monthEnd   = new Date(Number(year), Number(month),     0, 23, 59, 59, 999);
+
+// const [tenant, branchDoc] = await Promise.all([
+//   req.tenantId ? Tenant.findById(req.tenantId).select('timezone').lean() : null,
+//   branchId ? Branch.findById(branchId).select('timezone').lean() : null,
+// ]);
+
+// const tz = resolveTimezone(branchDoc, tenant);
+
+const tz = req.tenantTimezone;
+const monthStart = normalizeDay(
+  new Date(year, month - 1, 1),
+  tz
+);
+
+const monthEnd = new Date(
+  normalizeDay(new Date(year, month, 0), tz)
+);
+monthEnd.setUTCDate(monthEnd.getUTCDate() + 1); // exclusive
 
     statusCondition = {
       $or: [
@@ -1589,6 +1600,10 @@ async function buildUserQuery(req, { branchId, departmentId, year, month } = {})
 exports.previewPayroll = async (req, res) => {
   try {
     const { userId, year, month } = req.query;
+//     const user = await User.findById(userId).select('branches').lean();
+
+// const branchId = user?.branches?.[0];
+
     if (!userId || !year || !month) return res.status(400).json({ message: 'Missing parameters' });
     if (!mongoose.Types.ObjectId.isValid(userId)) return res.status(400).json({ message: 'Invalid userId' });
 
@@ -1596,10 +1611,58 @@ exports.previewPayroll = async (req, res) => {
     if (!userExists) return res.status(404).json({ message: 'User not found' });
     if (!await scopeGuard.canAccessUser(req.user, userId)) return res.status(403).json({ message: 'User outside your scope' });
 
-    const payroll = await calcPayrollForUser(userId, req.tenantId, year, month);
+// //     const payroll = await calcPayrollForUser(userId, req.tenantId, year, month);
+// //     const [tenant, branchDoc] = await Promise.all([
+// //   req.tenantId ? Tenant.findById(req.tenantId).select('timezone').lean() : null,
+
+  
+// //   branchId ? Branch.findById(branchId).select('timezone').lean() : null,
+// // ]);
+
+// // const tz = resolveTimezone(branchDoc, tenant);
+
+// // const tenantTz = req.tenantTimezone;
+
+// const user = await User.findById(userId).select('branches').lean();
+
+// const isSingleBranch = user?.branches?.length === 1;
+// const branchId = isSingleBranch ? user.branches[0] : null;
+
+
+
+// // let tz = tenantTz;
+
+
+// if (branchId) {
+//   const branch = await Branch.findById(branchId).select('timezone').lean();
+//   //tz = branch?.timezone || tenantTz;
+//   tz = resolveTimezone(branch, req.tenant);
+
+// }
+
+  let tz = req.tenantTimezone;
+
+  const payroll = await calcPayrollForUser(
+    userId,
+    req.tenantId,
+    year,
+    month,
+    tz // display only
+);
+
+  payroll.meta = {
+  generatedAt: new Date(),
+  preview: true
+  };
+
     payroll.audit.policies = await enrichPoliciesWithBranchNames(payroll.audit.policies, req.tenantId);
 
-    res.json({ preview: true, payroll });
+    res.json({ preview: true, payroll ,
+        meta: {
+    timezone: req.tenantTimezone
+  }
+    });
+    
   } catch (err) {
     console.error('[Payroll] previewPayroll error:', err);
     res.status(500).json({ message: 'Failed to calculate payroll preview' });
@@ -1628,7 +1691,49 @@ exports.generatePayroll = async (req, res) => {
     if (existing?.status === 'approved')
       return res.status(400).json({ message: 'Payroll already approved and locked' });
 
-    const payroll          = await calcPayrollForUser(userId, req.tenantId, year, month);
+
+//     const user = await User.findById(userId).select('branches').lean();
+
+// const branchId = user?.branches?.[0];
+// const [tenant, branchDoc] = await Promise.all([
+//   req.tenantId ? Tenant.findById(req.tenantId).select('timezone').lean() : null,
+//   branchId ? Branch.findById(branchId).select('timezone').lean() : null,
+// ]);
+
+// const tz = resolveTimezone(branchDoc, tenant);
+
+
+const tenantTz = req.tenantTimezone;
+
+// const user = await User.findById(userId).select('branches').lean();
+// // const branchId = user?.branches?.[0];
+//  const isSingleBranch = user?.branches?.length === 1;
+//  const branchId = isSingleBranch ? user.branches[0] : null;
+
+
+
+// // let tz = tenantTz;
+ let tz = req.tenantTimezone;
+
+
+
+// if (branchId) {
+//   const branch = await Branch.findById(branchId).select('timezone').lean();
+//   // tz = branch?.timezone || tenantTz;
+//   tz = resolveTimezone(branch, req.tenant);
+
+// }
+
+    const payroll  = await calcPayrollForUser(
+      userId,
+      req.tenantId, 
+      year,
+      month,
+      tz 
+      // display only
+);
+
+
     const enrichedPolicies = await enrichPoliciesWithBranchNames(payroll.audit.policies, req.tenantId);
 
     // ✅ snapshot للموظف وقت الجنريت — مش بيتغير لو بيانات الموظف اتغيرت
@@ -1667,14 +1772,35 @@ exports.generatePayroll = async (req, res) => {
     };
 
     if (existing) {
-      existing.set({ ...payrollData, regeneratedAt: new Date(), regeneratedBy: req.user._id });
+    //   existing.set({ ...payrollData,
+    //     timezone: tenantTz, regeneratedAt: normalizeDay(new Date(), tz),
+    //  regeneratedBy: req.user._id });
+    existing.set({
+  ...payrollData,
+
+  timezone: tenantTz,
+
+  // آخر generate فعلية
+  generatedAt: normalizeDay(new Date(), tz),
+  generatedBy: req.user._id,
+
+  // optional audit
+  regeneratedAt: normalizeDay(new Date(), tz),
+  regeneratedBy: req.user._id
+});
+
       await existing.save();
       return res.json({ payrollRun: existing });
     }
 
     const run = await PayrollRun.create({
       tenantId: req.tenantId, user: userId, period: { year, month },
-      ...payrollData, generatedAt: new Date(), generatedBy: req.user._id,
+      ...payrollData, 
+
+      timezone: tenantTz,
+
+      generatedAt: normalizeDay(new Date(), tz),
+       generatedBy: req.user._id,
     });
 
     res.status(201).json({ payrollRun: run });
@@ -1749,17 +1875,85 @@ exports.bulkGeneratePayroll = async    (req, res) => {
       }
     }
 
+// const [tenant, branchDoc] = await Promise.all([
+//   req.tenantId ? Tenant.findById(req.tenantId).select('timezone').lean() : null,
+//   branchId ? Branch.findById(branchId).select('timezone').lean() : null,
+// ]);
 
-        const now = new Date();
+
+const tenantTz = req.tenantTimezone;
+
+// 🧠 هات كل الـ branchIds مرة واحدة
+// const branchIds = [
+//   ...new Set(users.map(u => u.branches?.[0]?.toString()).filter(Boolean))
+// ];
+
+
+const branchIds = [
+  ...new Set(
+    users
+      .map(
+        u =>
+          (u.branches?.[0]?._id ||
+           u.branches?.[0])?.toString()
+      )
+      .filter(Boolean)
+  )
+];
+
+
+const branchDocs = await Branch.find({
+  _id: { $in: branchIds }
+}).select('timezone').lean();
+
+// const branchTzMap = new Map(
+//   branchDocs.map(b => [b._id.toString(), b.timezone])
+// );
+
+//const tz = resolveTimezone(branchDoc, tenant);
+
+
+//const now = normalizeDay(new Date(), tz);
 
     // ── process in parallel batches ──
     for (let i = 0; i < toProcess.length; i += BULK_BATCH_SIZE) {
       const batch = toProcess.slice(i, i + BULK_BATCH_SIZE);
 
       const settled = await Promise.allSettled(batch.map(async (user) => {
-        const payroll = await calcPayrollForUser(user._id, req.tenantId, y, m);
-        const enrichedPolicies = await enrichPoliciesWithBranchNames(payroll.audit?.policies || [], req.tenantId);
 
+
+        //const userBranchId = user.branches?.[0];
+
+// const [tenant, branchDoc] = await Promise.all([
+//   req.tenantId ? Tenant.findById(req.tenantId).select('timezone').lean() : null,
+//   userBranchId ? Branch.findById(userBranchId).select('timezone').lean() : null,
+// ]);
+
+//const tz = resolveTimezone(branchDoc, tenant);
+
+const isSingleBranch = user.branches?.length === 1;
+
+// const userBranchId = isSingleBranch
+//   ? user.branches[0]?.toString()
+//   : null;
+
+  const userBranchId = isSingleBranch
+  ? (user.branches[0]?._id || user.branches[0])?.toString()
+  : null;
+
+// const tz = userBranchId
+//   ? branchTzMap.get(userBranchId) || tenantTz
+//   : tenantTz;
+
+// // const userBranchId = user.branches?.[0]?.toString();
+
+// // const tz = branchTzMap.get(userBranchId) || tenantTz;
+
+
+        const payroll = await calcPayrollForUser(user._id, req.tenantId, y, m,tenantTz 
+          //display only
+        );
+        const enrichedPolicies = await enrichPoliciesWithBranchNames(payroll.audit?.policies || [], req.tenantId);
 
         const employeeSnapshot = {
   name: user.name,
@@ -1804,9 +1998,10 @@ exports.bulkGeneratePayroll = async    (req, res) => {
           policyTimeline:      enrichedPolicies,
           audit:               { source: payroll.audit?.source },
             employeeSnapshot,
-
-
-          generatedAt:         now,
+     timezone: tenantTz,
+// generatedAt: normalizeDay(new   Date(), tz),
+       generatedAt: normalizeDay(new Date(), tenantTz),
+         // generatedAt:         now,
           generatedBy:         req.user._id,
         });
 
@@ -1833,7 +2028,8 @@ const uid = currentUser?._id?.toString();
     };
 
     // ✅ Log للعملية
-    Log.create({ tenantId: req.tenantId, userId: req.user._id, action: 'bulkGeneratePayroll', status: 'success', metadata: { year: y, month: m, ...summary } }).catch(() => {});
+    Log.create({ tenantId: req.tenantId, userId: req.user._id,
+       action: 'bulkGeneratePayroll', status: 'success', metadata: { year: y, month: m, ...summary } }).catch(() => {});
 
     return res.json({
       year: y, month: m,
@@ -1856,86 +2052,6 @@ const uid = currentUser?._id?.toString();
    ✅ بيـ approve draft runs بس — approved بيتـ skip
    ✅ scope-aware
 ============================================================ */
-// exports.bulkApprovePayroll = async (req, res) => {
-//   try {
-//     const { year, month, branchId, departmentId, page = 1, limit = 50 } = req.body;
-
-//     if (!year || !month) return res.status(400).json({ message: 'year and month are required' });
-
-//     const y = Number(year), m = Number(month);
-//     if (m < 1 || m > 12) return res.status(400).json({ message: 'Invalid month' });
-
-//     const pageNum  = Math.max(Number(page), 1);
-//     const limitNum = Math.min(Number(limit) || 50, 200);
-//     const skip     = (pageNum - 1) * limitNum;
-
-//     // ✅ بنجيب الـ users المناسبين
-//     const userQuery = await buildUserQuery(req, { branchId, departmentId, year: y, month: m });
-//     const [users, totalUsers] = await Promise.all([
-//       User.find(userQuery).select('_id name').skip(skip).limit(limitNum).lean(),
-//       User.countDocuments(userQuery),
-//     ]);
-
-//     if (!users.length) {
-//       return res.json({
-//         year: y, month: m,
-//         pagination: { page: pageNum, limit: limitNum, total: totalUsers, pages: Math.ceil(totalUsers / limitNum) },
-//         summary: { total: 0, approved: 0, skipped: 0, notFound: 0 },
-//         results: [],
-//       });
-//     }
-
-//     const userIds = users.map(u => u._id);
-
-//     // ✅ نجيب الـ draft runs في query واحدة
-//     const draftRuns = await PayrollRun.find({
-//       tenantId:       req.tenantId,
-//       user:           { $in: userIds },
-//       'period.year':  y,
-//       'period.month': m,
-//       status:         'draft',
-//     }).select('_id user status').lean();
-
-//     const draftMap  = new Map(draftRuns.map(r => [r.user.toString(), r._id]));
-//     const draftIds  = draftRuns.map(r => r._id);
-
-//     // ✅ bulk update في operation واحدة بدل n saves
-//     const now = new Date();
-//     const updateResult = await PayrollRun.updateMany(
-//       { _id: { $in: draftIds }, tenantId: req.tenantId },
-//       { $set: { status: 'approved', approvedBy: req.user._id, approvedAt: now } }
-//     );
-
-//     // ✅ build results
-//     const results = users.map(user => {
-//       const uid      = user._id.toString();
-//       const runId    = draftMap.get(uid);
-//       if (runId)   return { userId: uid, userName: user.name || '—', status: 'approved', payrollRunId: String(runId) };
-//       return         { userId: uid, userName: user.name || '—', status: 'skipped', reason: 'no_draft_payroll' };
-//     });
-
-//     const summary = {
-//       total:    users.length,
-//       approved: updateResult.modifiedCount,
-//       skipped:  results.filter(r => r.status === 'skipped').length,
-//       notFound: 0,
-//     };
-
-//     // ✅ Log
-//     Log.create({ tenantId: req.tenantId, userId: req.user._id, action: 'bulkApprovePayroll', status: 'success', metadata: { year: y, month: m, branchId, departmentId, ...summary } }).catch(() => {});
-
-//     return res.json({
-//       year: y, month: m,
-//       pagination: { page: pageNum, limit: limitNum, total: totalUsers, pages: Math.ceil(totalUsers / limitNum) },
-//       summary,
-//       results,
-//     });
-
-//   } catch (err) {
-//     console.error('[Payroll] bulkApprovePayroll error:', err);
-//     res.status(500).json({ message: 'Failed to bulk approve payroll' });
-//   }
-// };
 
 exports.bulkApprovePayroll = async (req, res) => {
   try {
@@ -2011,7 +2127,27 @@ exports.bulkApprovePayroll = async (req, res) => {
 
     const runIds = filteredRuns.map(r => r._id);
 
-    const now = new Date();
+//     const [tenant, branchDoc] = await Promise.all([
+//   req.tenantId ? Tenant.findById(req.tenantId).select('timezone').lean() : null,
+//   branchId ? Branch.findById(branchId).select('timezone').lean() : null,
+// ]);
+
+// const tz = resolveTimezone(branchDoc, tenant);
+
+const tenantTz = req.tenantTimezone;
+
+
+ let tz = tenantTz;
+
+// if (branchId) {
+//   const branch = await Branch.findById(branchId).select('timezone').lean();
+//   // tz = branch?.timezone || tenantTz;
+//   tz = resolveTimezone(branch, req.tenant);
+
+// }
+
+const now = normalizeDay(new Date(), tz);
+
 
     // ✅ approve مرة واحدة
     const updateResult = await PayrollRun.updateMany(
@@ -2034,7 +2170,8 @@ exports.bulkApprovePayroll = async (req, res) => {
     }));
 
     const summary = {
-      total: runs.length,
+      // total: runs.length,
+      total: filteredRuns.length,
       approved: updateResult.modifiedCount,
       skipped: runs.length - updateResult.modifiedCount,
     };
@@ -2069,26 +2206,6 @@ exports.bulkApprovePayroll = async (req, res) => {
 /* ============================================================
    APPROVE PAYROLL (single)
 ============================================================ */
-// exports.approvePayroll = async (req, res) => {
-//   try {
-//     if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ message: 'Invalid id' });
-
-//     const run = await PayrollRun.findOne({ _id: req.params.id, tenantId: req.tenantId }).populate('user', 'branches');
-//     if (!run)                                        return res.status(404).json({ message: 'Payroll not found' });
-//     if (!await scopeGuard.canAccessUser(req.user, run.user._id)) return res.status(403).json({ message: 'User outside your scope' });
-//     if (run.status === 'approved')                   return res.status(400).json({ message: 'Payroll already approved' });
-
-//     run.status     = 'approved';
-//     run.approvedBy = req.user._id;
-//     run.approvedAt = new Date();
-//     await run.save();
-
-//     res.json({ payrollRun: run });
-//   } catch (err) {
-//     console.error('[Payroll] approvePayroll error:', err);
-//     res.status(500).json({ message: 'Failed to approve payroll' });
-//   }
-// };
 
 exports.approvePayroll = async (req, res) => {
   try {
@@ -2110,6 +2227,28 @@ exports.approvePayroll = async (req, res) => {
       return res.status(403).json({ message: 'User outside your scope' });
     }
 
+ const user = await User.findById(run.user).select('branches').lean();
+
+const branchId = user?.branches?.[0];
+
+// const [tenant, branchDoc] = await Promise.all([
+//   req.tenantId ? Tenant.findById(req.tenantId).select('timezone').lean() : null,
+//   branchId ? Branch.findById(branchId).select('timezone').lean() : null,
+// ]);
+
+const tenantTz = req.tenantTimezone;
+
+let tz = tenantTz;
+
+// if (branchId) {
+//   const branch = await Branch.findById(branchId).select('timezone').lean();
+//   // tz = branch?.timezone || tenantTz;
+//   tz = resolveTimezone(branch, req.tenant);
+
+// }
+
+//const tz = resolveTimezone(branchDoc, tenant);
+
     // ✅ approve atomic
     const updated = await PayrollRun.findOneAndUpdate(
       {
@@ -2121,7 +2260,7 @@ exports.approvePayroll = async (req, res) => {
         $set: {
           status: 'approved',
           approvedBy: req.user._id,
-          approvedAt: new Date(),
+approvedAt: normalizeDay(new Date(), tz),
         },
       },
       { new: true }
@@ -2208,13 +2347,24 @@ exports.getPayrollRunById = async (req, res) => {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ message: 'Invalid id' });
 
     const run = await PayrollRun.findOne({ _id: req.params.id, tenantId: req.tenantId })
-      .populate('generatedBy', 'name').populate('regeneratedBy', 'name').populate('approvedBy', 'name')
+      .populate('generatedBy', 'name email').populate('regeneratedBy', 'name email').populate('approvedBy', 'name email')
       .populate('user', 'name email phone role adminScope branches departments salary workStartTime workEndTime workingDaysNames workingHoursPerDay requiredWorkingDays isNightShift employmentHistory employmentStartDate');
 
     if (!run) return res.status(404).json({ message: 'Payroll run not found' });
     if (!await scopeGuard.canAccessUser(req.user, run.user._id)) return res.status(403).json({ message: 'User outside your scope' });
 
-    res.json({ payrollRun: run });
+    // ده display فقط للفرونت
+    run.timezone = run.timezone || req.tenantTimezone;
+
+    const response = run.toObject();
+
+response.timezone = run.timezone || req.tenantTimezone;
+
+res.json({ payrollRun: response });
+
+
+    // res.json({ payrollRun: run });
+    console.log(run)
   } catch (err) {
     console.error('[Payroll] getPayrollRunById error:', err);
     res.status(500).json({ message: 'Failed to get payroll run details' });

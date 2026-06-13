@@ -77,6 +77,12 @@ const LeaveSettingSchema = new mongoose.Schema({
     required: function () {
       return this.scope === 'role';
     }},
+    // timezone: { type: String },
+    timezoneSnapshot: {
+  timezone: { type: String },
+  source: { type: String, enum: ['branch', 'tenant','user'] },
+  capturedAt: { type: Date, default: Date.now }
+},
   values: {
     annualDays: { type: Number,min: 0,  default: 21 },
     sickDays: { type: Number,min: 0,  default: 10 },

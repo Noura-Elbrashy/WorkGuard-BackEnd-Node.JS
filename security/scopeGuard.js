@@ -1013,6 +1013,7 @@ const allowedBranches = (admin) => {
    USER ACCESS
 ========================= */
 async function canAccessUser(admin, userId) {
+  
   if (isGlobalAdmin(admin)) return true;
 
   // ✅ tenantId في الـ User query — بنجيبه من admin.tenantId
@@ -1090,6 +1091,33 @@ function canModifyPermission(admin, permission) {
   return allowedSet.has(String(rawBranch));
 }
 
+
+async function canAccessUserOrSelf(admin, userId) {
+  try {
+    // ❌ invalid input
+    if (!admin || !userId) return false;
+
+    const adminId = String(admin._id);
+    const targetId = String(userId);
+
+    // ✅ 1. self access (أولوية قصوى)
+    if (adminId === targetId) return true;
+
+    // ✅ 2. global admin
+    if (isGlobalAdmin(admin)) return true;
+
+    // ❌ لو مش admin أصلاً → خلاص (مش self already)
+    if (admin.role !== 'admin') return false;
+
+    // ✅ 3. fallback للـ scope (branch admin)
+    return await canAccessUser(admin, userId);
+
+  } catch (err) {
+    console.error('[canAccessUserOrSelf] error:', err);
+    return false; // 🔒 fail safe
+  }
+}
+
 module.exports = {
   isGlobalAdmin,
   canAccessUser,
@@ -1100,6 +1128,7 @@ module.exports = {
   getScopedUserIds,
   canModifyPermission,
   getAllowedBranchesSet,
+  canAccessUserOrSelf,
 };
 
 

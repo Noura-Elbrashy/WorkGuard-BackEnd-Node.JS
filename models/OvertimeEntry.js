@@ -161,9 +161,17 @@ const OvertimeEntrySchema = new Schema(
     policySnapshot: {
       type: Schema.Types.Mixed,
       default: null,
-      select: false
+      // select: false
     },
 
+     // -----------------------------------------------
+    // timeZoneSnapshot
+     // -----------------------------------------------
+    timezoneSnapshot: {
+  timezone: String,
+  source: String,
+  capturedAt: Date
+},
     // -----------------------------------------------
     // 📝 Notes (للـ manual و EXCEPTIONAL)
     // -----------------------------------------------

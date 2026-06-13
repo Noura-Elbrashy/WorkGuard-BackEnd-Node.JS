@@ -42,8 +42,8 @@ const minutes = Math.max(0, Number(entry.cappedMinutes || 0));
   // 📈 Multiplier على الـ hourlySalary
   // -----------------------------------------------
   const salary = Number(hourlySalary || 0);
-  const multiplier = Number(entry.multiplier || 1);
-
+  // const multiplier = Number(entry.multiplier || 1);
+const multiplier = Math.max(0, Number(entry.multiplier || 1));
   if (salary <= 0) {
     console.warn('[calcOvertimeAmount] hourlySalary is 0 or missing');
     return 0;

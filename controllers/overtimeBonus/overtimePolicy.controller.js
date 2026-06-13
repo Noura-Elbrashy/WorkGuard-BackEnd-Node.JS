@@ -1330,7 +1330,13 @@
 /* ============================================================
    controllers/overtimeBonus/overtimePolicyController.js
    ✅ Multi-tenant SaaS — tenantId في كل query بدون استثناء
-   ✅ المنطق الأصلي محفوظ 100%
+  
+overtime/night shift -> attendance record timezone |
+/**
+ * 
+ * -The overtime time zone depends on the scope according to the time zone policy and is calculated per record for each attendance record for the entire day.
+ * 
+ *  -In the case of an employee attending more than one branch on the same day, the overtime for the branch scope and department scope is ignored. 
    ============================================================ */
 
 const OvertimePolicy = require('../../models/OvertimePolicy');
@@ -1338,10 +1344,16 @@ const Branch         = require('../../models/Branch');
 const Department     = require('../../models/Department');
 const User           = require('../../models/User');
 const mongoose       = require('mongoose');
-
+const Log                    = require('../../models/Log');
 const scopeGuard             = require('../../security/scopeGuard');
 const buildPolicyScopeFilter = require('../../security/policyScopeFilter');
 const canManagePolicy        = require('../../security/policyGuard');
+const {
+  resolveTimezone
+} = require('../../helpers/normalizeDay');
+
+
+
 
 const VALID_SCOPES = ['global', 'branch', 'department', 'role', 'user'];
 
@@ -1410,25 +1422,98 @@ exports.getAllPolicies = async (req, res) => {
         return res.status(400).json({ message: `scope must be one of: ${VALID_SCOPES.join(', ')}` });
       query.scope = scope;
     }
-    if (isActive !== undefined) query.isActive = isActive === 'true';
 
-    const [policies, total] = await Promise.all([
-      OvertimePolicy.find(query).sort({ createdAt: -1 }).skip(skip).limit(limitNum).lean(),
+
+    // if (isActive !== undefined) 
+      
+      if (['true', 'false'].includes(isActive))query.isActive = isActive === 'true';
+
+
+      const sortBy = req.query.sortBy || 'createdAt';
+const sortOrder = req.query.sortOrder === 'asc' ? 1 : -1;
+
+    const [policies, total] = await Promise.all([      
+      OvertimePolicy.find(query)
+.select(`
+  name
+  scope
+  scopeId
+  isActive
+  version
+  createdAt
+  nightShift
+  monthlyCap
+  timezoneSnapshot
+`)
+//.sort({ createdAt: -1 })
+.sort({ [sortBy]: sortOrder }).skip(skip).limit(limitNum).lean(),
       OvertimePolicy.countDocuments(query),
     ]);
 
-    const branchIds = [], departmentIds = [], userIds = [];
+    const [
+  totalPolicies,
+  activePolicies,
+  inactivePolicies,
+  globalPolicies
+] = await Promise.all([
+
+  OvertimePolicy.countDocuments({
+    tenantId: req.tenantId,
+    ...scopeQuery
+  }),
+
+  OvertimePolicy.countDocuments({
+    tenantId: req.tenantId,
+    ...scopeQuery,
+    isActive: true
+  }),
+
+  OvertimePolicy.countDocuments({
+    tenantId: req.tenantId,
+    ...scopeQuery,
+    isActive: false
+  }),
+
+  OvertimePolicy.countDocuments({
+    tenantId: req.tenantId,
+    ...scopeQuery,
+    scope: 'global'
+  })
+]);
+    // const branchIds = [], departmentIds = [], userIds = [];
+
+const branchIds = new Set();
+const departmentIds = new Set();
+const userIds = new Set();
+
+
     for (const p of policies) {
-      if (p.scope === 'branch')     branchIds.push(p.scopeId);
-      if (p.scope === 'department') departmentIds.push(p.scopeId);
-      if (p.scope === 'user')       userIds.push(p.scopeId);
+      if (p.scope === 'branch')     
+        //branchIds.push(p.scopeId);
+      branchIds.add(String(p.scopeId));
+      if (p.scope === 'department') 
+        
+        //departmentIds.push(p.scopeId);
+      departmentIds.add(String(p.scopeId))
+      if (p.scope === 'user')   
+        //    userIds.push(p.scopeId);
+      userIds.add(String(p.scopeId))
     }
 
     // ✅ tenantId في الـ sub-queries
     const [branches, depts, users] = await Promise.all([
-      branchIds.length     ? Branch.find({ _id: { $in: branchIds }, tenantId: req.tenantId }).select('name').lean()         : [],
-      departmentIds.length ? Department.find({ _id: { $in: departmentIds }, tenantId: req.tenantId }).select('name').lean() : [],
-      userIds.length       ? User.find({ _id: { $in: userIds }, tenantId: req.tenantId }).select('name').lean()             : [],
+      branchIds.size     ? Branch.find({
+        // _id: { $in: branchIds }
+        _id: { $in: [...branchIds] }
+        , tenantId: req.tenantId }).select('name').lean()         : [],
+      departmentIds.size ? Department.find({
+        // _id: { $in: departmentIds }, 
+         _id: { $in: [...departmentIds] },
+         tenantId: req.tenantId }).select('name').lean() : [],
+      userIds.size       ? User.find({ 
+        //_id: { $in: userIds }, 
+        _id: { $in: [...userIds] },
+        tenantId: req.tenantId }).select('name').lean()             : [],
     ]);
 
     const branchMap = new Map(branches.map(b => [String(b._id), b.name]));
@@ -1442,7 +1527,17 @@ exports.getAllPolicies = async (req, res) => {
       if (p.scope === 'role')       p.scopeName = p.scopeId;
     }
 
-    res.json({ data: policies, pagination: { page: pageNum, limit: limitNum, total, pages: Math.ceil(total / limitNum) } });
+    res.json({ data: policies, pagination: { page: pageNum, limit: limitNum, total, pages: Math.ceil(total / limitNum),
+      hasNextPage: pageNum < Math.ceil(total / limitNum),
+  hasPrevPage: pageNum > 1 },
+
+  stats: {
+    totalPolicies,
+    activePolicies,
+    inactivePolicies,
+    globalPolicies
+  }
+});
 
   } catch (err) {
     console.error('GET OVERTIME POLICIES ERROR:', err);
@@ -1460,11 +1555,74 @@ exports.getPolicyById = async (req, res) => {
       return res.status(400).json({ message: 'Invalid id' });
 
     // ✅ tenantId في الـ findOne
-    const policy = await OvertimePolicy.findOne({ _id: req.params.id, tenantId: req.tenantId }).lean();
+    const policy = await OvertimePolicy.findOne({ _id: req.params.id, tenantId: req.tenantId }).select(`
+  name
+  scope
+  scopeId
+  rules
+  nightShift
+  monthlyCap
+  timezoneSnapshot
+  isActive
+  version
+  createdAt
+`).lean();
     if (!policy) return res.status(404).json({ message: 'Policy not found' });
 
     if (!await canManagePolicy(req.user, policy))
       return res.status(403).json({ message: 'You are not allowed to view this policy' });
+
+
+    if (policy.scope === 'branch') {
+
+  const branch =
+    await Branch.findOne({
+      _id: policy.scopeId,
+      tenantId: req.tenantId
+    })
+    .select('name timezone')
+    .lean();
+
+    policy.scopeTimezone =
+  branch?.timezone || null;
+
+  policy.scopeName =
+    branch?.name || null;
+}
+
+if (policy.scope === 'department') {
+
+  const dept =
+    await Department.findOne({
+      _id: policy.scopeId,
+      tenantId: req.tenantId
+    })
+    .select('name')
+    .lean();
+
+  policy.scopeName =
+    dept?.name || null;
+}
+
+if (policy.scope === 'user') {
+
+  const user =
+    await User.findOne({
+      _id: policy.scopeId,
+      tenantId: req.tenantId
+    })
+    .select('name workTimezone')
+    .lean();
+
+  policy.scopeName =
+    user?.name || null;
+}
+
+if (policy.scope === 'role') {
+  policy.scopeName =
+    policy.scopeId;
+}
+
 
     res.json({ data: policy });
 
@@ -1481,6 +1639,14 @@ exports.getPolicyById = async (req, res) => {
 exports.createPolicy = async (req, res) => {
   try {
     const { name, scope, scopeId, nightShift, rules, monthlyCap } = req.body;
+
+
+    let tz =
+  req.tenantTimezone;
+
+let timezoneSource =
+  'tenant';
+
 
     console.log('ADMIN BRANCHES', req.user.adminScope?.branches);
     console.log('REQUEST BRANCH', scopeId);
@@ -1511,6 +1677,57 @@ exports.createPolicy = async (req, res) => {
         return res.status(403).json({ message: 'Department outside your scope' });
     }
 
+
+//
+if (
+  scope === 'branch' &&
+  scopeId
+) {
+
+  const branchDoc =
+    await Branch.findById(scopeId)
+      .select('timezone')
+      .lean();
+
+  if (!branchDoc) {
+    return res.status(404).json({
+      message: 'Branch not found'
+    });
+  }
+
+  tz = resolveTimezone(
+    branchDoc,
+    req.tenant
+  );
+
+  timezoneSource =
+    'branch';
+}
+
+if (
+  scope === 'user' &&
+  scopeId
+) {
+
+  const userDoc =
+    await User.findById(scopeId)
+      .select('workTimezone')
+      .lean();
+
+  if (!userDoc) {
+    return res.status(404).json({
+      message: 'User not found'
+    });
+  }
+
+  tz =
+    userDoc.workTimezone ||
+    req.tenantTimezone;
+
+  timezoneSource =
+    'user';
+}
+
     // Validation
     if (nightShift) {
       const startErr = validateTimeFormat(nightShift.startTime, 'nightShift.startTime');
@@ -1540,10 +1757,32 @@ exports.createPolicy = async (req, res) => {
       tenantId:  req.tenantId,
       name:      name.trim(),
       scope,
-      scopeId:   scope === 'role' ? scopeId : scopeId ? new mongoose.Types.ObjectId(scopeId) : null,
+      scopeId: scope === 'role'
+  ? scopeId
+  : scopeId
+    ? mongoose.Types.ObjectId.isValid(scopeId)
+      ? new mongoose.Types.ObjectId(scopeId)
+      : scopeId
+    : null,
       nightShift, rules, monthlyCap,
+
+      timezoneSnapshot: {
+  timezone: tz,
+  source: timezoneSource,
+  capturedAt: new Date()
+},
+
       createdBy: req.user._id,
     });
+
+
+    await Log.create({
+  tenantId: req.tenantId,
+  userId: req.user._id,
+  action: 'createOvertimePolicy',
+  status: 'success',
+  metadata: { policyId: policy._id }
+});
 
     res.status(201).json({ data: policy });
 
@@ -1575,8 +1814,8 @@ exports.updatePolicy = async (req, res) => {
 
     if (!allowed) return res.status(403).json({ message: 'You are not allowed to manage this policy' });
 
-    delete req.body.scope;
-    delete req.body.scopeId;
+    // delete req.body.scope;
+    // delete req.body.scopeId;
 
     const rulesErr = validateRules(req.body.rules);
     console.log('RULE VALIDATION:', rulesErr);
@@ -1587,12 +1826,75 @@ exports.updatePolicy = async (req, res) => {
 
     if (incoming === current)
       return res.status(200).json({ data: policy, message: 'No changes detected' });
+//
+
+let tz =
+  req.tenantTimezone;
+
+let timezoneSource =
+  'tenant';
+
+if (
+  policy.scope === 'branch' &&
+  policy.scopeId
+) {
+
+  const branchDoc =
+    await Branch.findById(policy.scopeId)
+      .select('timezone')
+      .lean();
+
+  tz = resolveTimezone(
+    branchDoc,
+    req.tenant
+  );
+
+  timezoneSource =
+    'branch';
+}
+
+if (
+  policy.scope === 'user' &&
+  policy.scopeId
+) {
+
+  const userDoc =
+    await User.findById(policy.scopeId)
+      .select('workTimezone')
+      .lean();
+
+  tz =
+    userDoc?.workTimezone ||
+    req.tenantTimezone;
+
+  timezoneSource =
+    'user';
+}
 
     Object.assign(policy, req.body);
+
+//
+
+
+policy.timezoneSnapshot = {
+  timezone: tz,
+  source: timezoneSource,
+  capturedAt: new Date()
+};
+
+
     policy.version = (policy.version || 1) + 1;
     await policy.save();
 
     console.log('POLICY UPDATED SUCCESS');
+
+    await Log.create({
+  tenantId: req.tenantId,
+  userId: req.user._id,
+  action: 'updateOvertimePolicy',
+  status: 'success',
+  metadata: { policyId: policy._id }
+});
     res.json({ data: policy });
 
   } catch (err) {
@@ -1616,6 +1918,13 @@ exports.deletePolicy = async (req, res) => {
 
     policy.isActive = false;
     await policy.save();
+    await Log.create({
+  tenantId: req.tenantId,
+  userId: req.user._id,
+  action: 'softDeleteOvertimePolicy',
+  status: 'success',
+  metadata: { policyId: policy._id }
+});
     res.json({ success: true });
 
   } catch (err) {
@@ -1644,18 +1953,41 @@ exports.activatePolicy = async (req, res) => {
       return res.status(400).json({ message: 'Policy already active' });
 
     // ✅ tenantId في الـ conflict check
-    const conflict = await OvertimePolicy.findOne({
-      tenantId: req.tenantId,
-      _id:      { $ne: policy._id },
-      scope:    policy.scope,
-      scopeId:  policy.scopeId,
-      isActive: true,
-    });
+    // const conflict = await OvertimePolicy.findOne({
+    //   tenantId: req.tenantId,
+    //   _id:      { $ne: policy._id },
+    //   scope:    policy.scope,
+    //   scopeId:  policy.scopeId,
+    //   isActive: true,
+    // });
+
+    
+    const conflictQuery = {
+  tenantId: req.tenantId,
+  _id: { $ne: policy._id },
+  scope: policy.scope,
+  isActive: true,
+};
+
+if (policy.scope !== 'global') {
+  conflictQuery.scopeId = policy.scopeId;
+}
+
+const conflict = await OvertimePolicy.findOne(conflictQuery);
+
     if (conflict)
       return res.status(409).json({ message: 'Another active policy exists', conflictId: conflict._id });
 
     policy.isActive = true;
     await policy.save();
+
+    await Log.create({
+  tenantId: req.tenantId,
+  userId: req.user._id,
+  action: 'activateOvertimePolicy',
+  status: 'success',
+  metadata: { policyId: policy._id }
+});
     res.json({ data: policy });
 
   } catch (err) {
@@ -1678,6 +2010,13 @@ exports.hardDeletePolicy = async (req, res) => {
     if (!policy) return res.status(404).json({ message: 'Policy not found' });
 
     await policy.deleteOne();
+    await Log.create({
+  tenantId: req.tenantId,
+  userId: req.user._id,
+  action:'hardDeleteOvertimePolicy',
+  status: 'success',
+  metadata: { policyId: policy._id }
+});
     res.json({ success: true });
 
   } catch (err) {

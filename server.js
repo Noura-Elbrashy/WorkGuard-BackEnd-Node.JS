@@ -124,11 +124,11 @@
 
 const express = require("express");
 const mongoose = require("mongoose");
-const tenantMiddleware = require('./middleware/tenant.middleware');
+const tenantGuard = require('./middleware/tenantGuard');
 const { protect } = require('./middleware/auth');
 const tenantResolver = require('./middleware/tenantResolver');
 const checkTenantActive =require('./middleware/Platform/checkTenantActive')
-
+const tenantContext = require('./middleware/tenantContext')
 
 const cors = require("cors");
 require("dotenv").config();
@@ -146,7 +146,9 @@ const { apiLimiter } = require('./middleware/ratelimiter');
 
 
 const systemAdmin = require ('./routes/systemAdmin.routes');
-const { startAgenda, stopAgenda } = require('./jobs/agenda');
+// const { startAgenda, stopAgenda } = require('./jobs/agenda');
+const { startCron, stopCron } = require('./jobs/cronJobs');
+
 
 const userRoutes = require("./routes/userRoutes");
 const attendanceRoutes = require("./routes/attendanceRoutes");
@@ -281,6 +283,8 @@ app.use(tenantResolver);
 // ✅ Platform routes — مستقلة عن الـ tenant system
 
 app.use('/platform/auth',    platformAuthRoutes);
+
+
 app.use('/platform/tenants', platformTenant);
 app.use('/platform/plans',   subscriptionPlan);
 
@@ -288,8 +292,7 @@ app.use('/platform/plans',   subscriptionPlan);
 app.use("/api/auth", authRoutes);
 // Protected routes
 
-app.use('/api', protect,tenantMiddleware);
-
+app.use('/api', protect,tenantGuard,tenantContext);
 
 app.use('/api/users', userRoutes);
 app.use('/api/feedbacks', feedbackRoutes);
@@ -342,7 +345,8 @@ async function gracefulShutdown(signal) {
     }
 
     console.log('Stopping Agenda...');
-    await stopAgenda();
+    //await stopAgenda();
+   stopCron();
 
     // ✅ Redis disconnect 
     await cache.disconnect();
@@ -368,7 +372,9 @@ mongoose.connect(process.env.MONGO_URI)
 
        // ✅ Redis connect 
     await cache.connect();
-    await startAgenda();
+    // await startAgenda();
+    await startCron();
+
     console.log("Agenda started");
 
     server = app.listen(PORT, () => {

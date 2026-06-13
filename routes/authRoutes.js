@@ -5,12 +5,14 @@ const router = express.Router();
 const {
   loginUser,
   registerUser,
-  getProfile,
+  // getProfile,
 //   activateAccount,
   resendActivation,
   forgotPassword,
   resetPassword,
    verifyResetToken,
+  activateAccount,
+  validateToken
 } = require("../controllers/authController");
 const { protect, adminOnly } = require("../middleware/auth");
 const { authLimiter } = require('../middleware/ratelimiter');
@@ -22,6 +24,8 @@ router.post("/register", protect, adminOnly, registerUser);
 // router.get("/profile", protect, getProfile);
 
 
+router.post('/activate', activateAccount);
+router.post('/validate-token', validateToken);
 
 // router.post("/activate", activateAccount);
 router.post("/resend-activation/:userId", protect, adminOnly, resendActivation);

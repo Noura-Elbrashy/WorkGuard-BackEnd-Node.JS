@@ -32,6 +32,10 @@ const deviceSchema = new mongoose.Schema({
     index: true
   },
 
+  deviceFingerprint: {
+  type: String,
+  index: true
+},
   userAgent: String,
   platform: String,
 
@@ -100,7 +104,12 @@ const deviceSchema = new mongoose.Schema({
 ========================= */
 
 // device unique per tenant
-deviceSchema.index({ tenantId: 1, deviceId: 1 }, { unique: true });
+//deviceSchema.index({ tenantId: 1, deviceId: 1 }, { unique: true });
+
+deviceSchema.index(
+  { tenantId: 1, deviceId: 1 },
+  { unique: true, partialFilterExpression: { isActive: true } }
+);
 
 deviceSchema.index({ tenantId: 1, user: 1, deviceId: 1 });
 // devices per user

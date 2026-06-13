@@ -159,11 +159,12 @@
 const path = require('path');
 const os   = require('os');
 const fs   = require('fs');
+const crypto = require('crypto');
 
 const scopeGuard      = require('../../security/scopeGuard');
-const buildUserReport = require('../../helpers/reports/builduserreportdata');
+const buildUserReport = require('../../helpers/reports/builders/builduserreportdata');
 const generateUserPdf = require('../../helpers/reports/generateUserPdf');
-const generateUserExcel = require('../../helpers/reports/generateUserExcel');
+const generateUserExcel = require('../../helpers/reports/excel/user/generateUserExcel');
 
 async function getUserMonthReport(req, res) {
   const { userId } = req.params;
@@ -202,6 +203,7 @@ async function getUserMonthReport(req, res) {
     // ✅ tenantId ممرر للـ helper
     report = await buildUserReport(userId, y, m, {
       tenantId:               req.tenantId,
+      timezone: req.tenant?.timezone,
       requireApprovedPayroll: requireApprovedPayroll !== 'false',
       includeLeaves:          includeLeaves          !== 'false',
       includeOvertime:        includeOvertime        !== 'false',
@@ -223,7 +225,15 @@ async function getUserMonthReport(req, res) {
   const uName   = (report.userBasic?.name || 'employee').replace(/[^a-zA-Z0-9]/g, '_');
   const base    = `employee_report_${uName}_${y}_${String(m).padStart(2, '0')}`;
   const ext     = fmt === 'pdf' ? 'pdf' : 'xlsx';
-  const tmpPath = path.join(os.tmpdir(), `${base}.${ext}`);
+
+  
+
+const tmpPath = path.join(
+  os.tmpdir(),
+  `${base}_${crypto.randomUUID()}.${ext}`
+);
+
+  // const tmpPath = path.join(os.tmpdir(), `${base}.${ext}`);
 
   try {
     if (fmt === 'pdf') {

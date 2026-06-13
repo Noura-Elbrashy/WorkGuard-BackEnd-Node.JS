@@ -11,13 +11,26 @@ const DailyAttendanceSummarySchema = new mongoose.Schema({
   user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', index: true ,  required: true,},
  
   branch: { type: mongoose.Schema.Types.ObjectId, ref: 'Branch', index: true },
+
+  attendanceInfo: {
+  checkIn: Date,
+  checkOut: Date,
+  reason: String
+}
+,
 branchesVisited: [
   {
     branch: { type: mongoose.Schema.Types.ObjectId, ref: 'Branch' },
-    name: String
+    name: String,
+    timezone: String  ,
+    hasInvalid: { type: Boolean, default: false }
   }
 ]
 ,
+shiftTimezone: {
+  type: String,
+  default: 'UTC'
+},
   date: { type: Date,required: true, index: true }, // 2025-09-01 00:00
 
 decisionType: {
@@ -62,13 +75,16 @@ nonWorkingReason: {
   attendancePolicySnapshot: {
   grace: {
     lateMinutes: { type: Number, default: 0 },
-    earlyLeaveMinutes: { type: Number, default: 0 }
+    earlyLeaveMinutes: { type: Number, default: 0 },
+    gapMinutes:       { type: Number, default: 0 },
+
   },
   rates: {
     latePerMinute: { type: Number, default: 0 },
     earlyLeavePerMinute: { type: Number, default: 0 },
       transitPerMinute: { type: Number, default: 0 },
-    absenceDayRate: { type: Number, default: 1 }
+    absenceDayRate: { type: Number, default: 1 },
+    gapPerMinute:        { type: Number, default: 0 }, 
   },
   absence: {
     markDayAbsent: { type: Boolean, default: true },
@@ -108,6 +124,21 @@ nonWorkingReason: {
   },
   scopeId: { type: mongoose.Schema.Types.ObjectId }, 
   role: { type: String, enum: ['admin', 'staff'] },  
+
+  effectiveFrom: Date,
+
+effectiveTo: Date,
+
+timezone: {
+  type: String,
+  default: 'UTC'
+},
+
+name: {
+  type: String,
+  trim: true
+},
+
   capturedAt: {
     type: Date,
     default: Date.now,
@@ -156,11 +187,32 @@ transits: [
   }
 ]
 ,
+// gaps: [
+//   {
+//     branch: { type: mongoose.Schema.Types.ObjectId, ref: 'Branch' },
+//     branchName: String,
+//     gapMinutes: Number,
+//     allowedBreak: Number,
+//     deductionMinutes: Number,
+//     paid: Boolean
+//   }
+// ],
+gaps: [
+  {
+    gapMinutes: Number,
+    deductionMinutes: Number,
+  }
+],
+totalGapMinutes: { type: Number, default: 0 },
+
   hasCheckIn: Boolean,
   hasCheckOut: Boolean,
 
   firstCheckInTime: Date,
   lastCheckOutTime: Date,
+
+   firstCheckInTimezone: String,
+   lastCheckOutTimezone: String,
 
   attendanceCount: { type: Number, default: 0 },
 
@@ -176,8 +228,31 @@ lateDepartureMinutes: { type: Number, default: 0 },  // انصرف بعد الش
 
   // hasInvalidated: { type: Boolean, default: false },
   records: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Attendance' }],
-  hasConflict: { type: Boolean, default: false },
 
+  hasConflict: { type: Boolean, default: false },
+hasIncompleteRecord: {
+  type: Boolean,
+  default: false
+},
+
+multiBranchHolidayInfo: {
+  attendedInHolidayBranch: { type: Boolean, default: false },
+  attendedInWorkingBranch: { type: Boolean, default: false },
+ holidayBranchId: { type: mongoose.Schema.Types.ObjectId, ref: 'Branch', default: null }
+},
+attendedWhileNotWorking: {
+  type: Boolean,
+  default: false
+},
+hasInvalidRecords: {
+  type: Boolean,
+  default: false
+}
+,
+year: {
+  type: Number,
+  index: true
+},
 adminOverride: {
   applied: { type: Boolean, default: false },
   decision: {

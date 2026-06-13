@@ -366,11 +366,27 @@
 /* ============================================================
    controllers/leavePolicyController.js
    ✅ Multi-tenant SaaS — tenantId في كل query بدون استثناء
-   ✅ المنطق الأصلي محفوظ 100%
+
+
+  Leave Policy timezone = timezone of scope owner
+scope	timezone
+branch	branch.timezone
+user	user.workTimezone
+role	tenant.timezone
+global	tenant.timezone
+An employee who works in more than one branch is not affected by any branch policies.
    ============================================================ */
 
 const mongoose     = require('mongoose');
 const LeaveSetting = require('../models/LeaveSetting');
+const Branch = require('../models/Branch');
+const Log                    = require('../models/Log');
+const { normalizeDay,resolveTimezone } = require('../helpers/normalizeDay');
+
+const User = require('../models/User');
+
+
+
 
 // ─────────────────────────────────────────────────────────────
 // Helpers
@@ -433,26 +449,54 @@ exports.getPolicies = async (req, res) => {
     // ✅ tenantId أول حاجة دايماً
     const query = { tenantId: req.tenantId };
     if (scope)             query.scope  = scope;
-    if (active !== undefined) query.active = active === 'true';
+    // if (active !== undefined) query.active = active === 'true';
+if (typeof active === 'string') {
+  query.active = active === 'true';
+}
+   const [items, total] = await Promise.all([
+  LeaveSetting.find(query)
+    .populate('createdBy', 'name email')
+    .populate({
+      path: 'scopeId',
+      select: 'name email',
+      match: { tenantId: req.tenantId }
+    })
+    .sort({ createdAt: -1 })
+    .skip(skip)
+    .limit(limitNum)
+    .lean(),
 
-    const [items, total] = await Promise.all([
-      LeaveSetting.find(query)
-        .populate('createdBy', 'name email')
-        .populate({ path: 'scopeId', select: 'name email' ,
-        match: { tenantId: req.tenantId }
+    
+//     Promise.all([
+//   queryWithLimit,
+//   LeaveSetting.estimatedDocumentCount()
+// ])
 
-        })
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limitNum)
-        .lean(),
-      LeaveSetting.countDocuments(query),
-    ]);
+  LeaveSetting.countDocuments(query),
+]);
 
-    return res.json({
-      data:       items,
-      pagination: { total, page: pageNum, pages: Math.ceil(total / limitNum) },
-    });
+
+const enriched = items.map(p => ({
+  ...p,
+  scopeName: p.scopeId?.name || '—',
+
+  timezone:
+    p.timezoneSnapshot?.timezone ||
+    req.tenantTimezone ||
+    'UTC'
+}));
+
+return res.json({
+  data: enriched,
+  pagination: {
+    total,
+    page: pageNum,
+    pages: Math.ceil(total / limitNum)
+  },
+  meta: {
+    timezone: req.tenantTimezone
+  }
+});
 
   } catch (err) {
     console.error('getPolicies error:', err);
@@ -471,6 +515,53 @@ exports.createPolicy = async (req, res) => {
 
     const { scope, scopeId, role, values, note, effectiveFrom, effectiveTo } = req.body;
 
+
+// const from = new Date(effectiveFrom);
+let tz = req.tenantTimezone;
+
+  if (scope === 'branch' && scopeId) {
+  const branchDoc = await Branch.findById(scopeId).select('timezone').lean();
+
+  if (!branchDoc) {
+    return res.status(404).json({ message: 'Branch not found' });
+  }
+
+  tz = resolveTimezone(branchDoc, req.tenant);
+}
+if (scope === 'user' && scopeId) {
+  const userDoc = await User.findById(scopeId)
+    .select('workTimezone')
+    .lean();
+
+  if (!userDoc) {
+    return res.status(404).json({ message: 'User not found' });
+  }
+
+  tz = userDoc.workTimezone || req.tenantTimezone;
+}
+
+
+//
+const from = normalizeDay(effectiveFrom, tz);
+
+// if (isNaN(from))
+  if (!from || isNaN(from.getTime()))
+  return res.status(400).json({ message: 'Invalid effectiveFrom date' });
+
+  let to = null;
+
+if (effectiveTo) {
+  //const to = new Date(effectiveTo);
+   to = normalizeDay(effectiveTo, tz);
+
+  if (!to || isNaN(to.getTime()))
+    return res.status(400).json({ message: 'Invalid effectiveTo date' });
+
+  if (from > to)
+    return res.status(400).json({ message: 'effectiveFrom cannot be after effectiveTo' });
+}
+
+
     // ✅ تشيك التكرار داخل نفس الشركة بس
     const exists = await LeaveSetting.findOne({
       tenantId: req.tenantId,
@@ -487,6 +578,13 @@ exports.createPolicy = async (req, res) => {
       scope === 'branch' ? 'Branch' :
       scope === 'user'   ? 'User'   : null;
 
+      const timezoneSource =
+  scope === 'branch'
+    ? 'branch'
+    : scope === 'user'
+      ? 'user'
+      : 'tenant';
+
     // ✅ tenantId في الـ create
     const policy = await LeaveSetting.create({
       tenantId:    req.tenantId,
@@ -494,13 +592,28 @@ exports.createPolicy = async (req, res) => {
       scopeId:     scopeId || null,
       scopeModel,
       role:        role    || null,
-      values:      normalizeValues(values),
-      effectiveFrom,
-      effectiveTo: effectiveTo || null,
+      timezoneSnapshot: {
+  timezone: tz,
+  source: timezoneSource,
+  capturedAt: new Date()
+},
+      values: normalizeValues(values || {}),
+      effectiveFrom: from,
+      //effectiveTo: effectiveTo || null,
+      effectiveTo: to || null,
       note,
       createdBy:   req.user._id,
       active:      true,
     });
+
+   await Log.create({
+  tenantId: req.tenantId,
+  userId: req.user._id,
+  action: 'createLeavePolicy',
+  status: 'success',
+  metadata: { policyId: policy._id }
+});
+
 
     return res.status(201).json(policy);
 
@@ -530,12 +643,61 @@ exports.updatePolicy = async (req, res) => {
       return res.status(400).json({ message: 'Scope, scopeId, scopeModel and role cannot be changed' });
 
     if (req.body.values) {
-      policy.values = { ...policy.values, ...normalizeValues(req.body.values) };
+      policy.values = { ...policy.values,  ...normalizeValues(req.body.values || {}) };
     }
 
+
+let tz = req.tenantTimezone;
+
+//if (scope === 'branch' && scopeId)
+  if (policy.scope === 'branch' && policy.scopeId) {
+  
+  const branchDoc = await Branch.findById(policy.scopeId).select('timezone').lean();
+
+
+  if (!branchDoc) {
+    return res.status(404).json({ message: 'Branch not found' });
+  }
+
+  tz = resolveTimezone(branchDoc, req.tenant);
+}
+if (policy.scope === 'user' && policy.scopeId) {
+  const userDoc = await User.findById(policy.scopeId)
+    .select('workTimezone')
+    .lean();
+
+  if (!userDoc) {
+    return res.status(404).json({ message: 'User not found' });
+  }
+
+  tz = userDoc.workTimezone || req.tenantTimezone;
+}
+
+ const timezoneSource =
+  policy.scope === 'branch'
+    ? 'branch'
+    : policy.scope === 'user'
+      ? 'user'
+      : 'tenant';
+
+if (req.body.effectiveFrom || req.body.effectiveTo) {
+
+policy.timezoneSnapshot = {
+  timezone: tz,
+  source: timezoneSource,
+  capturedAt: new Date()
+};
+
+};
+
     if (req.body.effectiveFrom) {
-      const from = new Date(req.body.effectiveFrom);
-      if (isNaN(from)) return res.status(400).json({ message: 'Invalid effectiveFrom date' });
+      // const from = new Date(req.body.effectiveFrom);
+      const from = normalizeDay(req.body.effectiveFrom, tz);
+
+     // if (isNaN(from)) 
+        
+        if (!from || isNaN(from.getTime()))
+        return res.status(400).json({ message: 'Invalid effectiveFrom date' });
       policy.effectiveFrom = from;
     }
 
@@ -543,18 +705,33 @@ exports.updatePolicy = async (req, res) => {
       if (req.body.effectiveTo === null || req.body.effectiveTo === '') {
         policy.effectiveTo = null;
       } else {
-        const to = new Date(req.body.effectiveTo);
-        if (isNaN(to)) return res.status(400).json({ message: 'Invalid effectiveTo date' });
+        // const to = new Date(req.body.effectiveTo);
+        const to = normalizeDay(req.body.effectiveTo, tz);
+
+
+        if (!to || isNaN(to.getTime())) return res.status(400).json({ message: 'Invalid effectiveTo date' });
         policy.effectiveTo = to;
       }
     }
 
-    if (policy.effectiveTo && policy.effectiveFrom > policy.effectiveTo)
-      return res.status(400).json({ message: 'effectiveFrom cannot be after effectiveTo' });
+  if (policy.effectiveTo && policy.effectiveFrom > policy.effectiveTo) {
+  return res.status(400).json({
+    message: 'effectiveFrom cannot be after effectiveTo'
+  });
+}
 
     if (typeof req.body.note === 'string') policy.note = req.body.note;
 
     await policy.save();
+
+    await Log.create({
+  tenantId: req.tenantId,
+  userId: req.user._id,
+  action: 'updateLeavePolicy',
+  status: 'success',
+  metadata: { policyId: policy._id }
+});
+
     return res.json(policy);
 
   } catch (err) {
@@ -583,10 +760,36 @@ exports.setPolicyActive = async (req, res) => {
     if (!policy)
       return res.status(404).json({ message: 'Policy not found' });
 
+
+    if (active) {
+  await LeaveSetting.updateMany(
+    {
+      tenantId: req.tenantId,
+      scope: policy.scope,
+      scopeId: policy.scopeId,
+      role: policy.role,
+      _id: { $ne: policy._id }
+    },
+    { active: false }
+  );
+}
+
     policy.active = active;
     await policy.save();
 
-    return res.json({ message: `Policy ${active ? 'activated' : 'disabled'}`, policy });
+    
+
+
+    await Log.create({
+  tenantId: req.tenantId,
+  userId: req.user._id,
+  action: active ? 'activateLeavePolicy' : 'deactivateLeavePolicy',
+  status: 'success',
+  metadata: { policyId: policy._id }
+});
+
+
+return res.json({ message: `Policy ${active ? 'activated' : 'disabled'}`, policy });
 
   } catch (err) {
     console.error('setPolicyActive error:', err);
@@ -613,7 +816,13 @@ exports.deletePolicy = async (req, res) => {
     if (!policy)
       return res.status(404).json({ message: 'Policy not found' });
 
-    
+    await Log.create({
+  tenantId: req.tenantId,
+  userId: req.user._id,
+  action: 'deleteLeavePolicy',
+  status: 'success',
+  metadata: { policyId: policy._id }
+});
     return res.json({ success: true });
 
   } catch (err) {
@@ -633,15 +842,34 @@ exports.getPolicyById = async (req, res) => {
       return res.status(400).json({ message: 'Invalid policy id' });
 
     // ✅ tenantId في الـ findOne
-    const policy = await LeaveSetting.findOne({ _id: id, tenantId: req.tenantId })
-      .populate('scopeId', 'name email')
-      .lean();
+    const policy = await LeaveSetting.findOne({
+  _id: id,
+  tenantId: req.tenantId
+})
+.populate('scopeId', 'name email')
+.lean();
 
-    if (!policy)
-      return res.status(404).json({ message: 'Leave policy not found' });
 
-    return res.json({ data: policy });
 
+if (!policy)
+  return res.status(404).json({ message: 'Leave policy not found' });
+
+ const enriched = {
+      ...policy,
+      scopeName: policy.scopeId?.name || '—',
+      timezone:
+        policy.timezoneSnapshot?.timezone ||
+        req.tenantTimezone ||
+        'UTC'
+    };
+
+// return res.json({ data: enriched });
+return res.json({
+  data: enriched,
+  meta: {
+    timezone: req.tenantTimezone
+  }
+});
   } catch (err) {
     console.error('getPolicyById error:', err);
     return res.status(400).json({ message: 'Invalid policy id' });

@@ -58,6 +58,7 @@ employeeSnapshot: {
     late: Number,
     earlyLeave: Number,
     transit: Number,
+    gap: Number,
     total: Number
   },
 
@@ -76,12 +77,20 @@ employeeSnapshot: {
 
 overtime: {
   total: { type: Number, default: 0 },
-  breakdown: [{ type: mongoose.Schema.Types.Mixed }]
+  breakdown: [{ type: mongoose.Schema.Types.Mixed }],
+
+  policyTimeline: [
+    { type: mongoose.Schema.Types.Mixed }
+  ],
+  
 },
 
 bonus: {
   total: { type: Number, default: 0 },
-  breakdown: [{ type: mongoose.Schema.Types.Mixed }]
+  breakdown: [{ type: mongoose.Schema.Types.Mixed }],
+    policyTimeline: [
+    { type: mongoose.Schema.Types.Mixed }
+  ]
 },
 
 details: {
@@ -123,7 +132,10 @@ details: {
 generatedAt: {
   type: Date
 },
-
+timezone: {
+  type: String,
+  default: 'UTC'
+},
 generatedBy: {
   type: mongoose.Schema.Types.ObjectId,
   ref: 'User'
@@ -143,6 +155,8 @@ policyTimeline: [
       type: mongoose.Schema.Types.ObjectId,
       ref: 'AttendancePolicy'
     },
+    name: String,
+    timezone: String,
     version: Number,
     scope: {
       type: String,
@@ -177,9 +191,24 @@ policyTimeline: [
   }
 ]
 ,
+// audit: {
+//   // policyVersion: Number,
+//   source: String
+// }
 audit: {
-  // policyVersion: Number,
-  source: String
+  source: String,
+
+  daily: [
+    {
+      type: mongoose.Schema.Types.Mixed
+    }
+  ],
+
+  policies: [
+    {
+      type: mongoose.Schema.Types.Mixed
+    }
+  ]
 }
 ,
   approvedAt: Date,

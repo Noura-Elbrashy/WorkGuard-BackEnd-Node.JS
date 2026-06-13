@@ -223,7 +223,31 @@ role: {
       // مش بيتخزن هنا - بيتخزن في OvertimeEntry بـ type: 'EXCEPTIONAL'
       // الأدمن يضيفه يدوي من الـ Dashboard
     },
+effectiveFrom: {
+  type: Date,
+  default: Date.now,
+},
 
+effectiveTo: {
+  type: Date,
+  default: null,
+},
+
+//     timezoneSnapshot: {
+//   timezone: String,
+//   source: {
+//     type: String,
+//     enum: [
+//       'tenant',
+//       'branch',
+//       'user'
+//     ]
+//   },
+//   capturedAt: {
+//     type: Date,
+//     default: Date.now
+//   }
+// },
     // -----------------------------------------------
     // 🗒️ Audit
     // -----------------------------------------------

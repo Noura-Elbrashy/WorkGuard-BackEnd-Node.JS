@@ -711,20 +711,31 @@
    ============================================================ */
 
 const mongoose               = require('mongoose');
-const User                   = require('../../models/User');
-const PayrollRun             = require('../../models/PayrollRun');
-const Leave                  = require('../../models/leave.model');
-const OvertimeEntry          = require('../../models/OvertimeEntry');
-const UserLeaveYear          = require('../../models/UserLeaveYear');
-const DailyAttendanceSummary = require('../../models/DailyAttendanceSummary');
-const normalizeDay           = require('../../helpers/normalizeDay');
-const { emptyAttendanceStats, accumulateDayIntoStats, roundObject } = require('./reportHelpers');
+const User                   = require('../../../models/User');
+const PayrollRun             = require('../../../models/PayrollRun');
+const Leave                  = require('../../../models/leave.model');
+const OvertimeEntry          = require('../../../models/OvertimeEntry');
+const UserLeaveYear          = require('../../../models/UserLeaveYear');
+const DailyAttendanceSummary = require('../../../models/DailyAttendanceSummary');
+const Feedback               = require('../../../models/Feedback');
+
+const normaliseDays = require('../shared/normaliseDays');
+
+const enrichPoliciesWithBranchNames =
+  require('../../payroll/enrichPoliciesWithBranchNames');
+
+const Tenant = require('../../../models/Tenant');
+
+
+const {normalizeDay,resolveTimezone,isValidTimezone} = require('../../normalizeDay');
+const { emptyAttendanceStats, accumulateDayIntoStats, roundObject } = require('../shared/reportHelpers');
 
 /* ============================================================
    DATE HELPERS
 ============================================================ */
-function monthStart(y, m) { return new Date(y, m - 1, 1, 0, 0, 0, 0); }
-function monthEnd(y, m)   { return new Date(y, m,     1, 0, 0, 0, 0); }
+// ✅ بعد
+function monthStart(y, m) { return new Date(Date.UTC(y, m - 1, 1, 0, 0, 0, 0)); }
+function monthEnd(y, m)   { return new Date(Date.UTC(y, m,     1, 0, 0, 0, 0)); }
 
 /* ============================================================
    NORMALISERS — pure functions، مش محتاجين تغيير
@@ -736,7 +747,7 @@ function normalisePayrollRun(run) {
     baseSalary: run.baseSalary ?? 0, dailySalary: run.dailySalary ?? 0,
     hourlySalary: run.hourlySalary ?? 0, netSalary: run.netSalary ?? 0,
     expectedWorkingDays: run.expectedWorkingDays ?? 0, actualWorkingDays: run.actualWorkingDays ?? 0,
-    deductions: { absence: run.deductions?.absence ?? 0, late: run.deductions?.late ?? 0, earlyLeave: run.deductions?.earlyLeave ?? 0, transit: run.deductions?.transit ?? 0, total: run.deductions?.total ?? 0 },
+    deductions: { absence: run.deductions?.absence ?? 0, late: run.deductions?.late ?? 0, earlyLeave: run.deductions?.earlyLeave ?? 0, transit: run.deductions?.transit ?? 0,gap:       run.deductions?.gap       ?? 0,  total: run.deductions?.total ?? 0 },
     overtime: { total: run.overtime?.total ?? 0, breakdown: run.overtime?.breakdown ?? [] },
     bonus:    { total: run.bonus?.total    ?? 0, breakdown: run.bonus?.breakdown    ?? [] },
     details: { paidLeaveDays: run.details?.paidLeaveDays ?? 0, approvedUnpaidDays: run.details?.approvedUnpaidDays ?? 0, absences: run.details?.absences ?? 0, lateDeductionDays: run.details?.lateDeductionDays ?? 0 },
@@ -751,16 +762,27 @@ function normaliseLeaves(leaves) {
   return (leaves || []).map(l => ({
     id: String(l._id), leaveType: l.leaveType, startDate: l.startDate,
     endDate: l.endDate, totalDays: l.totalDays, isPaid: l.isPaid,
-    status: l.status, reason: l.reason || null, decidedBy: l.decidedBy || null, decidedAt: l.decidedAt || null,
+    status: l.status, reason: l.reason || null, decidedBy: l.decidedBy?.name || null,decidedAt: l.decidedAt || null,
   }));
 }
 
 function normaliseOvertime(entries) {
   return (entries || []).map(e => ({
-    id: String(e._id), date: e.date, type: e.type, source: e.source, status: e.status,
+    id: String(e._id), date: e.date, policyName: e.policyName || null,
+policyVersion: e.policyVersion || null,type: e.type, source: e.source, status: e.status,
     minutes: e.minutes, cappedMinutes: e.cappedMinutes, amount: e.amount,
     rateType: e.rateType, multiplier: e.multiplier, fixedRatePerHour: e.fixedRatePerHour || null,
-    hourlySalary: e.hourlySalary, notes: e.notes || null,
+    hourlySalary: e.hourlySalary, 
+    notes: e.notes || null,
+      // ✅ policy snapshot للعرض حتى لو السياسة اتحذفت
+    // policySnapshot: e.policySnapshot ? {
+    //   policyId:   e.policySnapshot.policyId  || null,
+    //   name:       e.policySnapshot.name      || null,
+    //   scope:      e.policySnapshot.scope     || null,
+    //   timezone:   e.policySnapshot.timezone  || null,
+    //   capturedAt: e.policySnapshot.capturedAt || null,
+    // } : null,
+policySnapshot: e.policySnapshot || null,
   }));
 }
 
@@ -775,29 +797,103 @@ function normaliseLeaveBalance(lyDoc) {
   };
 }
 
-const WEEKDAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+// const WEEKDAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 
-function normaliseDays(days) {
-  return days.map(d => {
-    const dateObj = normalizeDay(d.date);
-    const y = dateObj.getFullYear(), mo = String(dateObj.getMonth()+1).padStart(2,'0'), dy = String(dateObj.getDate()).padStart(2,'0');
-    return {
-      date: `${y}-${mo}-${dy}`, weekday: WEEKDAYS[dateObj.getDay()],
-      decisionType: d.decisionType, dayStatus: d.dayStatus, workMode: d.workMode || 'ONSITE',
-      hasCheckIn: d.hasCheckIn || false, hasCheckOut: d.hasCheckOut || false,
-      firstCheckInTime: d.firstCheckInTime || null, lastCheckOutTime: d.lastCheckOutTime || null,
-      totalLateMinutes: d.totalLateMinutes || 0, totalEarlyLeaveMinutes: d.totalEarlyLeaveMinutes || 0,
-      totalTransitDeductionMinutes: d.totalTransitDeductionMinutes || 0,
-      earlyArrivalMinutes: d.earlyArrivalMinutes || 0, lateDepartureMinutes: d.lateDepartureMinutes || 0,
-      nonWorkingReason: d.nonWorkingReason || null, adminNotes: d.adminNotes || [],
-      adminOverride: d.adminOverride?.applied ? { decision: d.adminOverride.decision, decidedBy: d.adminOverride.decidedBy, decidedAt: d.adminOverride.decidedAt, reason: d.adminOverride.reason } : null,
-      transits: (d.transits || []).map(t => ({ fromBranchName: t.fromBranchName||null, toBranchName: t.toBranchName||null, gapMinutes: t.gapMinutes||0, threshold: t.threshold||0, deductionMinutes: t.deductionMinutes||0, paid: t.paid||false })),
-      policyGrace: d.attendancePolicySnapshot?.grace || null, policyRates: d.attendancePolicySnapshot?.rates || null,
-      branchesVisited: (d.branchesVisited || []).map(b => ({ id: b.branch, name: b.name })),
-      attendanceCount: d.attendanceCount || 0, allInvalid: d.allInvalid || false, payrollLocked: d.payrollLocked || false,
-    };
-  });
-}
+
+function normaliseFeedback(entries) {
+  return (entries || []).map(f => ({
+    id:                String(f._id),
+    message:           f.message,
+    isWarning:         f.isWarning         || false,
+    visibleToEmployee: f.visibleToEmployee || false,
+    createdBy:         f.createdBy         || null,
+    createdAt:         f.createdAt         || null,
+    isEdited:          f.isEdited          || false,
+    editedAt:          f.editedAt          || null,
+  }));
+};
+// function normaliseDays(days,timezone) {
+//   return days.map(d => {
+//     // const dateObj = normalizeDay(d.date);
+//     // const y = dateObj.getFullYear(),
+//     //  mo = String(dateObj.getMonth()+1).padStart(2,'0'), 
+//     //  dy = String(dateObj.getDate()).padStart(2,'0');
+
+
+
+// // ✅ بعد — استخدم UTC methods
+// const dateObj = normalizeDay(d.date, timezone);
+// if (!dateObj) return null;
+// const y  = dateObj.getUTCFullYear();
+// const mo = String(dateObj.getUTCMonth() + 1).padStart(2, '0');
+// const dy = String(dateObj.getUTCDate()).padStart(2, '0');
+// // weekday:
+
+// const weekday = WEEKDAYS[dateObj.getUTCDay()];
+
+//     return {
+//       date: `${y}-${mo}-${dy}`, 
+//       weekday: weekday,
+//      // WEEKDAYS[dateObj.getDay()],
+//       decisionType: d.decisionType, dayStatus: d.dayStatus, workMode: d.workMode || 'ONSITE',
+//        shiftTimezone: d.shiftTimezone || timezone, 
+//       hasCheckIn: d.hasCheckIn || false, hasCheckOut: d.hasCheckOut || false,
+//       hasIncompleteRecord: d.hasIncompleteRecord || false,
+//       workingRecordsCount: d.workingRecordsCount || 0, 
+//       firstCheckInTime: d.firstCheckInTime || null, lastCheckOutTime: d.lastCheckOutTime || null,
+//         firstCheckInTimezone: d.firstCheckInTimezone || null,  // ✅ جديد
+//       lastCheckOutTimezone: d.lastCheckOutTimezone || null,
+//       totalLateMinutes: d.totalLateMinutes || 0, totalEarlyLeaveMinutes: d.totalEarlyLeaveMinutes || 0,
+//       totalTransitDeductionMinutes: d.totalTransitDeductionMinutes || 0,
+//       totalGapDeductionMinutes:
+//   (d.gaps || []).reduce(
+//     (s, g) => s + (g.deductionMinutes || 0),
+//     0
+//   ),
+//       earlyArrivalMinutes: d.earlyArrivalMinutes || 0, lateDepartureMinutes: d.lateDepartureMinutes || 0,
+//       totalGapMinutes:
+//   (d.gaps || []).reduce(
+//     (s, g) => s + (g.gapMinutes || 0),
+//     0
+//   ),
+//       //  totalGapMinutes: d.totalGapMinutes || 0,
+//       gaps: (d.gaps || []).map(g => ({
+//         gapMinutes:       g.gapMinutes       || 0,
+//         deductionMinutes: g.deductionMinutes || 0,
+//       })),
+//       nonWorkingReason: d.nonWorkingReason || null, adminNotes: d.adminNotes || [],
+//       adminOverride: d.adminOverride?.applied ? { decision: d.adminOverride.decision, decidedBy: d.adminOverride.decidedBy, decidedAt: d.adminOverride.decidedAt, reason: d.adminOverride.reason } : null,
+//       transits: (d.transits || []).map(t => ({ fromBranchName: t.fromBranchName||null, toBranchName: t.toBranchName||null, gapMinutes: t.gapMinutes||0, threshold: t.threshold||0, deductionMinutes: t.deductionMinutes||0, paid: t.paid||false })),
+//       policyGrace: d.attendancePolicySnapshot?.grace || null,
+//        policyRates: d.attendancePolicySnapshot?.rates || null,
+
+//        policySnapshot: d.attendancePolicySnapshot
+//   ? {
+//       policyId: d.attendancePolicySnapshot.policyId || null,
+//       name: d.attendancePolicySnapshot.name || null,
+//       scope: d.attendancePolicySnapshot.scope || null,
+//       timezone: d.attendancePolicySnapshot.timezone || timezone,
+//       version: d.attendancePolicySnapshot.version || null,
+
+//       effectiveFrom:
+//         d.attendancePolicySnapshot.effectiveFrom || null,
+
+//       effectiveTo:
+//         d.attendancePolicySnapshot.effectiveTo || null,
+
+//       grace: d.attendancePolicySnapshot.grace || {},
+
+//       rates: d.attendancePolicySnapshot.rates || {},
+
+//       absence: d.attendancePolicySnapshot.absence || {},
+//     }
+//   : null,
+
+//       branchesVisited: (d.branchesVisited || []).map(b => ({ id: b.branch, name: b.name })),
+//       attendanceCount: d.attendanceCount || 0, allInvalid: d.allInvalid || false, payrollLocked: d.payrollLocked || false,
+//     };
+//   }).filter(Boolean);
+// }
 
 /* ============================================================
    MAIN
@@ -810,7 +906,19 @@ async function buildUserReportData(userId, year, month, options = {}) {
     includeLeaves          = true,
     includeOvertime        = true,
     includeLeaveBalance    = true,
+     includeFeedback        = true, 
+     timezone ,
   } = options;
+
+      let tz = timezone;
+
+if (!tz || !isValidTimezone(tz)) {
+  const tenant = tenantId
+    ? await Tenant.findById(tenantId).select('timezone').lean()
+    : null;
+
+  tz = resolveTimezone(null, tenant);
+}
 
   const y   = Number(year), m = Number(month);
   const uid = new mongoose.Types.ObjectId(String(userId));
@@ -827,6 +935,8 @@ async function buildUserReportData(userId, year, month, options = {}) {
 
   if (!user) throw Object.assign(new Error('User not found'), { statusCode: 404 });
 
+
+
   const empStatus = user.currentEmploymentStatus || 'active';
   if (empStatus !== 'active')
     throw Object.assign(new Error(`Employee is not active (status: ${empStatus})`), { statusCode: 403, employmentStatus: empStatus });
@@ -838,7 +948,10 @@ async function buildUserReportData(userId, year, month, options = {}) {
 
   const queries = [
     // [0] PayrollRun
-    PayrollRun.findOne({ user: uid, 'period.year': y, 'period.month': m, ...tenantFilter }).sort({ createdAt: -1 }).lean(),
+    PayrollRun.findOne({ user: uid, 'period.year': y, 'period.month': m, ...tenantFilter }).sort({ createdAt: -1 }).populate('generatedBy', 'name email')
+.populate('regeneratedBy', 'name email')
+.populate('approvedBy', 'name email')
+.sort({ createdAt: -1 }).lean(),
 
     // [1] DailyAttendanceSummary
     DailyAttendanceSummary.find({ user: uid, date: { $gte: start, $lt: end }, ...tenantFilter }).sort({ date: 1 }).lean(),
@@ -856,7 +969,7 @@ async function buildUserReportData(userId, year, month, options = {}) {
           { startDate: { $lt: start }, endDate: { $gte: end } },
         ],
         ...tenantFilter,
-      }).sort({ startDate: 1 }).lean()
+      }).populate('decidedBy', 'name email').sort({ startDate: 1 }).lean()
     );
   }
 
@@ -874,6 +987,15 @@ async function buildUserReportData(userId, year, month, options = {}) {
     );
   }
 
+    if (includeFeedback) {
+    queries.push(
+      // ✅ بنجيب الـ feedback اللي مش محذوف فقط
+      Feedback.find({
+        user: uid, isDeleted: { $ne: true }, ...tenantFilter,
+      }).sort({ createdAt: -1 }).lean()
+    );
+  }
+
   const results = await Promise.all(queries);
 
   let qi = 0;
@@ -881,20 +1003,63 @@ async function buildUserReportData(userId, year, month, options = {}) {
   const daysRaw       = results[qi++];
   const leavesRaw     = includeLeaves       ? results[qi++] : [];
   const overtimeRaw   = includeOvertime     ? results[qi++] : [];
+
+//   const overtimePolicies = [
+//   ...new Map(
+//     (overtimeRaw || [])
+//       .filter(e => e.policySnapshot)
+//       .map(e => {
+//         const p = e.policySnapshot;
+
+//         return [
+//           `${p.policyId}-${p.version}`,
+//           {
+//             ...p,
+
+//             effectiveFrom:
+//               p.effectiveFrom || null,
+
+//             effectiveTo:
+//               p.effectiveTo || null,
+
+//             rules:
+//               p.rules || [],
+
+//             monthlyCapMinutes:
+//               p.monthlyCapMinutes || null,
+//           }
+//         ];
+//       })
+//   ).values()
+// ];
+
   const leaveYearRaw  = includeLeaveBalance ? results[qi++] : null;
+const feedbackRaw   = includeFeedback     ? results[qi++] : [];  
 
   let payrollStatus = 'not_generated';
   if (payrollRunRaw) payrollStatus = payrollRunRaw.status;
 
-  const attStats = emptyAttendanceStats();
-  for (const d of daysRaw) accumulateDayIntoStats(attStats, d);
-  attStats.remoteWorkDays = daysRaw.filter(d => d.decisionType === 'WORKING_DAY' && d.workMode === 'REMOTE').length;
-  attStats.onsiteWorkDays = daysRaw.filter(d => d.decisionType === 'WORKING_DAY' && d.workMode !== 'REMOTE').length;
+  // const attStats = emptyAttendanceStats();
+  // for (const d of daysRaw) accumulateDayIntoStats(attStats, d);
+  // ✅ بعد — normalise الأول، وبعدين accumulate
+const normalisedDays = normaliseDays(daysRaw, tz);
+
+const attStats = emptyAttendanceStats();
+for (const d of normalisedDays) accumulateDayIntoStats(attStats, d);
+
+
+  // attStats.remoteWorkDays = daysRaw.filter(d => d.decisionType === 'WORKING_DAY' && d.workMode === 'REMOTE').length;
+  // attStats.onsiteWorkDays = daysRaw.filter(d => d.decisionType === 'WORKING_DAY' && d.workMode !== 'REMOTE').length;
+  // ✅ في الـ attStats
+attStats.remoteWorkDays = normalisedDays.filter(d => d.decisionType === 'WORKING_DAY' && d.workMode === 'REMOTE').length;
+attStats.onsiteWorkDays = normalisedDays.filter(d => d.decisionType === 'WORKING_DAY' && d.workMode !== 'REMOTE').length;
   roundObject(attStats);
 
   const userBasic = {
     id: String(user._id), name: user.name, email: user.email, role: user.role,
     salary: user.salary, workStartTime: user.workStartTime, workEndTime: user.workEndTime,
+        workTimezone:     user.workTimezone || null,  
+
     workingDaysNames: user.workingDaysNames || [], workingHoursPerDay: user.workingHoursPerDay || 8,
     isNightShift: user.isNightShift || false,
     branches:    (user.branches    || []).map(b => ({ id: b._id, name: b.name })),
@@ -903,6 +1068,29 @@ async function buildUserReportData(userId, year, month, options = {}) {
     employmentHistory: user.employmentHistory || [],
     adminScope: user.adminScope ? { type: user.adminScope.type, branches: (user.adminScope.branches || []).map(b => ({ id: b._id, name: b.name })) } : null,
   };
+ // ── Feedback summary ─────────────────────────────────────
+  const allFeedback = normaliseFeedback(feedbackRaw);
+  const feedbackSummary = {
+    total:    allFeedback.length,
+    warnings: allFeedback.filter(f => f.isWarning).length,
+    notes:    allFeedback.filter(f => !f.isWarning).length,
+    entries:  allFeedback,
+  };
+
+
+
+
+
+
+console.log(
+  'OT policies:',
+  payrollRunRaw?.overtime?.policyTimeline
+);
+
+console.log(
+  'Bonus policies:',
+  payrollRunRaw?.bonus?.policyTimeline
+);
 
   return {
     userBasic,
@@ -910,10 +1098,38 @@ async function buildUserReportData(userId, year, month, options = {}) {
     payrollStatus,
     payrollRun:     normalisePayrollRun(payrollRunRaw),
     attendanceStats: attStats,
-    days:           normaliseDays(daysRaw),
+    // days:  normaliseDays(daysRaw,tz),
+    // ✅ في الـ return
+days: normalisedDays,  // ← بدل normaliseDays(daysRaw, tz)
     leaves:         normaliseLeaves(leavesRaw),
     overtime:       normaliseOvertime(overtimeRaw),
     leaveBalance:   normaliseLeaveBalance(leaveYearRaw),
+     feedback:        feedbackSummary, 
+attendancePolicies:
+  await enrichPoliciesWithBranchNames(
+    payrollRunRaw?.policyTimeline || [],
+    tenantId
+  ),
+  // overtimePolicies,
+  // overtimePolicies:
+  // payrollRunRaw?.overtime?.policyTimeline || [],
+overtimePolicies:
+  await enrichPoliciesWithBranchNames(
+    payrollRunRaw?.overtime?.policyTimeline || [],
+    tenantId
+  ),
+// bonusPolicies:
+//   payrollRunRaw?.bonus?.policyTimeline || [],
+
+bonusPolicies:
+  await enrichPoliciesWithBranchNames(
+    payrollRunRaw?.bonus?.policyTimeline || [],
+    tenantId
+  ),
+  
+  allowedTransitMinutes:
+  user.allowedTransitMinutes ?? null,
+     timezone: tz,
   };
 }
 

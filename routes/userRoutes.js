@@ -68,8 +68,8 @@ const {
 //   approveDevice,
 //   disableDevice,
   addUser,
-  activateAccount,
-  validateToken,
+//   activateAccount,
+//   validateToken,
   getMyAttendanceSummary,
   getUserWeeklyAttendance,
   updateEmploymentStatus,
@@ -94,8 +94,8 @@ const enforceScopedAccess =require('../middleware/enforceScopedAccess')
 /* =====================
    Auth / Activation (no protect)
 ===================== */
-router.post('/activate', activateAccount);
-router.post('/validate-token', validateToken);
+// router.post('/activate', activateAccount);
+// router.post('/validate-token', validateToken);
 // router.post('/register-device', protect,registerDevice);
 
 router.get("/profile", protect, getProfile);

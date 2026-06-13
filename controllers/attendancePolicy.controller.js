@@ -857,15 +857,22 @@
    controllers/attendancePolicyController.js
    ✅ Multi-tenant SaaS — tenantId في كل query بدون استثناء
    ✅ المنطق الأصلي محفوظ 100%
+✅ المستخدم بيدخل التاريخ حسب timezone الخاص بالـ policy
+✅ الفرونت يحوّله UTC
+✅ الباك يخزنه UTC
+✅ الباك يقارن UTC
+❌ مفيش أي اختلافات
    ============================================================ */
 
 const AttendancePolicy = require('../models/AttendancePolicy');
-const User             = require('../models/User');
+const User = require('../models/User');
+const Branch = require('../models/Branch');
 const Attendance       = require('../models/Attendance');
 const scopeGuard       = require('../security/scopeGuard');
 const buildPolicyScopeFilter = require('../security/policyScopeFilter');
 const canManagePolicy  = require('../security/policyGuard');
 const { getEffectiveAttendancePolicy, clearPolicyCache } = require('../helpers/getEffectiveAttendancePolicy');
+const { normalizeDay, resolveTimezone,getDayBoundaries ,resolvePolicyTimezone } = require('../helpers/normalizeDay');
 
 // ─────────────────────────────────────────────────────────────
 // Internal Helper — Overlap check
@@ -891,6 +898,19 @@ async function checkPolicyOverlap({ tenantId, scope, scopeId, role, effectiveFro
   if (exists) throw new Error('Attendance policy overlaps with an existing policy for the same scope and period');
 }
 
+
+
+
+
+//helper tz
+
+const formatDate = (date, tz) =>
+  new Intl.DateTimeFormat('en-GB', {
+    timeZone: tz,
+    year: 'numeric',
+    month: 'short',
+    day: '2-digit'
+  }).format(new Date(date));
 
 /* ============================================================
    GET POLICIES
@@ -968,9 +988,32 @@ exports.getPolicies = async (req, res) => {
       AttendancePolicy.countDocuments(query),
     ]);
 
+
+const formatted = await Promise.all(
+  policies.map(async (p) => {
+ const tz = await resolvePolicyTimezone(p, req.tenant, req.tenantTimezone);
+
+    return {
+      ...p,
+      display: {
+        timezone: tz,
+        //effectiveFrom: p.effectiveFrom,
+        effectiveFrom: formatDate(p.effectiveFrom, tz),
+        effectiveTo: p.effectiveTo ? formatDate(p.effectiveTo, tz) : null
+        //effectiveTo: p.effectiveTo
+      }
+    };
+  })
+);
+    console.log('REQ.TENANT:', req.tenant);
+console.log('REQ.TENANT TIMEZONE:', req.tenantTimezone);
     res.json({
-      data: policies,
+     // data: policies,
+       data: formatted,
       pagination: { page: pageNum, limit: limitNum, total, pages: Math.ceil(total / limitNum) },
+      meta: {
+    timezone: req.tenantTimezone
+  }
     });
 
   } catch (err) {
@@ -987,6 +1030,7 @@ exports.createPolicy = async (req, res) => {
 
     const payload = { ...req.body };
 
+    
     if (payload.effectiveFrom) {
       const d = new Date(payload.effectiveFrom);
       if (isNaN(d.getTime())) return res.status(400).json({ message: 'Invalid effectiveFrom date' });
@@ -1049,10 +1093,18 @@ exports.createPolicy = async (req, res) => {
       await AttendancePolicy.updateMany(deactivateQuery, { $set: { active: false } });
     }
 
-    // 4️⃣ Create — ✅ tenantId في الـ create
-    const policy = await AttendancePolicy.create({ ...payload, tenantId: req.tenantId });
+    //const tz = resolveTimezone(null, req.tenant);
+const tz = await resolvePolicyTimezone(payload, req.tenant, req.tenantTimezone);
 
-    policy.activationHistory.push({ active: policy.active, changedAt: policy.effectiveFrom || new Date() });
+
+    // 4️⃣ Create — ✅ tenantId في الـ create
+    const policy = await AttendancePolicy.create({ ...payload, tenantId: req.tenantId,timezone: tz  });
+
+
+
+policy.activationHistory.push({ active: policy.active,
+  // changedAt: policy.effectiveFrom || normalizeDay(new Date(), tz) });
+  changedAt: policy.effectiveFrom || new Date() });
     await policy.save();
 
     clearPolicyCache();
@@ -1124,10 +1176,15 @@ exports.updatePolicy = async (req, res) => {
       // ✅ tenantId في الـ updateMany
       await AttendancePolicy.updateMany(deactivateQuery, { $set: { active: false } });
     }
-
+//const tz = resolveTimezone(null, req.tenant);
+     const tz = await resolvePolicyTimezone(policy, req.tenant, req.tenantTimezone);
     const wasActive    = policy.active;
     const willBeActive = payload.active !== undefined ? payload.active : policy.active;
-    if (wasActive !== willBeActive) policy.activationHistory.push({ active: willBeActive, changedAt: new Date() });
+    if (wasActive !== willBeActive) policy.activationHistory.push({ active: willBeActive,
+      // changedAt: normalizeDay(new Date(), tz)
+      
+      changedAt: new Date()
+      });
 
     Object.assign(policy, payload);
     await policy.save();
@@ -1160,19 +1217,28 @@ exports.setActive = async (req, res) => {
       return res.status(403).json({ message: 'You are not allowed to manage this policy' });
 
     const activate = !!req.body.active;
-
+    //const tz = resolveTimezone(null, req.tenant);
+const tz = await resolvePolicyTimezone(policy, req.tenant, req.tenantTimezone);
     if (activate) {
       const deactivateQuery = { tenantId: req.tenantId, scope: policy.scope, active: true, _id: { $ne: policy._id } };
-      if (policy.scope === 'branch') deactivateQuery.scopeId = policy.scopeId;
-      if (policy.scope === 'role')   deactivateQuery.role    = policy.role;
-      if (policy.scope === 'user')   deactivateQuery.scopeId = policy.scopeId;
+      if (policy.scope === 'branch' || policy.scope === 'user') {
+  deactivateQuery.scopeId = policy.scopeId;
+}
+
+if (policy.scope === 'role') {
+  deactivateQuery.role = policy.role;
+}
 
       // ✅ tenantId في الـ updateMany
       await AttendancePolicy.updateMany(deactivateQuery, { $set: { active: false } });
     }
 
     policy.active = activate;
-    policy.activationHistory.push({ active: activate, changedAt: new Date() });
+    policy.activationHistory.push({ active: activate, 
+      
+ // changedAt:normalizeDay(new Date(), tz)
+  changedAt: new Date()
+    });
     await policy.save();
 
     clearPolicyCache();
@@ -1220,30 +1286,85 @@ exports.getUserEffectivePolicy = async (req, res) => {
     if (!await scopeGuard.canAccessUser(req.user, req.params.id))
       return res.status(403).json({ message: 'You are not allowed to manage this policy' });
 
-    const startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0);
+
+   // 🟢 الأول: نستخدم tenant timezone مؤقتًا
+    const baseTz = req.tenantTimezone;
+
+        const { queryStart } = getDayBoundaries(new Date(), baseTz);
+
+   //const startOfDay = normalizeDay(new Date(), tz);
+
+    //const { queryStart } = getDayBoundaries(new Date(), tz);
+
+     //    const startOfDay = normalizeDay(new Date(), req.tenantTimezone);
 
     // ✅ tenantId في الـ Attendance.findOne
     const firstAttendance = await Attendance.findOne({
       tenantId:     req.tenantId,
       user:         user._id,
-      checkInTime:  { $gte: startOfDay },
+      checkInTime:  { $gte: queryStart },
       invalidated:  { $ne: true },
       checkOutTime: { $ne: null },
     }).sort({ checkInTime: 1 });
 
-    const effectiveBranchId = firstAttendance?.branch || null;
+// fallback: آخر attendance قبل اليوم
+let fallbackAttendance = null;
+
+if (!firstAttendance) {
+  fallbackAttendance = await Attendance.findOne({
+    tenantId: req.tenantId,
+    user: user._id,
+    invalidated: { $ne: true },
+    checkOutTime: { $ne: null },
+  }).sort({ checkInTime: -1 });
+}
+
+const attendanceSource = firstAttendance || fallbackAttendance;
+
+const branchDoc = attendanceSource?.branch
+  ? await Branch.findById(attendanceSource.branch).select('timezone').lean()
+  : null;
+
+
+  //      const branchDoc = firstAttendance?.branch
+  // ? await Branch.findById(firstAttendance.branch).select('timezone').lean()
+  // : null;
+
+  
+      // const branchDoc = user.branches?.[0]
+  // ? await Branch.findById(user.branches[0]).select('timezone').lean()
+  // : null;
+
+const tz = resolveTimezone(branchDoc, req.tenant);
+
+
+
+   // const effectiveBranchId = firstAttendance?.branch || null;
+// const effectiveBranchId = attendanceSource?.branch || null;
+
+const isMultiBranch = user.branches?.length > 1;
+
+const policyBranchId =
+  user.branches?.length === 1
+    ? user.branches[0]
+    : null;
 
     const policy = await getEffectiveAttendancePolicy({
+      tenantId: req.tenantId,
       userId:   user._id,
       role:     user.role,
-      branchId: effectiveBranchId,
+     // branchId: effectiveBranchId,
+        // branchId: isMultiBranch ? null : effectiveBranchId,
+branchId: policyBranchId,
       date:     new Date(),
+      timezone: tz
     });
 
     res.json({
       policy,
       meta: {
-        appliedBranch: effectiveBranchId,
+        appliedBranch: policyBranchId,
+        // effectiveBranchId,
         source: firstAttendance ? 'attendance:first-valid-checkin' : 'no-valid-attendance',
       },
     });
@@ -1258,38 +1379,139 @@ exports.getUserEffectivePolicy = async (req, res) => {
 /* ============================================================
    GET USER BRANCH POLICIES
    ============================================================ */
+// exports.getUserBranchPolicies = async (req, res) => {
+//   try {
+//     // ✅ tenantId في الـ findOne
+//     const user = await User.findOne({ _id: req.params.id, tenantId: req.tenantId })
+//       .populate('branches', 'name timezone');
+//     if (!user) return res.status(404).json({ message: 'User not found' });
+
+//     if (!await scopeGuard.canAccessUser(req.user, req.params.id))
+//       return res.status(403).json({ message: 'You are not allowed to manage this policy' });
+
+//     const branchIds = user.branches?.map(b => b._id) || [];
+//     if (!branchIds.length) return res.json({ branches: [], meta: { note: 'User has no assigned branches' } });
+
+//     const now = new Date();
+
+//     // ✅ tenantId في الـ AttendancePolicy.find
+//     const policies = await AttendancePolicy.find({
+//       tenantId:      req.tenantId,
+//       active:        true,
+//       scope:         'branch',
+//       scopeId:       { $in: branchIds },
+//       effectiveFrom: { $lte: now },
+//       $or:           [{ effectiveTo: null }, { effectiveTo: { $gte: now } }],
+//     }).populate('scopeId', 'name').sort({ effectiveFrom: -1 }).lean();
+
+    
+// branches: await Promise.all(
+//   policies.map(async (p) => {
+//     const tz = await resolvePolicyTimezone(p, req.tenant);
+
+//     return {
+//       branchId: p.scopeId._id,
+//       branchName: p.scopeId.name,
+//       policy: {
+//         grace: p.grace,
+//         rates: p.rates,
+//         absence: p.absence,
+//         effectiveFrom: formatDate(p.effectiveFrom, tz),
+//         effectiveTo: p.effectiveTo ? formatDate(p.effectiveTo, tz) : null,
+//         timezone: tz
+//       }
+//     };
+//   })
+// )
+//     res.json({
+//       branches: policies.map(p => ({
+//         branchId:   p.scopeId._id,
+//         branchName: p.scopeId.name,
+//         //policy:     { grace: p.grace, rates: p.rates, absence: p.absence, effectiveFrom: p.effectiveFrom, effectiveTo: p.effectiveTo },
+
+//         policy: {
+//   grace: p.grace,
+//   rates: p.rates,
+//   absence: p.absence,
+//   effectiveFrom: formatDate(p.effectiveFrom, tz),
+//   effectiveTo: p.effectiveTo ? formatDate(p.effectiveTo, tz) : null,
+//   timezone: tz
+// }
+//       })),
+//       meta: { userId: user._id, branchesCount: branchIds.length },
+//     });
+
+//   } catch (err) {
+//     console.error(err);
+//     res.status(500).json({ message: 'Failed to get user branch policies' });
+//   }
+// };
+
 exports.getUserBranchPolicies = async (req, res) => {
   try {
-    // ✅ tenantId في الـ findOne
+    // ✅ tenant isolation
     const user = await User.findOne({ _id: req.params.id, tenantId: req.tenantId })
-      .populate('branches', 'name');
+      .populate('branches', 'name timezone');
+
     if (!user) return res.status(404).json({ message: 'User not found' });
 
     if (!await scopeGuard.canAccessUser(req.user, req.params.id))
       return res.status(403).json({ message: 'You are not allowed to manage this policy' });
 
     const branchIds = user.branches?.map(b => b._id) || [];
-    if (!branchIds.length) return res.json({ branches: [], meta: { note: 'User has no assigned branches' } });
+
+    if (!branchIds.length) {
+      return res.json({
+        branches: [],
+        meta: { note: 'User has no assigned branches' }
+      });
+    }
 
     const now = new Date();
 
-    // ✅ tenantId في الـ AttendancePolicy.find
     const policies = await AttendancePolicy.find({
-      tenantId:      req.tenantId,
-      active:        true,
-      scope:         'branch',
-      scopeId:       { $in: branchIds },
+      tenantId: req.tenantId,
+      active: true,
+      scope: 'branch',
+      scopeId: { $in: branchIds },
       effectiveFrom: { $lte: now },
-      $or:           [{ effectiveTo: null }, { effectiveTo: { $gte: now } }],
-    }).populate('scopeId', 'name').sort({ effectiveFrom: -1 }).lean();
+      $or: [
+        { effectiveTo: null },
+        { effectiveTo: { $gte: now } }
+      ]
+    })
+      .populate('scopeId', 'name')
+      .sort({ effectiveFrom: -1 })
+      .lean();
+
+    // ✅ هنا الصح
+    const branches = await Promise.all(
+      policies.map(async (p) => {
+        const tz = await resolvePolicyTimezone(p, req.tenant, req.tenantTimezone);
+
+        return {
+          branchId: p.scopeId._id,
+          branchName: p.scopeId.name,
+          policy: {
+            grace: p.grace,
+            rates: p.rates,
+            absence: p.absence,
+            effectiveFrom: formatDate(p.effectiveFrom, tz),
+            effectiveTo: p.effectiveTo
+              ? formatDate(p.effectiveTo, tz)
+              : null,
+            timezone: tz
+          }
+        };
+      })
+    );
 
     res.json({
-      branches: policies.map(p => ({
-        branchId:   p.scopeId._id,
-        branchName: p.scopeId.name,
-        policy:     { grace: p.grace, rates: p.rates, absence: p.absence, effectiveFrom: p.effectiveFrom, effectiveTo: p.effectiveTo },
-      })),
-      meta: { userId: user._id, branchesCount: branchIds.length },
+      branches,
+      meta: {
+        userId: user._id,
+        branchesCount: branchIds.length
+      }
     });
 
   } catch (err) {
@@ -1297,49 +1519,186 @@ exports.getUserBranchPolicies = async (req, res) => {
     res.status(500).json({ message: 'Failed to get user branch policies' });
   }
 };
-
-
 /* ============================================================
    GET USER ASSIGNED ATTENDANCE POLICIES
    ============================================================ */
+// exports.getUserAssignedAttendancePolicies = async (req, res) => {
+//   try {
+//     // ✅ tenantId في الـ findOne
+//     const user = await User.findOne({ _id: req.params.id, tenantId: req.tenantId })
+//       .populate('branches', 'name timezone');
+//     if (!user) return res.status(404).json({ message: 'User not found' });
+
+//     if (!await scopeGuard.canAccessUser(req.user, req.params.id))
+//       return res.status(403).json({ message: 'You are not allowed to manage this policy' });
+
+//     const now            = new Date();
+//     const activeFilter   = { tenantId: req.tenantId, active: true, effectiveFrom: { $lte: now }, $or: [{ effectiveTo: null }, { effectiveTo: { $gte: now } }] };
+// const tz = await resolvePolicyTimezone(rolePolicy, req.tenant);
+//     // ✅ tenantId في كل الـ queries
+//     const [globalPolicy, rolePolicy] = await Promise.all([
+//       AttendancePolicy.findOne({ ...activeFilter, scope: 'global' }).lean(),
+//       user.role ? AttendancePolicy.findOne({ ...activeFilter, scope: 'role', role: user.role }).lean() : null,
+//     ]);
+
+//     const branchIds     = user.branches?.map(b => b._id) || [];
+//     const branchPolicies = branchIds.length
+//       ? await AttendancePolicy.find({ ...activeFilter, scope: 'branch', scopeId: { $in: branchIds } })
+//           .populate('scopeId', 'name').lean()
+//       : [];
+
+
+//     const response = {};
+
+//     if (rolePolicy) {
+//       response.appliedScope = 'role';
+//     //  response.role         = { role: user.role, policy: rolePolicy };
+
+
+//       response.role = {
+//   role: user.role,
+//   policy: {
+//     ...rolePolicy,
+//     display: {
+//       timezone: tz,
+//       effectiveFrom: formatDate(rolePolicy.effectiveFrom, tz),
+//       effectiveTo: rolePolicy.effectiveTo ? formatDate(rolePolicy.effectiveTo, tz) : null
+//     }
+//   }
+// };
+//       return res.json(response);
+//     }
+
+//     response.appliedScope = 'branch-or-global';
+//     if (branchPolicies.length) {
+//       response.branches = branchPolicies.map(p => ({ branchId: p.scopeId._id, branchName: p.scopeId.name, policy: p }));
+//     }
+//     if (globalPolicy) response.global = { policy: globalPolicy };
+
+//     res.json(response);
+
+//   } catch (err) {
+//     console.error(err);
+//     res.status(500).json({ message: 'Failed to get user assigned attendance policies' });
+//   }
+// };
+
 exports.getUserAssignedAttendancePolicies = async (req, res) => {
   try {
-    // ✅ tenantId في الـ findOne
+    // ✅ tenant isolation
     const user = await User.findOne({ _id: req.params.id, tenantId: req.tenantId })
-      .populate('branches', 'name');
+      .populate('branches', 'name timezone');
+
     if (!user) return res.status(404).json({ message: 'User not found' });
 
     if (!await scopeGuard.canAccessUser(req.user, req.params.id))
       return res.status(403).json({ message: 'You are not allowed to manage this policy' });
 
-    const now            = new Date();
-    const activeFilter   = { tenantId: req.tenantId, active: true, effectiveFrom: { $lte: now }, $or: [{ effectiveTo: null }, { effectiveTo: { $gte: now } }] };
+    const now = new Date();
 
-    // ✅ tenantId في كل الـ queries
+    const activeFilter = {
+      tenantId: req.tenantId,
+      active: true,
+      effectiveFrom: { $lte: now },
+      $or: [
+        { effectiveTo: null },
+        { effectiveTo: { $gte: now } }
+      ]
+    };
+
+    // ✅ fetch policies
     const [globalPolicy, rolePolicy] = await Promise.all([
       AttendancePolicy.findOne({ ...activeFilter, scope: 'global' }).lean(),
-      user.role ? AttendancePolicy.findOne({ ...activeFilter, scope: 'role', role: user.role }).lean() : null,
+      user.role
+        ? AttendancePolicy.findOne({ ...activeFilter, scope: 'role', role: user.role }).lean()
+        : null,
     ]);
 
-    const branchIds     = user.branches?.map(b => b._id) || [];
+    const branchIds = user.branches?.map(b => b._id) || [];
+
     const branchPolicies = branchIds.length
-      ? await AttendancePolicy.find({ ...activeFilter, scope: 'branch', scopeId: { $in: branchIds } })
-          .populate('scopeId', 'name').lean()
+      ? await AttendancePolicy.find({
+          ...activeFilter,
+          scope: 'branch',
+          scopeId: { $in: branchIds }
+        })
+          .populate('scopeId', 'name')
+          .lean()
       : [];
 
     const response = {};
 
+    // =========================
+    // 🟢 ROLE (Highest Priority)
+    // =========================
     if (rolePolicy) {
+     const tz = await resolvePolicyTimezone(rolePolicy, req.tenant, req.tenantTimezone);
+
       response.appliedScope = 'role';
-      response.role         = { role: user.role, policy: rolePolicy };
+
+      response.role = {
+        role: user.role,
+        policy: {
+          ...rolePolicy,
+          display: {
+            timezone: tz,
+            effectiveFrom: formatDate(rolePolicy.effectiveFrom, tz),
+            effectiveTo: rolePolicy.effectiveTo
+              ? formatDate(rolePolicy.effectiveTo, tz)
+              : null
+          }
+        }
+      };
+
       return res.json(response);
     }
 
+    // =========================
+    // 🟡 BRANCH + GLOBAL
+    // =========================
     response.appliedScope = 'branch-or-global';
+
+    // 🟢 Branch policies
     if (branchPolicies.length) {
-      response.branches = branchPolicies.map(p => ({ branchId: p.scopeId._id, branchName: p.scopeId.name, policy: p }));
+      response.branches = await Promise.all(
+        branchPolicies.map(async (p) => {
+      const tz = await resolvePolicyTimezone(p, req.tenant, req.tenantTimezone);
+
+          return {
+            branchId: p.scopeId._id,
+            branchName: p.scopeId.name,
+            policy: {
+              ...p,
+              display: {
+                timezone: tz,
+                effectiveFrom: formatDate(p.effectiveFrom, tz),
+                effectiveTo: p.effectiveTo
+                  ? formatDate(p.effectiveTo, tz)
+                  : null
+              }
+            }
+          };
+        })
+      );
     }
-    if (globalPolicy) response.global = { policy: globalPolicy };
+
+    // 🟢 Global policy
+    if (globalPolicy) {
+    const tz = await resolvePolicyTimezone(globalPolicy, req.tenant, req.tenantTimezone);
+
+      response.global = {
+        policy: {
+          ...globalPolicy,
+          display: {
+            timezone: tz,
+            effectiveFrom: formatDate(globalPolicy.effectiveFrom, tz),
+            effectiveTo: globalPolicy.effectiveTo
+              ? formatDate(globalPolicy.effectiveTo, tz)
+              : null
+          }
+        }
+      };
+    }
 
     res.json(response);
 
@@ -1348,11 +1707,32 @@ exports.getUserAssignedAttendancePolicies = async (req, res) => {
     res.status(500).json({ message: 'Failed to get user assigned attendance policies' });
   }
 };
-
-
 /* ============================================================
    GET ACTIVATION HISTORY
    ============================================================ */
+// exports.getActivationHistory = async (req, res) => {
+//   try {
+//     const { id }  = req.params;
+//     const page    = Math.max(Number(req.query.page)  || 1, 1);
+//     const limit   = Math.min(Number(req.query.limit) || 10, 50);
+//     const skip    = (page - 1) * limit;
+
+//     // ✅ tenantId في الـ findOne
+//     const policy = await AttendancePolicy.findOne({ _id: id, tenantId: req.tenantId })
+//       .select('activationHistory').lean();
+//     if (!policy) return res.status(404).json({ message: 'Attendance policy not found' });
+
+//     const total   = policy.activationHistory.length;
+//     const history = policy.activationHistory.slice().reverse().slice(skip, skip + limit);
+
+//     res.json({ data: history, meta: { page, limit, total, totalPages: Math.ceil(total / limit) } });
+
+//   } catch (err) {
+//     console.error(err);
+//     res.status(500).json({ message: 'Failed to load activation history' });
+//   }
+// };
+
 exports.getActivationHistory = async (req, res) => {
   try {
     const { id }  = req.params;
@@ -1360,41 +1740,120 @@ exports.getActivationHistory = async (req, res) => {
     const limit   = Math.min(Number(req.query.limit) || 10, 50);
     const skip    = (page - 1) * limit;
 
-    // ✅ tenantId في الـ findOne
-    const policy = await AttendancePolicy.findOne({ _id: id, tenantId: req.tenantId })
-      .select('activationHistory');
-    if (!policy) return res.status(404).json({ message: 'Attendance policy not found' });
+    const policy = await AttendancePolicy.findOne({
+      _id: id,
+      tenantId: req.tenantId
+    }).lean();
 
-    const total   = policy.activationHistory.length;
-    const history = policy.activationHistory.slice().reverse().slice(skip, skip + limit);
+    if (!policy) {
+      return res.status(404).json({ message: 'Attendance policy not found' });
+    }
 
-    res.json({ data: history, meta: { page, limit, total, totalPages: Math.ceil(total / limit) } });
+   const tz = await resolvePolicyTimezone(policy, req.tenant, req.tenantTimezone);
+
+    const formatDateTime = (date, tz) =>
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone: tz,
+        year: 'numeric',
+        month: 'short',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit'
+      }).format(new Date(date));
+
+    const total = policy.activationHistory.length;
+
+    const history = policy.activationHistory
+      .slice()
+      .reverse()
+      .slice(skip, skip + limit)
+      .map(h => ({
+        ...h,
+        display: {
+          changedAt: formatDateTime(h.changedAt, tz),
+          timezone: tz
+        }
+      }));
+
+    res.json({
+      data: history,
+      meta: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit)
+      }
+    });
 
   } catch (err) {
     console.error(err);
     res.status(500).json({ message: 'Failed to load activation history' });
   }
 };
-
-
 /* ============================================================
    RESOLVE POLICY
    ============================================================ */
+
+
 exports.resolvePolicy = async (req, res) => {
   try {
     const { userId, branchId, role } = req.query;
 
+    let tz = req.tenantTimezone || 'UTC';
+
+    // 🟢 priority: branch
+    if (branchId) {
+      const branch = await Branch.findById(branchId).select('timezone').lean();
+      if (branch?.timezone) tz = branch.timezone;
+    }
+
+    // 🟡 fallback: user
+    else if (userId) {
+      const user = await User.findById(userId).select('workTimezone').lean();
+      if (user?.workTimezone) tz = user.workTimezone;
+    }
+
     const policy = await getEffectiveAttendancePolicy({
+      tenantId: req.tenantId,
       userId:   userId   || null,
       role:     role     || null,
       branchId: branchId || null,
       date:     new Date(),
+      timezone: tz
     });
 
-    res.json({ data: policy });
+    res.json({
+      data: policy,
+      meta: {
+        timezone: tz
+      }
+    });
 
   } catch (err) {
     console.error('RESOLVE POLICY ERROR:', err);
     res.status(500).json({ message: 'Failed to resolve policy' });
   }
 };
+
+
+// exports.resolvePolicy = async (req, res) => {
+//   try {
+//     const { userId, branchId, role } = req.query;
+
+//     const tz = req.tenantTimezone;
+    
+//     const policy = await getEffectiveAttendancePolicy({
+//       userId:   userId   || null,
+//       role:     role     || null,
+//       branchId: branchId || null,
+//       date:     new Date(),
+//       timezone: tz
+//     });
+
+//     res.json({ data: policy });
+
+//   } catch (err) {
+//     console.error('RESOLVE POLICY ERROR:', err);
+//     res.status(500).json({ message: 'Failed to resolve policy' });
+//   }
+// };

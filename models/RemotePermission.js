@@ -1,6 +1,6 @@
 const mongoose = require('mongoose');
 const tenantPlugin = require('../plugins/tenant.plugin');
-
+const {normalizeDay} =require ('../helpers/normalizeDay')
 
 const remotePermissionSchema = new mongoose.Schema({
     tenantId: { type: mongoose.Schema.Types.ObjectId, 
@@ -23,6 +23,10 @@ const remotePermissionSchema = new mongoose.Schema({
     type: Date,
     required: true
   },
+  timezone: {
+ type:String,
+ required:true
+},
   grantedBy: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
@@ -96,25 +100,58 @@ remotePermissionSchema.index({
    VIRTUALS
 ───────────────────────────────────────── */
 
-remotePermissionSchema.virtual('isExpired').get(function () {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const d = new Date(this.date);
-  d.setHours(0, 0, 0, 0);
-  return d < today;
+// remotePermissionSchema.virtual('isExpired').get(function () {
+//   const today = new Date();
+//   today.setHours(0, 0, 0, 0);
+//   const d = new Date(this.date);
+//   d.setHours(0, 0, 0, 0);
+//   return d < today;
+// });
+
+// remotePermissionSchema.virtual('status').get(function () {
+//   if (!this.isActive) return 'revoked';
+//   const today = new Date();
+//   today.setHours(0, 0, 0, 0);
+//   const d = new Date(this.date);
+//   d.setHours(0, 0, 0, 0);
+//   return d < today ? 'expired' : 'active';
+// });
+
+remotePermissionSchema.virtual('isExpired').get(function(){
+ const tz=this.timezone || 'UTC';
+
+ const today=normalizeDay(
+   new Date(),
+   tz
+ );
+
+ const d=normalizeDay(
+   this.date,
+   tz
+ );
+
+ return d < today;
 });
 
-remotePermissionSchema.virtual('status').get(function () {
-  if (!this.isActive) return 'revoked';
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const d = new Date(this.date);
-  d.setHours(0, 0, 0, 0);
-  return d < today ? 'expired' : 'active';
+remotePermissionSchema.virtual('status').get(function(){
+ if(!this.isActive) return 'revoked';
+
+ const tz=this.timezone || 'UTC';
+
+ const today=normalizeDay(
+   new Date(),
+   tz
+ );
+
+ const d=normalizeDay(
+   this.date,
+   tz
+ );
+
+ return d < today
+   ? 'expired'
+   : 'active';
 });
-
-
-
 /* ─────────────────────────────────────────
    INSTANCE METHODS
 ───────────────────────────────────────── */
@@ -141,19 +178,31 @@ remotePermissionSchema.virtual('status').get(function () {
 
 
 
-remotePermissionSchema.methods.isValidForUse = function () {
-  if (!this.isActive || this.isUsed) return false;
+// remotePermissionSchema.methods.isValidForUse = function () {
+//   if (!this.isActive || this.isUsed) return false;
 
-  const now = new Date();
-  const pd = new Date(this.date);
+//   const now = new Date();
+//   const pd = new Date(this.date);
 
-  return (
-    now.getFullYear() === pd.getFullYear() &&
-    now.getMonth()    === pd.getMonth()    &&
-    now.getDate()     === pd.getDate()
-  );
+//   return (
+//     now.getFullYear() === pd.getFullYear() &&
+//     now.getMonth()    === pd.getMonth()    &&
+//     now.getDate()     === pd.getDate()
+//   );
+// };
+remotePermissionSchema.methods.isValidForUse=function(){
+ if(!this.isActive || this.isUsed) return false;
+
+ const tz=this.timezone || 'UTC';
+
+ return (
+   normalizeDay(new Date(),tz)
+    .getTime()
+   ===
+   normalizeDay(this.date,tz)
+    .getTime()
+ );
 };
-
 remotePermissionSchema.methods.markAsUsed = async function () {
   this.isUsed = true;
   this.usedAt = new Date();
@@ -180,13 +229,24 @@ remotePermissionSchema.statics.findActive = function (
   tenantId,
   userId,
   date,
-  branchId = null
+  branchId = null,
+  timezone='UTC'
 ) {
-  const d = new Date(date);
-  d.setHours(0, 0, 0, 0);
+  const d = normalizeDay(
+ date,
+ timezone
+);
 
-  const next = new Date(d);
-  next.setDate(next.getDate() + 1);
+const next = new Date(d);
+next.setUTCDate(
+ next.getUTCDate()+1
+);
+
+  // const d = new Date(date);
+  // d.setHours(0, 0, 0, 0);
+
+  // const next = new Date(d);
+  // next.setDate(next.getDate() + 1);
 
   return this.findOne({
     tenantId, 

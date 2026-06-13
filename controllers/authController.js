@@ -1254,7 +1254,7 @@
 const jwt    = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
-
+// const { normalizeDay, resolveTimezone } = require('../helpers/normalizeDay');
 const User = require('../models/User');
 const Log  = require('../models/Log');
 const { sendAlert } = require('../config/nodemailer');
@@ -1388,11 +1388,18 @@ function resetPasswordEmailHtml(name, resetUrl) {
 exports.loginUser = async (req, res) => {
   try {
     const { email, password } = req.body;
-    console.log('Login attempt for email:', email);
+
+
+   if (process.env.NODE_ENV !== 'production') {
+  console.log('Login attempt for email:', email);
+}
 
     // const user = await User.findOne({ email });
     const user = await User.findOne({
-  email,
+  
+  //    email,
+    email: email.toLowerCase().trim(),
+
   tenantId: req.tenantId
 }).select('+password');
 // if (!req.body.tenantId) {
@@ -1411,10 +1418,7 @@ exports.loginUser = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Email or password is incorrect' });
     }
 
-    console.log('User found:', {
-      id: user._id, email: user.email, isActive: user.isActive,
-      role: user.role, passwordSet: user.passwordSet, hasPassword: !!user.password,
-    });
+   
 
     if (!user.isActive)
       return res.status(403).json({ success: false, message: 'Account is not activated. Please activate your account via the activation link sent to your email.' });
@@ -1443,8 +1447,7 @@ exports.loginUser = async (req, res) => {
       process.env.JWT_SECRET,
       { expiresIn: '1d' }
     );
-console.log(req.headers.host);
-console.log(req.tenantId);
+
 
     console.log('Login successful for user:', email);
     res.json({
@@ -1476,7 +1479,8 @@ exports.registerUser = async (req, res) => {
       return res.status(400).json({ message: 'Name and email are required' });
 
     // ✅ تشيك الإيميل داخل الشركة بس — مش globally
-    const existingUser = await User.findOne({ email, tenantId: req.tenantId }).lean();
+    const existingUser = await User.findOne({ email: email.toLowerCase().trim(),
+      tenantId: req.tenantId }).lean();
     if (existingUser)
       return res.status(400).json({ message: 'User already exists' });
 
@@ -1593,7 +1597,8 @@ exports.forgotPassword = async (req, res) => {
     // const user = await User.findOne({ email });
 
 const user = await User.findOne({
-  email,
+  // email,
+  email: email.toLowerCase().trim(),
   tenantId: req.tenantId
 });
 
@@ -1645,10 +1650,11 @@ exports.verifyResetToken = async (req, res) => {
     const hashedToken = crypto.createHash('sha256').update(token).digest('hex');
     console.log('Verifying token:', { plainToken: token, hashedToken });
 
-    const user = await User.findOne({
-      resetPasswordToken:   hashedToken,
-      resetPasswordExpires: { $gt: Date.now() },
-    });
+   const user = await User.findOne({
+  resetPasswordToken: hashedToken,
+  resetPasswordExpires: { $gt: Date.now() },
+  tenantId: req.tenantId
+});
 
     if (!user) {
       console.log('No user found for hashed token:', hashedToken);
@@ -1674,6 +1680,13 @@ exports.resetPassword = async (req, res) => {
 
     if (!token || !password)
       return res.status(400).json({ message: 'Token and password are required' });
+
+       if (!/(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(password))
+
+     return res.status(400).json({
+  message: 'Password must contain uppercase, lowercase, and number'
+});
+
     if (password.length < 8)
       return res.status(400).json({ message: 'Password must be at least 8 characters' });
 
@@ -1681,15 +1694,18 @@ exports.resetPassword = async (req, res) => {
     console.log('Resetting password with token:', { plainToken: token, hashedToken });
 
     const user = await User.findOne({
-      resetPasswordToken:   hashedToken,
-      resetPasswordExpires: { $gt: Date.now() },
-    });
+  resetPasswordToken: hashedToken,
+  resetPasswordExpires: { $gt: Date.now() },
+  tenantId: req.tenantId
+});
 
     if (!user) {
       console.log('No user found for hashed token:', hashedToken);
+
       await Log.create({ userId: null, 
         tenantId: req.tenantId,
         action: 'resetPassword', status: 'failed', reason: 'Invalid or expired token', ip: req.ip });
+
       return res.status(400).json({ message: 'Invalid or expired reset token' });
     }
 
@@ -1713,3 +1729,84 @@ exports.resetPassword = async (req, res) => {
     res.status(500).json({ message: 'Failed to reset password' });
   }
 };
+
+/* ============================================================
+   ACTIVATE ACCOUNT  ← public (token-based)
+   ============================================================ */
+exports.activateAccount = async (req, res) => {
+  try {
+    const { token, password } = req.body;
+
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const user= await User.findOne({ email: decoded.email,
+      
+      activationToken: token ,
+    tenantId: req.tenantId
+
+    });
+
+    if (!user)
+      return res.status(400).json({ success: false, message: 'Invalid or expired activation link' });
+
+    if (user.isActive) return res.status(400).json({ success: false, message: 'Account already activated' });
+
+       if (!/(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(password))
+
+     return res.status(400).json({
+  message: 'Password must contain uppercase, lowercase, and number'
+});
+
+if (password.length < 8) {
+  return res.status(400).json({ message: 'Password must be at least 8 characters' });
+}
+
+    user.password        = password;
+    user.activationToken = null;
+    user.isActive        = true;
+    await user.save();
+
+    // ✅ tenantId موجود على الـ user object
+    Log.create({
+      tenantId: user.tenantId,
+      userId:   user._id,
+      action:   'activateAccount',
+      status:   'success',
+      reason:   'Account activated by employee',
+      metadata: { email: user.email },
+    }).catch(() => {});
+
+    res.json({ success: true, message: 'Account activated successfully, you can now log in.' });
+
+  } catch (err) {
+    if (err.name === 'TokenExpiredError')
+      return res.status(400).json({ success: false, message: 'Activation link expired' });
+    console.error('activateAccount error:', err);
+    res.status(500).json({ success: false, message: 'Failed to activate account' });
+  }
+};
+
+
+/* ============================================================
+   VALIDATE TOKEN  ← public
+   ============================================================ */
+exports.validateToken = async (req, res) => {
+  try {
+    const { token } = req.body;
+    const decoded   = jwt.verify(token, process.env.JWT_SECRET);
+    const user      = await User.findOne({ email: decoded.email,
+      
+      activationToken: token ,
+        tenantId: req.tenantId
+
+    }).lean();
+
+    if (!user) return res.status(400).json({ success: false, message: 'Invalid or expired activation link' });
+    res.json({ success: true, message: 'Token is valid' });
+
+  } catch (err) {
+    if (err.name === 'TokenExpiredError')
+      return res.status(400).json({ success: false, message: 'Activation link expired' });
+    res.status(500).json({ success: false, message: 'Failed to validate token' });
+  }
+};
+

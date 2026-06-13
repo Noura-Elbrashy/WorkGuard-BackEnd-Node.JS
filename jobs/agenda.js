@@ -235,7 +235,10 @@ const Agenda        = require('agenda');
 const Attendance    = require('../models/Attendance');
 const User          = require('../models/User');
 const Log           = require('../models/Log');
-
+// ── imports ──
+const { normalizeDay, resolveTimezone ,getDayBoundaries} = require('../helpers/normalizeDay');
+const Branch = require('../models/Branch');
+const Tenant = require('../models/Tenant');
 const { sendAlert } = require('../config/nodemailer');
 
 const closeOpenAttendancesJob        = require('./closeOpenAttendances');
@@ -282,6 +285,15 @@ agenda.define('sendCheckoutReminder', { concurrency: 3, lockLifetime: 1000 * 60 
     const user  = att.user;
     const email = user?.email;
 
+
+    // ✅ هاتي timezone
+const [tenant, branchDoc] = await Promise.all([
+  att.tenantId ? Tenant.findById(att.tenantId).select('timezone').lean() : null,
+  att.branch ? Branch.findById(att.branch._id).select('timezone').lean() : null,
+]);
+
+const tz = resolveTimezone(branchDoc, tenant);
+
     const sinceCheckInMin = minutesSince(att.checkInTime);
     let sinceExpectedEndMin = null;
 
@@ -289,9 +301,23 @@ agenda.define('sendCheckoutReminder', { concurrency: 3, lockLifetime: 1000 * 60 
       try {
         const start = new Date(att.checkInTime);
         const [eh, em] = (user.workEndTime || '00:00').split(':').map(Number);
-        let expectedEnd = new Date(start); expectedEnd.setHours(eh, em, 0, 0);
+        // let expectedEnd = new Date(start); expectedEnd.setHours(eh, em, 0, 0);
+
+// const todayInTz = normalizeDay(start, tz);
+
+// let expectedEnd = new Date(todayInTz);
+let expectedEnd = new Date(start);
+
+expectedEnd.setUTCHours(eh, em, 0, 0);
+
+
         const [sh] = (user.workStartTime || '00:00').split(':').map(Number);
-        if (user.isNightShift && eh <= sh) expectedEnd.setDate(expectedEnd.getDate() + 1);
+
+if (user.isNightShift && eh <= sh) 
+  expectedEnd.setUTCDate(expectedEnd.getUTCDate() + 1);
+
+
+        // if (user.isNightShift && eh <= sh) expectedEnd.setDate(expectedEnd.getDate() + 1);
         sinceExpectedEndMin = Math.max(0, Math.floor((Date.now() - expectedEnd.getTime()) / 60000));
       } catch { sinceExpectedEndMin = null; }
     }
@@ -398,41 +424,114 @@ agenda.define('auto-generate-payroll', { concurrency: 1, lockLifetime: 1000 * 60
    ✅ user object كامل بيتبعتله من الـ controller
 ============================================================ */
 // ✅ userId بيتبعتله من الـ controller — بنجيب الـ user من الـ DB هنا
+// async function scheduleCheckoutReminder(attendanceId, userId) {
+//   if (!attendanceId || !userId) throw new Error('attendanceId and userId are required');
+
+//   const user = await User.findById(userId).select('name workEndTime workStartTime isNightShift').lean();
+//   if (!user) {
+//     console.warn(`[Reminder] User ${userId} not found — sending reminder immediately`);
+//     await agenda.now('sendCheckoutReminder', { attendanceId });
+//     return;
+//   }
+
+//   const [endHour, endMinute] = (user.workEndTime || '18:00').split(':').map(Number);
+//   let expectedCheckout = new Date();
+//   expectedCheckout.setHours(endHour, endMinute, 0, 0);
+
+//   if (user.isNightShift && endHour <= 8) expectedCheckout.setDate(expectedCheckout.getDate() + 1);
+
+//   const graceMinutes = Number(process.env.CHECKOUT_REMINDER_AFTER_MINUTES || 30);
+//   const reminderTime = new Date(expectedCheckout.getTime() + graceMinutes * 60 * 1000);
+
+//   if (reminderTime < new Date()) {
+//     console.log(`[Reminder] Reminder time already passed for attendance ${attendanceId}. Sending immediately.`);
+//     await agenda.now('sendCheckoutReminder', { attendanceId });
+//     return;
+//   }
+
+//   await agenda.schedule(reminderTime, 'sendCheckoutReminder', { attendanceId });
+//   console.log(`[Reminder] Scheduled for ${user.name} at ${reminderTime.toLocaleString('ar-EG')}`);
+// }
+
+
+// ── scheduleCheckoutReminder ──
+// ✅ بعد
 async function scheduleCheckoutReminder(attendanceId, userId) {
   if (!attendanceId || !userId) throw new Error('attendanceId and userId are required');
 
-  const user = await User.findById(userId).select('name workEndTime workStartTime isNightShift').lean();
+  const user = await User.findById(userId)
+    .select('name workEndTime workStartTime isNightShift tenantId branches').lean();
+
   if (!user) {
-    console.warn(`[Reminder] User ${userId} not found — sending reminder immediately`);
     await agenda.now('sendCheckoutReminder', { attendanceId });
     return;
   }
 
-  const [endHour, endMinute] = (user.workEndTime || '18:00').split(':').map(Number);
-  let expectedCheckout = new Date();
-  expectedCheckout.setHours(endHour, endMinute, 0, 0);
+  // ✅ جيب timezone
+  const branchId = user.branches?.[0];
+  const [tenant, branch] = await Promise.all([
+    user.tenantId ? Tenant.findById(user.tenantId).select('timezone').lean() : null,
+    branchId ? Branch.findOne({ _id: branchId }).select('timezone').lean() : null,
+  ]);
+  const tz = resolveTimezone(branch, tenant);
 
-  if (user.isNightShift && endHour <= 8) expectedCheckout.setDate(expectedCheckout.getDate() + 1);
+  // ✅ normalize اليوم حسب timezone
+  //const todayInTz = normalizeDay(new Date(), tz);
+
+  const [endHour, endMinute] = (user.workEndTime || '18:00').split(':').map(Number);
+
+  // ✅ ابني الوقت على أساس UTC
+  // let expectedCheckout = new Date(todayInTz);
+  // expectedCheckout.setUTCHours(endHour, endMinute, 0, 0);
+
+  // if (user.isNightShift && endHour <= 8)
+  //   expectedCheckout.setUTCDate(expectedCheckout.getUTCDate() + 1);
+
+// ✅ الصح — نفس pattern الـ recalculateDayForUser
+
+ //const { summaryDate, queryStart } = getDayBoundaries(new Date(), tz);
+
+
+// let expectedCheckout = new Date(queryStart.getTime() + (endHour * 60 + endMinute) * 60 * 1000);
+
+const attendance = await Attendance.findById(attendanceId).select('checkInTime');
+
+const start = new Date(attendance.checkInTime);
+
+let expectedCheckout = new Date(start);
+expectedCheckout.setUTCHours(endHour, endMinute, 0, 0);
+
+const [startHour] = (user.workStartTime || '00:00').split(':').map(Number);
+
+if (user.isNightShift && endHour <= startHour) {
+  expectedCheckout.setUTCDate(expectedCheckout.getUTCDate() + 1);
+}
+
+
+
+if (user.isNightShift && endHour <= 8)
+  expectedCheckout.setUTCDate(expectedCheckout.getUTCDate() + 1);
+
 
   const graceMinutes = Number(process.env.CHECKOUT_REMINDER_AFTER_MINUTES || 30);
   const reminderTime = new Date(expectedCheckout.getTime() + graceMinutes * 60 * 1000);
 
   if (reminderTime < new Date()) {
-    console.log(`[Reminder] Reminder time already passed for attendance ${attendanceId}. Sending immediately.`);
     await agenda.now('sendCheckoutReminder', { attendanceId });
     return;
   }
 
   await agenda.schedule(reminderTime, 'sendCheckoutReminder', { attendanceId });
-  console.log(`[Reminder] Scheduled for ${user.name} at ${reminderTime.toLocaleString('ar-EG')}`);
+  console.log(`[Reminder] Scheduled for ${user.name} at ${reminderTime.toISOString()}`);
 }
-
 /* ============================================================
    Start / Stop
 ============================================================ */
 async function startAgenda() {
   await agenda.start();
-  await agenda.every('0 12 * * *',  'closeOpenAttendances');
+  // await agenda.every('0 12 * * *',  'closeOpenAttendances');
+  await agenda.now('closeOpenAttendances');
+  
   // await agenda.every('30 12 * * *', 'ensureDailyAttendanceSummary');
 
   await agenda.every('0 15 * * *', 'ensureDailyAttendanceSummary');
@@ -444,8 +543,12 @@ async function startAgenda() {
    // كل يوم الساعة 2 الصبح — بعد ما كل النايت شيفت خلصت
   //  await agenda.every('0 2 * * *', 'auto-generate-payroll');
 
- await agenda.every('5 0 * * *', 'auto-generate-payroll');
+//  await agenda.every('5 0 * * *', 'auto-generate-payroll');
 
+
+
+//كل ساعة بدل مرة يوميًا
+await agenda.every('0 * * * *', 'auto-generate-payroll');
 
   console.log('Agenda started & jobs scheduled — polling every', agenda._processEvery);
 

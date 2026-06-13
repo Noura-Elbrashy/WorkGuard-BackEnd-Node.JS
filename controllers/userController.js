@@ -3805,7 +3805,7 @@
 const mongoose  = require('mongoose');
 const bcrypt    = require('bcryptjs');
 const jwt       = require('jsonwebtoken');
-
+const Branch = require('../models/Branch');
 const Attendance             = require('../models/Attendance');
 const User                   = require('../models/User');
 const Feedback = require('../models/Feedback');
@@ -3822,7 +3822,11 @@ const getWeekRange                                        = require('../helpers/
 const recalculateDayForUser                               = require('../helpers/recalculateDayForUser');
 const { getEffectiveAttendancePolicy, clearPolicyCache }  = require('../helpers/getEffectiveAttendancePolicy');
 const getEffectiveLeaveSettings                           = require('../helpers/getEffectiveLeaveSettings');
-const normalizeDay                                        = require('../helpers/normalizeDay');
+
+
+ const { normalizeDay, resolveTimezone ,isValidTimezone } = require('../helpers/normalizeDay');
+
+
 const isPayrollLocked                                     = require('../helpers/isPayrollLocked');
 const scopeGuard                                          = require('../security/scopeGuard');
 
@@ -3872,7 +3876,7 @@ exports.getAllUsers = async (req, res) => {
     const [users, totalUsers] = await Promise.all([
       User.find(query)
         .select('-password')
-        .populate('branches', 'name')
+        .populate('branches', 'name timezone')
         .populate('departments', 'name')
         .sort({ createdAt: -1 })
         .skip(skip).limit(limit)
@@ -3904,7 +3908,10 @@ exports.getUserById = async (req, res) => {
       .populate('branches')
       .populate('departments', 'name _id')
       .populate('adminScope.branches', 'name')  // ✅ ده اللي بيخلي الفروع تظهر بالاسم
-
+.populate({
+  path: 'employmentHistory.changedBy',
+  select: 'name email',
+})
       .lean();
 
     if (!user) return res.sendStatus(404);
@@ -3943,7 +3950,7 @@ exports.searchUsers = async (req, res) => {
     if (branch) query.branches = branch;
 
     const users = await User.find(query)
-      .select('_id name email branches')
+      .select('_id name email branches workTimezone')
       .limit(20)
       .lean();
 
@@ -3966,10 +3973,15 @@ exports.addUser = async (req, res) => {
     const {
       name, email, role, branches, adminScope ,departments, phone, address, salary,
       requiredWorkingDays, workingDaysNames, workingHoursPerDay,
-      workStartTime, workEndTime,
+      workStartTime, workEndTime, workTimezone,
       absenceDeductionRate, lateDeductionRate, earlyLeaveDeductionRate,
       allowRemoteAbsence, allowedTransitMinutes, requireBiometrics,isNightShift,
     } = req.body;
+
+      //✅ validation
+     if (workTimezone && !isValidTimezone(workTimezone))
+  return res.status(400).json({ message: 'Invalid workTimezone' });
+
 
     const existingUser = await User.findOne({
       email:    email.toLowerCase().trim(),
@@ -3979,12 +3991,18 @@ exports.addUser = async (req, res) => {
     if (existingUser)
       return res.status(400).json({ success: false, message: 'Email already in use within this company' });
 
+
+
+
+
     const activationToken = jwt.sign({ email }, process.env.JWT_SECRET, { expiresIn: '1d' });
     const now             = new Date();
 
     const user = new User({
       tenantId: req.tenantId,
       name, email, role, branches,
+      workTimezone: workTimezone || null,
+
       departments:             departments || [],
       phone, address, salary,
       requiredWorkingDays, workingDaysNames, workingHoursPerDay,
@@ -4031,6 +4049,8 @@ if (adminScope.type === 'BRANCH') {
     tenantId: req.tenantId
   });
 
+ 
+
   if (validBranches !== adminScope.branches.length) {
     return res.status(400).json({ message: 'Invalid branches' });
   }
@@ -4052,11 +4072,32 @@ if (adminScope.type === 'BRANCH') {
     await user.save();
 
     const year          = now.getFullYear();
+    const tenantTz = req.tenantTimezone;
+
+let tz = tenantTz;
+
+const isSingleBranch = user.branches?.length === 1;
+
+if (isSingleBranch) {
+  const branch = await Branch.findById(user.branches[0]).select('timezone').lean();
+  tz = resolveTimezone(branch, req.tenant);
+}
+
+// if (user.branches?.[0]) {
+//   const branch = await Branch.findById(user.branches[0]).select('timezone').lean();
+//   tz = branch?.timezone || tenantTz;
+// }
+
+const branchId =
+  user.branches?.length === 1 ? user.branches[0] : null;
+
     const leaveSettings = await getEffectiveLeaveSettings({
       userId:   user._id,
       role:     user.role,
-      branchId: user.branches?.[0] || null,
+      //branchId: user.branches?.[0] || null,
+      branchId:branchId,
       date:     now,
+      timezone: tz  ,
     });
 
 
@@ -4067,6 +4108,8 @@ const activationUrl = buildFrontendUrl(
   `/activate/${activationToken}`
 );
 
+  //  const tz = req.tenantTimezone;
+
 await Promise.all([
   UserLeaveYear.create({
     tenantId: req.tenantId,
@@ -4075,7 +4118,10 @@ await Promise.all([
     annual: { total: leaveSettings.annualDays, usedPaid: 0 },
     sick: { total: leaveSettings.sickDays, usedPaid: 0 },
     unpaid: { absentDays: 0, unpaidLeaveDays: 0 },
-    effectiveFrom: new Date(year, 0, 1),
+    // effectiveFrom: new Date(year, 0, 1),
+
+effectiveFrom: normalizeDay(new Date(year, 0, 1), tz),
+
     policySnapshot: {
       scope: leaveSettings._scope,
       scopeId: leaveSettings._scopeId,
@@ -4122,54 +4168,165 @@ await Promise.all([
 /* ============================================================
    UPDATE USER
    ============================================================ */
+
 exports.updateUser = async (req, res) => {
   try {
     const { id } = req.params;
-    if (!isValidId(id)) return res.status(400).json({ message: 'Invalid id' });
 
-    const existingUser = await User.findOne({ _id: id, tenantId: req.tenantId })
-      .select('branches').lean();
+    if (!isValidId(id))
+      return res.status(400).json({ message: 'Invalid id' });
 
-    if (!existingUser) return res.status(404).json({ message: 'User not found' });
+    const existingUser = await User.findOne({
+      _id: id,
+      tenantId: req.tenantId
+    }).select('branches').lean();
+
+    if (!existingUser)
+      return res.status(404).json({ message: 'User not found' });
 
     if (!(await scopeGuard.canAccessUser(req.user, existingUser._id)))
       return res.status(403).json({ message: 'Cannot modify user outside your scope' });
 
     const {
-      name, email, branches, role, password, departments, phone, address, salary,
+      name, email, branches, workTimezone, role, password,
+      departments, phone, address, salary,
       requiredWorkingDays, workingDaysNames, workingHoursPerDay,
       workStartTime, workEndTime,
-      allowRemoteAbsence, allowedTransitMinutes, requireBiometrics,isNightShift,
+      allowRemoteAbsence, allowedTransitMinutes,
+      requireBiometrics, isNightShift,
     } = req.body;
 
+    // ✅ timezone validation
+    if (workTimezone && !isValidTimezone(workTimezone))
+      return res.status(400).json({ message: 'Invalid workTimezone' });
+
     const updateData = {};
-    if (name)                       updateData.name        = name;
-    if (email)                      updateData.email       = email;
-    if (role)                       updateData.role        = role;
-    if (Array.isArray(branches))    updateData.branches    = branches;
+
+
+    // ======================================================
+// Employment Status Handling
+// ======================================================
+
+if (
+  currentEmploymentStatus &&
+  [
+    'active',
+    'resigned',
+    'terminated',
+    'suspended'
+  ].includes(currentEmploymentStatus)
+) {
+
+  const currentUser =
+    await User.findOne({
+      _id: id,
+      tenantId: req.tenantId,
+    });
+
+  const oldStatus =
+    currentUser.currentEmploymentStatus;
+
+  // status changed
+  if (oldStatus !== currentEmploymentStatus) {
+
+    updateData.currentEmploymentStatus =
+      currentEmploymentStatus;
+
+    const history =
+      currentUser.employmentHistory || [];
+
+    // close old active period
+   const activeRecord =
+  history.find(
+    h =>
+      h.status === oldStatus &&
+      h.endDate === null
+  );
+
+    if (activeRecord) {
+      activeRecord.endDate = new Date();
+    }
+
+    // push new status record
+    history.push({
+      startDate: new Date(),
+      endDate: null,
+      status: currentEmploymentStatus,
+      reason:
+        employmentEndReason || '',
+    });
+
+    updateData.employmentHistory =
+      history;
+
+    // resigned / terminated
+    if (
+      ['terminated', 'resigned']
+        .includes(currentEmploymentStatus)
+    ) {
+
+      updateData.employmentEndedAt =
+        new Date();
+
+      updateData.employmentEndReason =
+        employmentEndReason || '';
+    }
+
+    // re-activated
+    if (currentEmploymentStatus === 'active') {
+
+      updateData.employmentEndedAt =
+        null;
+updateData.employmentEndReason =
+  null;
+      updateData.rehireDate =
+        new Date();
+    }
+  }
+}
+
+
+    if (name) updateData.name = name;
+    if (email) updateData.email = email;
+    if (role) updateData.role = role;
+    if (Array.isArray(branches)) updateData.branches = branches;
     if (Array.isArray(departments)) updateData.departments = departments;
-    if (phone)                      updateData.phone       = phone;
-    if (address)                    updateData.address     = address;
+    if (phone) updateData.phone = phone;
+    if (address) updateData.address = address;
+
     if (typeof isNightShift === 'boolean')
-  updateData.isNightShift = isNightShift; 
-    if (salary !== undefined)       updateData.salary      = Number(salary);
+      updateData.isNightShift = isNightShift;
+
+    if (salary !== undefined)
+      updateData.salary = Number(salary);
+
     if (requiredWorkingDays !== undefined)
       updateData.requiredWorkingDays = Number(requiredWorkingDays);
+
     if (workingDaysNames !== undefined) {
       updateData.workingDaysNames = Array.isArray(workingDaysNames)
         ? workingDaysNames
         : String(workingDaysNames).split(',').map(d => d.trim()).filter(Boolean);
     }
+
     if (workingHoursPerDay !== undefined)
       updateData.workingHoursPerDay = Number(workingHoursPerDay);
-    if (workStartTime)                   updateData.workStartTime = workStartTime;
-    if (workEndTime)                     updateData.workEndTime   = workEndTime;
+
+    if (workStartTime) updateData.workStartTime = workStartTime;
+    if (workEndTime) updateData.workEndTime = workEndTime;
+
+    if (workTimezone !== undefined)
+      updateData.workTimezone = workTimezone || null;
+
     if (allowedTransitMinutes !== undefined)
       updateData.allowedTransitMinutes = Number(allowedTransitMinutes) || 0;
+
     if (typeof allowRemoteAbsence === 'boolean')
       updateData.allowRemoteAbsence = allowRemoteAbsence;
+
     if (typeof requireBiometrics === 'boolean')
       updateData.securitySettings = { requireBiometrics };
+
     if (password)
       updateData.password = await bcrypt.hash(password, 10);
 
@@ -4177,49 +4334,78 @@ exports.updateUser = async (req, res) => {
       { _id: id, tenantId: req.tenantId },
       updateData,
       { new: true, runValidators: true }
-    ).select('-password').populate('branches').lean();
+    )
+      .select('-password')
+      .populate('branches')
+      .lean();
 
-    if (!user) return res.status(404).json({ message: 'User not found' });
+    if (!user)
+      return res.status(404).json({ message: 'User not found' });
 
+    // ✅ log
     Log.create({
       tenantId: req.tenantId,
-      userId:   req.user._id,
-      action:   'updateUser',
-      status:   'success',
-      reason:   'Updated employee',
+      userId: req.user._id,
+      action: 'updateUser',
+      status: 'success',
+      reason: 'Updated employee',
       metadata: { targetUserId: id, fields: Object.keys(updateData) },
     }).catch(() => {});
 
-    // Fire & forget recalculation
-    setImmediate(async () => {
-      try {
-        const today = normalizeDay(new Date());
-        const start = normalizeDay(new Date());
-        start.setMonth(start.getMonth() - 2);
+    // // 🚀 Recalculation (SAFE)
+    // setImmediate(async () => {
+    //   try {
+    //     const tz = user.workTimezone || req.tenantTimezone || 'UTC';
 
-        const allDays = [];
-        for (let d = new Date(start); d <= today; d.setDate(d.getDate() + 1))
-          allDays.push(normalizeDay(new Date(d)));
+    //     const today = normalizeDay(new Date(), tz);
 
-        const lockChecks   = await Promise.all(allDays.map(day => isPayrollLocked(user._id, day)));
-        const unlockedDays = allDays.filter((_, i) => !lockChecks[i]);
+    //     const startRaw = new Date();
+    //     startRaw.setUTCMonth(startRaw.getUTCMonth() - 2);
 
-        const CONCURRENCY = 10;
-        for (let i = 0; i < unlockedDays.length; i += CONCURRENCY) {
-          await Promise.all(
-            unlockedDays.slice(i, i + CONCURRENCY).map(day =>
-              recalculateDayForUser(user._id, req.tenantId, day)
-            )
-          );
-        }
-        console.log(`[UserRecalcDone] user=${user._id} days=${unlockedDays.length}`);
-      } catch (err) {
-        console.error(`[UserRecalcFailed] user=${user._id}`, err.message);
-      }
-    });
+    //     const start = normalizeDay(startRaw, tz);
+
+    //     const days = [];
+
+    //     for (let d = new Date(start); d <= today;) {
+    //       const day = normalizeDay(d, tz);
+    //       days.push(day);
+    //       d.setUTCDate(d.getUTCDate() + 1);
+    //     }
+
+    //     // 🔒 skip locked payroll days
+    //     const lockChecks = await Promise.all(
+    //       days.map(day => isPayrollLocked(user._id, day, req.tenantId))
+    //     );
+
+    //     const unlockedDays = days.filter((_, i) => !lockChecks[i]);
+
+    //     // ⚡ batching
+    //     const CONCURRENCY = 10;
+
+    //     for (let i = 0; i < unlockedDays.length; i += CONCURRENCY) {
+    //       await Promise.all(
+    //         unlockedDays.slice(i, i + CONCURRENCY).map(day =>
+    //           recalculateDayForUser(
+    //             user._id,
+    //             req.tenantId,
+    //             day,
+    //             null
+    //           )
+    //         )
+    //       );
+    //     }
+
+    //     console.log(`[UserRecalcDone] user=${user._id} days=${unlockedDays.length}`);
+
+    //   } catch (err) {
+    //     console.error(`[UserRecalcFailed] user=${user._id}`, err);
+    //   }
+    // });
 
     return res.json({
-      message: 'User updated successfully. Attendance & payroll recalculation started.',
+
+      message: 'User updated successfully.',
+      // message: 'User updated successfully. Safe recalculation started.',
       user,
     });
 
@@ -4228,7 +4414,6 @@ exports.updateUser = async (req, res) => {
     return res.status(500).json({ message: 'Failed to update user' });
   }
 };
-
 
 /* ============================================================
    DELETE USER
@@ -4266,320 +4451,6 @@ exports.deleteUser = async (req, res) => {
 };
 
 
-/* ============================================================
-   REGISTER USER  ← public route (super admin فقط)
-   ============================================================ */
-exports.registerUser = async (req, res) => {
-  try {
-    const { name, email, password, role, branches, tenantId } = req.body;
-
-    if (!name || !email || !password || !tenantId)
-      return res.status(400).json({ message: 'Name, email, password, and tenantId are required' });
-
-    if (!isValidId(tenantId))
-      return res.status(400).json({ message: 'Invalid tenantId' });
-
-    const existingUser = await User.findOne({
-      email: email.toLowerCase().trim(),
-      tenantId,
-    }).lean();
-
-    if (existingUser)
-      return res.status(400).json({ message: 'User already exists in this company' });
-
-    const user = await User.create({
-      tenantId, name, email, password,
-      role:     role     || 'staff',
-      branches: branches || [],
-    });
-
-    Log.create({
-      tenantId,
-      userId:   user._id,
-      action:   'registerUser',
-      status:   'success',
-      reason:   `Registered user ${name}`,
-      metadata: { email },
-    }).catch(() => {});
-
-    res.json({
-      message: 'User registered',
-      user: { _id: user._id, name: user.name, email: user.email, role: user.role },
-    });
-
-  } catch (err) {
-    console.error('registerUser error:', err);
-    res.status(500).json({ message: 'Failed to register' });
-  }
-};
-
-
-/* ============================================================
-   RESEND ACTIVATION
-   ============================================================ */
-exports.resendActivation = async (req, res) => {
-  try {
-    const { userId } = req.body;
-    if (!isValidId(userId)) return res.sendStatus(400);
-
-    if (!(await scopeGuard.canAccessUser(req.user, userId)))
-      return res.sendStatus(404);
-
-    const user = await User.findOne({ _id: userId, tenantId: req.tenantId });
-    if (!user)         return res.status(404).json({ message: 'User not found' });
-    if (user.isActive) return res.status(400).json({ message: 'User already active' });
-
-    const activationToken = jwt.sign({ email: user.email }, process.env.JWT_SECRET, { expiresIn: '1d' });
-
-    await User.updateOne(
-      { _id: userId, tenantId: req.tenantId },
-      { $set: { activationToken } }
-    );
-
-    // sendAlert(
-    //   user.email,
-    //   'Activate Your WorkGuard Account',
-    //   `Hello ${user.name},\n\nPlease activate your account:\n${process.env.FRONTEND_URL}/activate/${activationToken}\n\nValid for 24 hours.`
-
-    const tenant = await Tenant.findById(req.tenantId);
-
-const activationUrl = buildFrontendUrl(
-  tenant,
-  `/activate/${activationToken}`
-);
-
-sendAlert(
-  user.email,
-  'Activate Your WorkGuard Account',
-  `Hello ${user.name},\n\nPlease activate your account:\n${activationUrl}\n\nValid for 24 hours.`
-
-    ).catch(err => console.error('[resendActivation] email failed:', err.message));
-
-    res.json({ message: 'Activation email resent' });
-
-  } catch (err) {
-    console.error('resendActivation error:', err);
-    res.status(500).json({ message: 'Failed to resend activation email' });
-  }
-};
-
-
-/* ============================================================
-   ACTIVATE ACCOUNT  ← public (token-based)
-   ============================================================ */
-exports.activateAccount = async (req, res) => {
-  try {
-    const { token, password } = req.body;
-
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    const user    = await User.findOne({ email: decoded.email, activationToken: token });
-
-    if (!user)         return res.status(400).json({ success: false, message: 'Invalid or expired activation link' });
-    if (user.isActive) return res.status(400).json({ success: false, message: 'Account already activated' });
-
-    user.password        = password;
-    user.activationToken = null;
-    user.isActive        = true;
-    await user.save();
-
-    // ✅ tenantId موجود على الـ user object
-    Log.create({
-      tenantId: user.tenantId,
-      userId:   user._id,
-      action:   'activateAccount',
-      status:   'success',
-      reason:   'Account activated by employee',
-      metadata: { email: user.email },
-    }).catch(() => {});
-
-    res.json({ success: true, message: 'Account activated successfully, you can now log in.' });
-
-  } catch (err) {
-    if (err.name === 'TokenExpiredError')
-      return res.status(400).json({ success: false, message: 'Activation link expired' });
-    console.error('activateAccount error:', err);
-    res.status(500).json({ success: false, message: 'Failed to activate account' });
-  }
-};
-
-
-/* ============================================================
-   VALIDATE TOKEN  ← public
-   ============================================================ */
-exports.validateToken = async (req, res) => {
-  try {
-    const { token } = req.body;
-    const decoded   = jwt.verify(token, process.env.JWT_SECRET);
-    const user      = await User.findOne({ email: decoded.email, activationToken: token }).lean();
-
-    if (!user) return res.status(400).json({ success: false, message: 'Invalid or expired activation link' });
-    res.json({ success: true, message: 'Token is valid' });
-
-  } catch (err) {
-    if (err.name === 'TokenExpiredError')
-      return res.status(400).json({ success: false, message: 'Activation link expired' });
-    res.status(500).json({ success: false, message: 'Failed to validate token' });
-  }
-};
-
-
-/* ============================================================
-   FEEDBACK – ADD
-   ============================================================ */
-// exports.addFeedback = async (req, res) => {
-//   try {
-//     const { id } = req.params;
-//     if (!isValidId(id)) return res.status(400).json({ message: 'Invalid id' });
-
-//     if (!(await scopeGuard.canAccessUser(req.user, id)))
-//       return res.status(403).json({ message: 'User outside your scope' });
-
-//     const { message, isWarning, visibleToEmployee } = req.body;
-
-//     const user = await User.findOneAndUpdate(
-//       { _id: id, tenantId: req.tenantId },
-//       { $push: { feedback: {
-//           message,
-//           isWarning:         !!isWarning,
-//           visibleToEmployee: !!visibleToEmployee,
-//           createdAt:         new Date(),
-//       }}},
-//       { new: true }
-//     );
-
-//     if (!user) return res.status(404).json({ message: 'User not found' });
-
-//     Log.create({
-//       tenantId: req.tenantId,
-//       userId:   req.user._id,
-//       action:   'addFeedback',
-//       status:   'success',
-//       reason:   isWarning ? 'Warning issued' : 'Feedback added',
-//       metadata: { targetUserId: id, isWarning: !!isWarning },
-//     }).catch(() => {});
-
-//     res.json({ message: 'Feedback added', feedback: user.feedback });
-
-//   } catch (err) {
-//     console.error('addFeedback error:', err);
-//     res.status(500).json({ message: 'Failed to add feedback' });
-//   }
-// };
-
-
-// /* ============================================================
-//    FEEDBACK – GET
-//    ============================================================ */
-// exports.getUserFeedbacks = async (req, res) => {
-//   try {
-//     const { userId } = req.params;
-//     const isAdmin    = req.user.role === 'admin';
-
-//     if (isAdmin) {
-//       if (!isValidId(userId)) return res.status(400).json({ message: 'Invalid userId' });
-//       if (!(await scopeGuard.canAccessUser(req.user, userId)))
-//         return res.status(403).json({ message: 'User outside your scope' });
-//     }
-
-//     const page  = Math.max(Number(req.query.page)  || 1, 1);
-//     const limit = Math.min(Number(req.query.limit)  || 5, 20);
-//     const skip  = (page - 1) * limit;
-
-//     const feedbackFilter = isAdmin ? {} : { visibleToEmployee: true };
-//     if (req.query.onlyWarnings === 'true') feedbackFilter.isWarning = true;
-
-//     const pipeline = [
-//       { 
-//   $match: { 
-//     _id: new mongoose.Types.ObjectId(userId), 
-//     tenantId: new mongoose.Types.ObjectId(req.tenantId) 
-//   } 
-// },
-//       { $project: { feedback: 1 } },
-//       { $unwind: '$feedback' },
-//       ...(Object.keys(feedbackFilter).length
-//         ? [{ $match: { $and: Object.entries(feedbackFilter).map(([k,v]) => ({ [`feedback.${k}`]: v })) } }]
-//         : []),
-//       { $sort: { 'feedback.createdAt': -1 } },
-//       { $facet: {
-//           data:  [{ $skip: skip }, { $limit: limit }, { $replaceRoot: { newRoot: '$feedback' } }],
-//           total: [{ $count: 'count' }],
-//       }},
-//     ];
-
-//     const [result] = await User.aggregate(pipeline);
-//     if (!result) return res.status(404).json({ message: 'User not found' });
-
-//     const total = result.total?.[0]?.count || 0;
-//     res.json({ data: result.data, pagination: { page, limit, total, pages: Math.ceil(total / limit) } });
-
-//   } catch (err) {
-//     console.error('getUserFeedbacks error:', err);
-//     res.status(500).json({ message: 'Failed to load feedback' });
-//   }
-// };
-
-
-// /* ============================================================
-//    FEEDBACK – UPDATE
-//    ============================================================ */
-// exports.updateFeedback = async (req, res) => {
-//   try {
-//     const { userId, feedbackId } = req.params;
-//     if (!isValidId(userId) || !isValidId(feedbackId))
-//       return res.status(400).json({ message: 'Invalid id' });
-
-//     if (!(await scopeGuard.canAccessUser(req.user, userId)))
-//       return res.status(403).json({ message: 'User outside your scope' });
-
-//     const { message, isWarning, visibleToEmployee } = req.body;
-
-//     const user = await User.findOneAndUpdate(
-//       { _id: userId, tenantId: req.tenantId, 'feedback._id': feedbackId },
-//       { $set: {
-//           'feedback.$.message':           message,
-//           'feedback.$.isWarning':         isWarning,
-//           'feedback.$.visibleToEmployee': visibleToEmployee,
-//           'feedback.$.updatedAt':         new Date(),
-//       }},
-//       { new: true }
-//     );
-
-//     if (!user) return res.status(404).json({ message: 'Feedback not found' });
-//     res.json({ message: 'Feedback updated' });
-
-//   } catch (err) {
-//     console.error('updateFeedback error:', err);
-//     res.status(500).json({ message: 'Failed to update feedback' });
-//   }
-// };
-
-
-// /* ============================================================
-//    FEEDBACK – DELETE
-//    ============================================================ */
-// exports.deleteFeedback = async (req, res) => {
-//   try {
-//     const { userId, feedbackId } = req.params;
-//     if (!isValidId(userId) || !isValidId(feedbackId)) return res.sendStatus(400);
-
-//     if (!(await scopeGuard.canAccessUser(req.user, userId)))
-//       return res.sendStatus(404);
-
-//     const user = await User.findOneAndUpdate(
-//       { _id: userId, tenantId: req.tenantId },
-//       { $pull: { feedback: { _id: feedbackId } } },
-//       { new: true }
-//     );
-
-//     if (!user) return res.sendStatus(404);
-//     res.json({ message: 'Feedback deleted' });
-
-//   } catch (err) {
-//     console.error('deleteFeedback error:', err);
-//     res.sendStatus(500);
-//   }
-// };
 
 
 /* ============================================================
@@ -4600,7 +4471,24 @@ exports.getMonthlyReport = async (req, res) => {
     const y = Number(year), m = Number(month);
 
     // ✅ tenantId ممرر للـ helper
-    const result = await calcPayrollForUser(userId, req.tenantId, y, m);
+    // const result = await calcPayrollForUser(userId, req.tenantId, y, m,req.tenantTimezone);
+const user = await User.findById(userId)
+  .select('workTimezone branches')
+  .lean();
+
+let tz = req.tenantTimezone;
+
+if (user?.workTimezone) {
+  tz = user.workTimezone;
+}
+
+const result = await calcPayrollForUser(
+  userId,
+  req.tenantId,
+  y,
+  m,
+  tz
+);
 
     res.json({
       period:              result.period,
@@ -4642,14 +4530,42 @@ exports.getMyAttendanceSummary = async (req, res) => {
 
     const query = { tenantId: req.tenantId, user: userId };
 
-    if (year && month) {
-      const y = Number(year), m = Number(month) - 1;
-      query.date = {
-        $gte: new Date(y, m, 1, 0, 0, 0, 0),
-        $lte: new Date(y, m + 1, 0, 23, 59, 59, 999),
-      };
-    }
+    // if (year && month) {
+    //   const y = Number(year), m = Number(month) - 1;
+    //   query.date = {
+    //     $gte: new Date(y, m, 1, 0, 0, 0, 0),
+    //     $lte: new Date(y, m + 1, 0, 23, 59, 59, 999),
+    //   };
+    // }
 
+    
+// const tz = req.tenantTimezone;
+
+// const start = normalizeDay(new Date(y, m, 1), tz);
+// const end   = normalizeDay(new Date(y, m + 1, 0), tz);
+// end.setUTCHours(23, 59, 59, 999);
+
+
+if (year && month) {
+  const y  = Number(year);
+  const m  = Number(month) - 1;
+  const tz = req.tenantTimezone;
+
+  const start = normalizeDay(new Date(y, m, 1), tz);
+  const end   = normalizeDay(new Date(y, m + 1, 0), tz);
+  end.setUTCHours(23, 59, 59, 999);
+
+  //query.date = { $gte: start, $lte: end };
+
+  //const nextDay = new Date(end);
+//nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+
+const nextDay = new Date(end.getTime() + 24 * 60 * 60 * 1000);
+
+query.date = { $gte: start, $lt: nextDay };
+
+
+}
     const [rows, total] = await Promise.all([
       DailyAttendanceSummary.find(query).sort({ date: -1 }).skip(skip).limit(limit).lean(),
       DailyAttendanceSummary.countDocuments(query),
@@ -4679,12 +4595,22 @@ exports.getUserWeeklyAttendance = async (req, res) => {
     if (!user) return res.status(404).json({ message: 'User not found' });
 
     let range;
-    try   { range = getWeekRange(+year, +month, +week); }
+    try   {
+      const tz =req.tenantTimezone;
+      range = getWeekRange(+year, +month, +week,tz); }
     catch (err) { return res.status(400).json({ message: err.message }); }
 
-    const today     = new Date(); today.setHours(0, 0, 0, 0);
-    const startDate = new Date(range.start);
-    const endDate   = new Date(range.end > today ? today : range.end);
+    // const today     = new Date(); today.setHours(0, 0, 0, 0);
+    // const startDate = new Date(range.start);
+    // const endDate   = new Date(range.end > today ? today : range.end);
+
+    const tz        = req.tenantTimezone;
+const today     = normalizeDay(new Date(), tz);
+const startDate = normalizeDay(range.start, tz);
+const rawEnd    = range.end > today ? today : range.end;
+const endDate   = new Date(normalizeDay(rawEnd, tz));
+endDate.setUTCHours(23, 59, 59, 999);
+
 
     if (startDate > today)
       return res.json({ period: { year, month, week, from: startDate, to: startDate }, days: [] });
@@ -4705,16 +4631,28 @@ exports.getUserWeeklyAttendance = async (req, res) => {
     const summaryMap = new Map(summaries.map(s => [s.date.toISOString().slice(0, 10), s]));
 
     const allDays = [];
-    for (let d = new Date(startDate); d <= endDate; d.setDate(d.getDate() + 1)) {
-      const day = new Date(d); day.setHours(0, 0, 0, 0);
-      if (isInsideEmployment(day)) allDays.push(day);
-    }
+    // for (let d = new Date(startDate); d <= endDate; d.setDate(d.getDate() + 1)) {
+    //   const day = new Date(d); day.setHours(0, 0, 0, 0);
+    //   if (isInsideEmployment(day)) allDays.push(day);
+    // }
+
+    for (let d = new Date(startDate); d <= endDate; ) {
+  const day = normalizeDay(new Date(d), tz);
+  if (isInsideEmployment(day)) allDays.push(day);
+
+  d = new Date(d.getTime() + 24 * 60 * 60 * 1000);
+}
+
+// for (let d = new Date(startDate); d <= endDate; d.setUTCDate(d.getUTCDate() + 1)) { // ✅
+//   const day = normalizeDay(d, tz); // ✅
+//   if (isInsideEmployment(day)) allDays.push(day);
+// }
 
     const missingDays   = allDays.filter(day => !summaryMap.has(day.toISOString().slice(0, 10)));
 
     // ✅ tenantId ممرر للـ helper
     const recalcResults = await Promise.all(
-      missingDays.map(day => recalculateDayForUser(userId, req.tenantId, day))
+      missingDays.map(day => recalculateDayForUser(userId, req.tenantId, day ,tz))
     );
 
     missingDays.forEach((day, i) => {
@@ -4843,10 +4781,43 @@ exports.updateEmploymentStatus = async (req, res) => {
       return res.status(400).json({ message: `Employee is already ${status}` });
 
     const now = new Date();
-    if (lastEmployment && !lastEmployment.endDate) lastEmployment.endDate = now;
+    if (
+  lastEmployment &&
+  !lastEmployment.endDate &&
+  lastEmployment.status !== status
+) lastEmployment.endDate = now;
 
-    user.employmentHistory.push({ status, startDate: now, endDate: null, reason: reason || null });
+    user.employmentHistory.push({ status, startDate: now, endDate: null, reason: reason || null,
+    changedBy: req.user._id,
+     });
     user.currentEmploymentStatus = status;
+    
+    // terminated / resigned
+if (
+  ['terminated', 'resigned']
+    .includes(status)
+) {
+
+  user.employmentEndedAt =
+    now;
+
+  user.employmentEndReason =
+    reason || '';
+}
+
+// rehire
+if (status === 'active') {
+
+  user.rehireDate =
+    now;
+
+  user.employmentEndedAt =
+    null;
+
+  user.employmentEndReason =
+    null;
+}
+    
     await user.save();
 
     Log.create({
@@ -4874,6 +4845,9 @@ exports.updateEmploymentStatus = async (req, res) => {
    ============================================================ */
 
 
+
+   
+
 exports.getProfile = async (req, res) => {
   try {
     const user = await User.findOne({
@@ -4881,8 +4855,14 @@ exports.getProfile = async (req, res) => {
       tenantId: req.tenantId
     })
       .select('-password')
-      .populate('branches')
-      .populate('adminScope.branches', 'name');
+      .populate('branches' ,'name timezone location radius allowedIPs')
+      .populate('adminScope.branches', 'name timezone')
+  .populate({
+  path: 'employmentHistory.changedBy',
+  select: 'name email',
+})
+      .lean(); 
+
 
     if (!user)
       return res.status(404).json({ message: 'User not found' });
@@ -4901,6 +4881,24 @@ exports.getProfile = async (req, res) => {
       .limit(5)
       .lean();
 
+
+      
+      // تحديد الـ Timezone المستخدم للشيفت (الأولوية الصحيحة)
+    const workTimezone = user.workTimezone || 
+                        (user.branches && user.branches[0]?.timezone) || 
+                        req.tenant?.timezone || 
+                        'UTC';
+
+                        let timezoneSource = 'tenant';
+
+if (user.workTimezone) {
+  timezoneSource = 'user';
+}
+else if (user.branches?.[0]?.timezone) {
+  timezoneSource = 'branch';
+}
+
+
     res.json({
       _id:                user._id,
       name:               user.name,
@@ -4911,13 +4909,25 @@ exports.getProfile = async (req, res) => {
       employmentStatus,
       employmentStartDate:user.employmentStartDate,
       workingDaysNames:   user.workingDaysNames,
+      workTimezone,
+      timezoneSource,
+      workTimezone,
+      isNightShift:       user.isNightShift || false,
       workStartTime:      user.workStartTime,
       workEndTime:        user.workEndTime,
       workingHoursPerDay: user.workingHoursPerDay,
+      workingHoursPerDay: user.workingHoursPerDay || 8,
+      requiredWorkingDays:user.requiredWorkingDays || 5,
       branches:           user.branches,
       salary:             req.user.role === 'admin' ? user.salary : undefined,
 
-      
+      currentEmploymentStatus:
+  user.currentEmploymentStatus,
+
+employmentHistory:
+  user.employmentHistory || [],
+
+
       feedback,
     });
 
@@ -4926,42 +4936,3 @@ exports.getProfile = async (req, res) => {
     res.status(500).json({ message: 'Failed to fetch profile' });
   }
 };
-
-// exports.getProfile = async (req, res) => {
-//   try {
-//     // ✅ tenantId في الـ findOne
-//     const user = await User.findOne({ _id: req.user._id, tenantId: req.tenantId })
-//       .select('-password')
-//       .populate('branches')
-//       .populate('adminScope.branches', 'name');
-
-
-//     if (!user)
-//       return res.status(404).json({ message: 'User not found' });
-
-//     const currentEmployment  = user.employmentHistory?.at(-1);
-//     const employmentStatus   = currentEmployment?.status || null;
-
-//     res.json({
-//       _id:                user._id,
-//       name:               user.name,
-//       email:              user.email,
-//       role:               user.role,
-//       adminScope:         user.adminScope,
-//       isActive:           user.isActive,
-//       employmentStatus,
-//       employmentStartDate:user.employmentStartDate,
-//       workingDaysNames:   user.workingDaysNames,
-//       workStartTime:      user.workStartTime,
-//       workEndTime:        user.workEndTime,
-//       workingHoursPerDay: user.workingHoursPerDay,
-//       branches:           user.branches,
-//       salary:             req.user.role === 'admin' ? user.salary : undefined,
-//       feedback:           user.feedback,
-//     });
-
-//   } catch (err) {
-//     console.error('Profile error:', err);
-//     res.status(500).json({ message: 'Failed to fetch profile' });
-//   }
-// };

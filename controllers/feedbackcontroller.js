@@ -26,8 +26,8 @@ exports.addFeedback = async (req, res) => {
 
     const { message, isWarning, visibleToEmployee } = req.body;
 
-    if (!message?.trim())
-      return res.status(400).json({ message: 'Message is required' });
+    if (typeof message !== 'string' || !message.trim() || message.length > 1000)
+        return res.status(400).json({ message: 'Message is required' });
 
     const feedback = await Feedback.create({
       tenantId:          req.tenantId,
@@ -88,7 +88,7 @@ exports.getUserFeedbacks = async (req, res) => {
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limit)
-        .populate('createdBy', 'name')
+        .populate('createdBy', 'name role')
         .lean(),
       Feedback.countDocuments(filter),
     ]);
@@ -96,6 +96,13 @@ exports.getUserFeedbacks = async (req, res) => {
     res.json({
       data,
       pagination: { page, limit, total, pages: Math.ceil(total / limit) },
+
+      meta: {
+  timezone:
+    req.user.workTimezone ||
+    req.tenantTimezone
+}
+
     });
 
   } catch (err) {
@@ -120,6 +127,10 @@ exports.updateFeedback = async (req, res) => {
 
     const { message, isWarning, visibleToEmployee } = req.body;
 
+    if (message !== undefined && !message.trim())
+  return res.status(400).json({ message: 'Message cannot be empty' });
+
+
     const feedback = await Feedback.findOneAndUpdate(
       { _id: feedbackId, user: userId, tenantId: req.tenantId, isDeleted: { $ne: true } },
       {
@@ -137,7 +148,19 @@ exports.updateFeedback = async (req, res) => {
     if (!feedback)
       return res.status(404).json({ message: 'Feedback not found' });
 
+
+    Log.create({
+  tenantId: req.tenantId,
+  userId: req.user._id,
+  action: 'updateFeedback',
+  status: 'success',
+  metadata: { feedbackId, userId }
+}).catch(() => {});
+
+
     res.json({ message: 'Feedback updated', feedback });
+
+
 
   } catch (err) {
     console.error('updateFeedback error:', err);
@@ -157,10 +180,15 @@ exports.deleteFeedback = async (req, res) => {
       return res.sendStatus(400);
 
     if (!(await scopeGuard.canAccessUser(req.user, userId)))
-      return res.sendStatus(404);
+return res.status(403).json({ message: 'User outside your scope' });
+
 
     const feedback = await Feedback.findOneAndUpdate(
-      { _id: feedbackId, user: userId, tenantId: req.tenantId },
+      { _id: feedbackId, user: userId, tenantId: req.tenantId ,
+        isDeleted:{$ne:true}
+
+
+      },
       { $set: { isDeleted: true } },
       { new: true }
     );

@@ -301,13 +301,27 @@ const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
    ============================================================ */
 exports.createBranch = async (req, res) => {
   try {
-    const { name, location, radius, allowedIPs, transitThresholdMinutes } = req.body;
+    const { name, location, radius, allowedIPs, transitThresholdMinutes, timezone } = req.body;
 
     if (!name) {
   return res.status(400).json({ message: 'Branch name is required' });
 }
 
-if (!location || typeof location.lat !== 'number' || typeof location.lng !== 'number') {
+if (timezone) {
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: timezone });
+  } catch {
+    return res.status(400).json({ message: 'Invalid timezone' });
+  }
+}
+
+if (
+  !location ||
+  typeof location.lat !== 'number' ||
+  typeof location.lng !== 'number' ||
+  location.lat < -90 || location.lat > 90 ||
+  location.lng < -180 || location.lng > 180
+) {
   return res.status(400).json({ message: 'Invalid location' });
 }
 
@@ -320,6 +334,8 @@ if (radius != null && radius <= 0) {
       name,
       location,
       radius,
+        timezone: timezone || req.tenantTimezone,
+
       allowedIPs: allowedIPs || [],
       transitThresholdMinutes:
         typeof transitThresholdMinutes === 'number' ? transitThresholdMinutes : null,
@@ -337,23 +353,59 @@ if (radius != null && radius <= 0) {
 /* ============================================================
    GET ALL BRANCHES
    ============================================================ */
-exports.getBranches = async (req, res) => {
-  try {
-    // ✅ scopeQuery أول — tenantId آخر دايماً
-    const scopeQuery = buildBranchScopeQuery(req.user);
-    const query = {  tenantId: req.tenantId , 
-      ...scopeQuery };
+// exports.getBranches = async (req, res) => {
+//   try {
+//     // ✅ scopeQuery أول — tenantId آخر دايماً
+//     const scopeQuery = buildBranchScopeQuery(req.user);
+//     const query = {  tenantId: req.tenantId , 
+//       ...scopeQuery };
 
-    const branches = await Branch.find(query).lean();
+//     const branches = await Branch.find(query).lean();
 
-    res.json(branches);
+//     res.json(branches);
 
-  } catch (err) {
-    console.error('[getBranches]', err);
-    res.status(500).json({ message: 'Error loading branches' });
-  }
+// // res.json({
+// //  data: branches,
+// //  tenantTimezone:
+// //    req.tenantTimezone
+// // });
+//   } catch (err) {
+//     console.error('[getBranches]', err);
+//     res.status(500).json({ message: 'Error loading branches' });
+//   }
+// };
+
+
+exports.getBranches = async (req,res)=>{
+ try{
+   const scopeQuery=
+     buildBranchScopeQuery(req.user);
+
+   const branches=
+    await Branch.find({
+      tenantId:req.tenantId,
+      ...scopeQuery
+    }).lean();
+
+   if(req.query.includeMeta==='true'){
+     return res.json({
+       data: branches,
+       meta:{
+         tenantTimezone:
+           req.tenantTimezone
+       }
+     });
+   }
+
+   return res.json(branches);
+
+ }catch(err){
+   console.error(err);
+   res.status(500).json({
+    message:'Error loading branches'
+   });
+ }
 };
-
 
 /* ============================================================
    UPDATE BRANCH
@@ -363,7 +415,7 @@ exports.updateBranch = async (req, res) => {
     const { id }  = req.params;
     const raw     = req.body || {};
 
-    const allowed = ['name', 'location', 'radius', 'allowedIPs', 'transitThresholdMinutes'];
+    const allowed = ['name', 'location', 'radius', 'allowedIPs', 'transitThresholdMinutes', 'timezone'];
     const updates = {};
     for (const k of allowed) {
       if (Object.prototype.hasOwnProperty.call(raw, k)) updates[k] = raw[k];
@@ -379,6 +431,18 @@ exports.updateBranch = async (req, res) => {
     // ✅ tenantId في الـ findOne
     const branch = await Branch.findOne({ _id: id, tenantId: req.tenantId });
     if (!branch) return res.status(404).json({ message: 'Branch not found' });
+    
+    if (!updates.timezone) {
+  updates.timezone = req.tenantTimezone;
+}
+
+if (updates.timezone) {
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: updates.timezone });
+  } catch {
+    return res.status(400).json({ message: 'Invalid timezone' });
+  }
+}
 
     if (!await authorizeScopedResource(req.user, branch))
       return res.status(403).json({ message: 'Not allowed to manage this branch' });
@@ -386,7 +450,9 @@ exports.updateBranch = async (req, res) => {
     Object.assign(branch, updates);
     await branch.save();
 
-    res.json(branch);
+    res.json({ data: branch });
+
+    //res.json(branch);
 
   } catch (err) {
     console.error('[updateBranch]', err);
@@ -492,7 +558,7 @@ exports.getBranchLookup = async (req, res) => {
       ...scopeQuery };
 
     const branches = await Branch.find(query)
-      .select('_id name')
+      .select('_id name timezone')
       .sort({ name: 1 })
       .lean();
 

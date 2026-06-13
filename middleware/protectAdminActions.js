@@ -11,6 +11,7 @@ module.exports = async function protectAdminActions(req, res, next) {
 
     // 🧠 استخرج الـ target user من أي مكان
     const targetUserId =
+      req.params.userId ||
       req.params.id ||
       req.body.userId ||
       req.body.user ||

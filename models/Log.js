@@ -10,6 +10,9 @@ const LOG_ACTIONS = [
   // Attendance actions
   'checkIn',
   'checkOut',
+  'attendance_checkout_warning',
+  'deactivateLeavePolicy',
+  'activateLeavePolicy',
   'adjustLeaveBalance',
   'transitRecorded',
   'transitExceededThreshold',
@@ -20,6 +23,14 @@ const LOG_ACTIONS = [
 'adminUpdateAttendance',
 'yearlyLeaveReset',
 'yearlySickReset',
+'adminOverrideDay',
+
+
+'admin_bulk_recalculate_day',
+'admin_recalculate_day',
+'admin_bulk_close_open_attendances',
+'admin_close_open_attendance',
+
 
 'ensure_daily_attendance_summary',
 'auto_recalculate_day_after_invalidate',
@@ -71,6 +82,7 @@ const LOG_ACTIONS = [
   'remotePermissionRevoked',
   'grantRemotePermission',
   'bulkGrantRemotePermission',
+  'revokeRemotePermission',
   // Policy actions
   'policyCreated',
   'policyUpdated',
@@ -87,11 +99,22 @@ const LOG_ACTIONS = [
   'holidayPlanActivated',
   'holidayPlanCancelled',
   'holidayPlanDeleted',
+  'archive_expired_holidays',
+
+
   // User management
   'userCreated',
+  'createUser',
+  'updateUser',
+  'deleteUser',
+  'registerUser',
+  'updateEmploymentStatus',
+
+  'activateAccount',
+
   'userUpdated',
   'userDeactivated',
-
+'toggleBiometrics',
   // System / Admin
   'systemAlert',
   'emergencyModeToggle',
@@ -103,6 +126,37 @@ const LOG_ACTIONS = [
   'resetPassword',
   'auto_invalidate_open_attendances',
 'yearlyLeaveYearReset',
+'auto_generate_payroll',
+
+
+'updateFeedback',
+'addFeedback',
+'deleteFeedback',
+
+'createLeavePolicy',
+'deleteLeavePolicy',
+'updateLeavePolicy',
+'createBonusPolicy',
+'updateBonusPolicy',
+'deleteBonusPolicy',
+'activateBonusPolicy',
+'hardDeleteBonusPolicy',
+
+'deleteOvertime',
+'rejectOvertime',
+'approveOvertime',
+'addExceptional',
+
+'createOvertimePolicy',
+'updateOvertimePolicy',
+'softDeleteOvertimePolicy',
+'activateOvertimePolicy',
+'hardDeleteOvertimePolicy',
+
+//payroll
+'bulkGeneratePayroll',
+'bulkApprovePayroll',
+
 ];
 
 const logSchema = new mongoose.Schema({

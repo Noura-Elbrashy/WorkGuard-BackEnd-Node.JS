@@ -255,19 +255,48 @@
 const mongoose    = require('mongoose');
 const BonusPolicy = require('../../models/BonusPolicy');
 
-async function getEffectiveBonusPolicy({ tenantId, userId, role, departmentId, branchId }) {
+
+const toObjectId = (val) => {
+  if (!val) return null;
+  try { return new mongoose.Types.ObjectId(String(val)); }
+  catch { return null; }
+};
+
+
+async function getEffectiveBonusPolicy({ tenantId, userId, role, departmentId, branchId ,isMultiBranchDay      = false,
+  isMultiDepartmentUser = false,}) {
   if (!userId) {
     console.warn('[getEffectiveBonusPolicy] userId is required');
     return null;
   }
 
-  const userObjectId = new mongoose.Types.ObjectId(userId);
+  // const userObjectId = new mongoose.Types.ObjectId(userId);
+
+
+   const userObjectId    = toObjectId(userId);
+  const allowBranchScopes = !isMultiBranchDay;
+  const allowDeptScopes   = !isMultiDepartmentUser;
+
+
 
   const conditions = [
     { scope: 'user',       scopeId: userObjectId },
-    role         && { scope: 'role',       scopeId: String(role) },
-    departmentId && { scope: 'department', scopeId: departmentId },
-    branchId     && { scope: 'branch',     scopeId: branchId },
+
+        // ✅ role policy: scopeId = null, role field = role name
+
+   role && { scope: 'role', role: String(role) },
+
+   allowBranchScopes && branchId && {
+      scope: 'branch',
+      scopeId: toObjectId(branchId),
+    },
+
+    allowDeptScopes && departmentId && {
+      scope: 'department',
+      scopeId: toObjectId(departmentId),
+    },
+    // departmentId && { scope: 'department', scopeId: departmentId },
+    // branchId     && { scope: 'branch',     scopeId: branchId },
     { scope: 'global' },
   ].filter(Boolean);
 
@@ -275,7 +304,19 @@ async function getEffectiveBonusPolicy({ tenantId, userId, role, departmentId, b
   const query = { isActive: true, $or: conditions };
   if (tenantId) query.tenantId = tenantId;
 
-  const policies = await BonusPolicy.find(query).lean();
+  const policies = await BonusPolicy.find(query).select('name scope scopeId role rules isActive version')
+    .lean();
+// const policies = await BonusPolicy.find(query)
+//   .select(`
+//     scope
+//     scopeId
+//     bonusType
+//     conditions
+//     amount
+//     percentage
+//   `)
+//   .lean();
+
 
   if (!policies.length) {
     console.warn('[getEffectiveBonusPolicy] No active BonusPolicy found for:', {
@@ -291,13 +332,33 @@ async function getEffectiveBonusPolicy({ tenantId, userId, role, departmentId, b
     const policy = policies.find(p => {
       if (p.scope !== scope) return false;
       if (scope === 'user')       return String(p.scopeId) === String(userId);
-      if (scope === 'role')       return String(p.scopeId) === String(role);
+
+
+      // if (scope === 'role')       return String(p.scopeId) === String(role);
+if (scope === 'role') return String(p.role) === String(role);
+
+
       if (scope === 'department') return String(p.scopeId) === String(departmentId);
-      if (scope === 'branch')     return String(p.scopeId) === String(branchId);
+
+
+      // if (scope === 'branch')     return String(p.scopeId) === String(branchId);
+
+      if (scope === 'branch') {
+  if (!branchId) return false;
+  return String(p.scopeId) === String(branchId);
+}
       if (scope === 'global')     return true;
       return false;
     });
-    if (policy) { policy._resolvedScope = scope; return policy; }
+    if (policy) { policy._resolvedScope = scope;
+      
+
+       console.log('[getEffectiveBonusPolicy] Resolved:', {
+        name: policy.name, scope: policy.scope, scopeId: policy.scopeId,
+      });
+
+      
+      return policy; }
   }
 
   return null;

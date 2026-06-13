@@ -816,6 +816,7 @@ const Branch                 = require('../../models/Branch');
 const Department             = require('../../models/Department');
 const User                   = require('../../models/User');
 const mongoose               = require('mongoose');
+const Log                    = require('../../models/Log');
 
 const scopeGuard             = require('../../security/scopeGuard');
 const buildPolicyScopeFilter = require('../../security/policyScopeFilter');
@@ -870,10 +871,34 @@ exports.createPolicy = async (req, res) => {
       tenantId:  req.tenantId,
       name:      name.trim(),
       scope,
-      scopeId:   scope === 'role' ? scopeId : scope === 'global' ? null : new mongoose.Types.ObjectId(scopeId),
+  //     scopeId:   scope === 'role' ? 
+  //     scopeId: scope === 'global'
+  // ? null
+  // : mongoose.Types.ObjectId.isValid(scopeId)
+  //   ? new mongoose.Types.ObjectId(scopeId)
+  //   : scopeId,
+
+    scopeId:
+  scope === 'global'
+    ? null
+    : mongoose.Types.ObjectId.isValid(scopeId)
+      ? new mongoose.Types.ObjectId(scopeId)
+      : scopeId,
+
+
+      //scopeId : scope === 'global' ? null : new mongoose.Types.ObjectId(scopeId),
       rules,
       createdBy: req.user._id,
     });
+
+    await Log.create({
+  tenantId: req.tenantId,
+  userId: req.user._id,
+  action: 'createBonusPolicy',
+  status: 'success',
+  metadata: { policyId: policy._id }
+});
+
 
     res.status(201).json({ data: policy });
 
@@ -894,6 +919,24 @@ exports.getAllPolicies = async (req, res) => {
     const limitNum = Math.min(parseInt(limit) || 20, 100);
     const skip     = (pageNum - 1) * limitNum;
 
+    const ALLOWED_SORT_FIELDS = [
+  'createdAt',
+  'name',
+  'scope',
+  'isActive',
+  'version'
+];
+
+const sortBy =
+  ALLOWED_SORT_FIELDS.includes(req.query.sortBy)
+    ? req.query.sortBy
+    : 'createdAt';
+
+const sortOrder =
+  req.query.sortOrder === 'asc'
+    ? 1
+    : -1;
+
     // ✅ scopeFilter أول — tenantId آخر
     const scopeQuery = await buildPolicyScopeFilter(req.user);
     const query      = { ...scopeQuery, tenantId: req.tenantId };
@@ -903,25 +946,75 @@ exports.getAllPolicies = async (req, res) => {
         return res.status(400).json({ message: `scope must be one of: ${VALID_SCOPES.join(', ')}` });
       query.scope = scope;
     }
-    if (isActive !== undefined) query.isActive = isActive === 'true';
 
+
+    // if (isActive !== undefined) query.isActive = isActive === 'true';
+if (['true', 'false'].includes(isActive)) {
+  query.isActive = isActive === 'true';
+}
     const [policies, total] = await Promise.all([
-      BonusPolicy.find(query).sort({ createdAt: -1 }).skip(skip).limit(limitNum).lean(),
+      BonusPolicy.find(query)
+.select(`
+  name
+  scope
+  scopeId
+  rules
+  isActive
+  version
+  createdAt
+`).sort({ [sortBy]: sortOrder }).skip(skip).limit(limitNum).lean(),
       BonusPolicy.countDocuments(query),
     ]);
 
-    const branchIds = [], departmentIds = [], userIds = [];
+    // const branchIds = [], departmentIds = [], userIds = [];
+
+    const branchIds = new Set();
+const departmentIds = new Set();
+const userIds = new Set();
+
     for (const p of policies) {
-      if (p.scope === 'branch')     branchIds.push(p.scopeId);
-      if (p.scope === 'department') departmentIds.push(p.scopeId);
-      if (p.scope === 'user')       userIds.push(p.scopeId);
+      if (p.scope === 'branch')     branchIds.add(String(p.scopeId));
+      if (p.scope === 'department') departmentIds.add(String(p.scopeId));
+      if (p.scope === 'user')       userIds.add(String(p.scopeId));
     }
 
+
+    const statsFilter = { ...query };
+
+delete statsFilter.scope;
+delete statsFilter.isActive;
+
     // ✅ tenantId في الـ sub-queries
-    const [branches, depts, users] = await Promise.all([
-      branchIds.length     ? Branch.find({ _id: { $in: branchIds }, tenantId: req.tenantId }).select('name').lean()         : [],
-      departmentIds.length ? Department.find({ _id: { $in: departmentIds }, tenantId: req.tenantId }).select('name').lean() : [],
-      userIds.length       ? User.find({ _id: { $in: userIds }, tenantId: req.tenantId }).select('name').lean()             : [],
+    const [branches, depts, users,
+       totalPolicies,
+  activePolicies,
+  inactivePolicies,
+  globalPolicies
+
+    ] = await Promise.all([
+      branchIds.size    ? Branch.find({ _id: { $in: [...branchIds] }, tenantId: req.tenantId }).select('name').lean()         : [],
+      departmentIds.size ? Department.find({ _id: { $in: [...departmentIds] }, tenantId: req.tenantId }).select('name').lean() : [],
+      userIds.size       ? User.find({ _id: { $in: [...userIds] }, tenantId: req.tenantId }).select('name').lean()             : [],
+
+
+
+      BonusPolicy.countDocuments(statsFilter),
+
+BonusPolicy.countDocuments({
+  ...statsFilter,
+  isActive: true
+}),
+
+BonusPolicy.countDocuments({
+  ...statsFilter,
+  isActive: false
+}),
+
+BonusPolicy.countDocuments({
+  ...statsFilter,
+  scope: 'global'
+}),
+
     ]);
 
     const branchMap = new Map(branches.map(b => [String(b._id), b.name]));
@@ -935,7 +1028,28 @@ exports.getAllPolicies = async (req, res) => {
       if (p.scope === 'role')       p.scopeName = p.scopeId;
     }
 
-    res.json({ data: policies, pagination: { page: pageNum, limit: limitNum, total, pages: Math.ceil(total / limitNum) } });
+    res.json({ data: policies, 
+      
+      pagination: {
+  page: pageNum,
+  limit: limitNum,
+  total,
+  pages: Math.ceil(total / limitNum),
+
+  hasNextPage:
+    pageNum < Math.ceil(total / limitNum),
+
+  hasPrevPage:
+    pageNum > 1
+},
+      // pagination: { page: pageNum, limit: limitNum, total, pages: Math.ceil(total / limitNum) }
+   stats: {
+    totalPolicies,
+    activePolicies,
+    inactivePolicies,
+    globalPolicies
+  }
+  });
 
   } catch (err) {
     console.error('GET BONUS POLICIES ERROR:', err);
@@ -992,6 +1106,14 @@ exports.updatePolicy = async (req, res) => {
     Object.assign(policy, req.body);
     policy.version = (policy.version || 1) + 1;
     await policy.save();
+    
+  await Log.create({
+  tenantId: req.tenantId,
+  userId: req.user._id,
+  action: 'updateBonusPolicy',
+  status: 'success',
+  metadata: { policyId: policy._id }
+});
 
     res.json({ data: policy });
 
@@ -1016,6 +1138,15 @@ exports.deletePolicy = async (req, res) => {
 
     policy.isActive = false;
     await policy.save();
+
+      await Log.create({
+  tenantId: req.tenantId,
+  userId: req.user._id,
+  action: 'deleteBonusPolicy',
+  status: 'success',
+  metadata: { policyId: policy._id }
+});
+
     res.json({ success: true });
 
   } catch (err) {
@@ -1051,11 +1182,21 @@ exports.activatePolicy = async (req, res) => {
       scopeId:  policy.scopeId,
       isActive: true,
     });
+
     if (conflict)
       return res.status(409).json({ message: `Active BonusPolicy already exists for ${policy.scope}`, conflictId: conflict._id });
 
     policy.isActive = true;
     await policy.save();
+
+        await Log.create({
+  tenantId: req.tenantId,
+  userId: req.user._id,
+  action: 'activateBonusPolicy',
+  status: 'success',
+  metadata: { policyId: policy._id }
+});
+
     res.json({ data: policy });
 
   } catch (err) {
@@ -1075,9 +1216,27 @@ exports.hardDeletePolicy = async (req, res) => {
 
     // ✅ tenantId في الـ findOne
     const policy = await BonusPolicy.findOne({ _id: req.params.id, tenantId: req.tenantId });
+
+    
     if (!policy) return res.status(404).json({ message: 'Policy not found' });
 
+
+if (!await canManagePolicy(req.user, policy))
+  return res.status(403).json({
+    message:
+      'You are not allowed to manage this policy'
+  });
+
+
     await policy.deleteOne();
+            await Log.create({
+  tenantId: req.tenantId,
+  userId: req.user._id,
+  action: 'hardDeleteBonusPolicy',
+  status: 'success',
+  metadata: { policyId: policy._id }
+});
+
     res.json({ success: true });
 
   } catch (err) {
