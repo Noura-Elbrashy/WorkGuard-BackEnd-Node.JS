@@ -2083,7 +2083,10 @@ row.hasBonus = dayBonus.length > 0;
 
   //يعرف دوره monthlyCap.maxHoursovertime الحقيقي اتحسب واتخزن قبل كدا
   const overtimePolicy = await getEffectiveOvertimePolicy({
-    // tenantId, userId, role: user.role, departmentId: user.departments || null, 
+     tenantId,
+      userId,
+      role: user.role,
+       departmentId: user.departments || null, 
      departmentId:   effectiveDeptId,
     //branchId: effectiveBranchId,
     branchId: policyBranchId,
