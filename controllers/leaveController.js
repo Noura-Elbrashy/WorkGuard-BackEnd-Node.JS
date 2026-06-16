@@ -4198,7 +4198,7 @@ const tz =
 // const tz = resolveTimezone(branchDoc, req.tenant);
 
 
-console.log('TZ DEBUG:', tz);
+// console.log('TZ DEBUG:', tz);
     
     // const branch = await Branch.findOne({ _id: branchId, tenantId: req.tenantId })
 

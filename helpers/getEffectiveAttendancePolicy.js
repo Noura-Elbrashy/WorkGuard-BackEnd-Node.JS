@@ -831,10 +831,10 @@ if (!tz || !isValidTimezone(tz)) {
 }
   // ✅ normalize باستخدام tz
   //date = normalizeDay(date, tz);
-console.log("🚨 BEFORE BRANCH QUERY", {
-  branchId,
-  type: typeof branchId
-});
+// console.log("🚨 BEFORE BRANCH QUERY", {
+//   branchId,
+//   type: typeof branchId
+// });
 
   const { summaryDate } = getDayBoundaries(date, tz);
 date = summaryDate;
@@ -870,7 +870,7 @@ date = summaryDate;
     scopeConditions.push({ scope: 'role', role });
   if (userId)
     scopeConditions.push({ scope: 'user', scopeId: userId });
-console.log('POLICY INPUT:', { branchId });
+// console.log('POLICY INPUT:', { branchId });
   const query = {
     active: true,
     $and: [
@@ -892,17 +892,17 @@ console.log('POLICY INPUT:', { branchId });
 
   const winningPolicy = policies.at(-1) || null;
 
-  console.log('🔍 Policy Resolution:', {
-    tenantId:      tenantId?.toString().slice(-6),
-  timezone: tz,      
-    userId:        userId?.toString().slice(-6),
-    role,
-    branchId:      branchId?.toString().slice(-6),
-    // isMultiBranch,
-    foundPolicies: policies.length,
-    scopes:        policies.map(p => p.scope),
-    selected:      winningPolicy?.scope || 'none',
-  });
+  // console.log('🔍 Policy Resolution:', {
+  //   tenantId:      tenantId?.toString().slice(-6),
+  // timezone: tz,      
+  //   userId:        userId?.toString().slice(-6),
+  //   role,
+  //   branchId:      branchId?.toString().slice(-6),
+  //   // isMultiBranch,
+  //   foundPolicies: policies.length,
+  //   scopes:        policies.map(p => p.scope),
+  //   selected:      winningPolicy?.scope || 'none',
+  // });
 
   const result = {
     grace:   { lateMinutes: 0, earlyLeaveMinutes: 0 ,gapMinutes: 0 },

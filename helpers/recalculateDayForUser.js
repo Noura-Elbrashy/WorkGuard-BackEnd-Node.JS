@@ -8091,7 +8091,7 @@ module.exports = async function recalculateDayForUser(userId, tenantId, inputDat
   const now          = new Date();
   const tenantFilter = { tenantId };
 
-  console.log(`[recalculateDayForUser] Called → user: ${userId}, date: ${inputDate}`);
+  // console.log(`[recalculateDayForUser] Called → user: ${userId}, date: ${inputDate}`);
 
   // ── 1. Tenant ──────────────────────────────────────────────
   const tenantDoc = await Tenant.findById(tenantId).select('timezone').lean().session(session);
@@ -8110,21 +8110,22 @@ module.exports = async function recalculateDayForUser(userId, tenantId, inputDat
 
   const effectiveBranchId = isMultiBranch ? null : (user.branches?.[0] || null);
 
-   console.log("🚨 effectiveBranchId =", effectiveBranchId);
-console.log("🚨 isValidObjectId =", mongoose.Types.ObjectId.isValid(effectiveBranchId));
+//    console.log("🚨 effectiveBranchId =", effectiveBranchId);
+// console.log("🚨 isValidObjectId =", mongoose.Types.ObjectId.isValid(effectiveBranchId));
 
 
 if (effectiveBranchId && !mongoose.Types.ObjectId.isValid(effectiveBranchId)) {
   console.error("💥 INVALID BRANCH BEFORE QUERY:", effectiveBranchId);
 }
 
-console.log("🔥 About to query Branch with ID:", effectiveBranchId);
+// console.log("🔥 About to query Branch with ID:", effectiveBranchId);
+
   const effectiveBranchDoc = effectiveBranchId
     ? await Branch.findById(effectiveBranchId).select('timezone').lean().session(session)
     : null;
   const effectiveTZ = effectiveBranchDoc?.timezone || tenantTZ;
 
-  console.log(`[recalculateDayForUser] effectiveTZ: ${effectiveTZ}, isMultiBranch: ${isMultiBranch}`);
+  // console.log(`[recalculateDayForUser] effectiveTZ: ${effectiveTZ}, isMultiBranch: ${isMultiBranch}`);
 
   // ── 4. Day boundaries ─────────────────────────────────────
 const shiftTZ = user.workTimezone || tenantTZ;
@@ -8135,7 +8136,7 @@ const calcTZ = shiftTZ;
    = getDayBoundaries(inputDate, shiftTZ);
   //= getDayBoundaries(inputDate, effectiveTZ);
 
-  console.log(`[recalculateDayForUser] dayStart: ${dayStart.toISOString()}`);
+  // console.log(`[recalculateDayForUser] dayStart: ${dayStart.toISOString()}`);
 
   // ── 5. Payroll lock ────────────────────────────────────────
   const locked = await isPayrollLocked(userId, dayStart, tenantId);
@@ -8260,7 +8261,7 @@ if (user.workStartTime && user.workEndTime) {
   if (user.isNightShift && shiftEnd <= shiftStart)
     shiftEnd = new Date(shiftEnd.getTime() + 24 * 60 * 60 * 1000);
 
-  console.log(`[ShiftTZ] shiftTZ: ${shiftTZ}, start: ${shiftStart.toISOString()}, end: ${shiftEnd.toISOString()}`);
+  // console.log(`[ShiftTZ] shiftTZ: ${shiftTZ}, start: ${shiftStart.toISOString()}, end: ${shiftEnd.toISOString()}`);
 }
 
   const overlapsShift = rec => {
@@ -8424,14 +8425,14 @@ holiday = await isHoliday(
   const policyTZ = attendancePolicy.timezone || shiftTZ;
 
 
-  console.log("🔥 POLICY INPUT", {
-  tenantId,
-  userBranches: user.branches,
-  branchId:
-    user.branches?.length === 1
-      ? user.branches[0]
-      : null
-});
+//   console.log("🔥 POLICY INPUT", {
+//   tenantId,
+//   userBranches: user.branches,
+//   branchId:
+//     user.branches?.length === 1
+//       ? user.branches[0]
+//       : null
+// });
   // ── 17. Final decision ─────────────────────────────────────
   let decisionType = null, finalDayStatus = 'working', effectiveWorkingDay = false;
 
@@ -8612,7 +8613,7 @@ const gaps = [];
   }
 
   const transits = [];
-  let totalGapDeductionAmount = 0;
+  // let totalGapDeductionAmount = 0;
 
 
   for (let i = 1; i < validWorkingRecords.length; i++) {
@@ -8726,7 +8727,7 @@ for (const g of gaps) {
   if (decisionType === 'LEAVE_UNPAID') adminNotes.push('Approved unpaid leave');
   if (holiday && approvedLeave)        adminNotes.push('Leave approved on holiday (no balance or salary impact)');
 
-  console.log('🟡 CALC MINUTES', { late: totalLateMinutes, early: totalEarlyLeaveMinutes, transit: totalTransitDeductionMinutes });
+  // console.log('🟡 CALC MINUTES', { late: totalLateMinutes, early: totalEarlyLeaveMinutes, transit: totalTransitDeductionMinutes });
 
   // ── 23. Save attendance records ────────────────────────────
   await Promise.all(dayAttendances.map(a => a.save({ session })));
@@ -8841,13 +8842,13 @@ for (let d = 1; d <= daysInMonth; d++) {
 
     
     for (const entry of overtimeEntries) {
-      console.log('OT DEBUG', {
-  type: entry.type,
-  minutes: entry.minutes,
-  cappedMinutes: entry.cappedMinutes,
-  multiplier: entry.multiplier,
-  hourlySalary,
-});
+//       console.log('OT DEBUG', {
+//   type: entry.type,
+//   minutes: entry.minutes,
+//   cappedMinutes: entry.cappedMinutes,
+//   multiplier: entry.multiplier,
+//   hourlySalary,
+// });
 
 
 const branchovertimePolicy =
@@ -8957,9 +8958,11 @@ effectiveTo: attendancePolicy.effectiveTo || null,
 timezone: attendancePolicy.timezone || null,
 role: attendancePolicy.role || null,
 name: attendancePolicy.name || null,
-      absence: { ...attendancePolicy.absence }, version: attendancePolicy.version || 1,
-      policyId: attendancePolicy.policyId, scope: attendancePolicy.scope,
-      scopeId: attendancePolicy.scopeId || null, role: attendancePolicy.role || null,
+      absence: { ...attendancePolicy.absence }, 
+      version: attendancePolicy.version || 1,
+      policyId: attendancePolicy.policyId, 
+      scope: attendancePolicy.scope,
+      scopeId: attendancePolicy.scopeId || null, 
      //timezone: effectiveTZ,
      timezone: policyTZ,
       // timezone: calcTZ,
@@ -8990,7 +8993,7 @@ name: attendancePolicy.name || null,
     
   };
 
-  console.log('🟢 SUMMARY SAVE', { decisionType, totalLateMinutes, totalEarlyLeaveMinutes, totalTransitDeductionMinutes });
+  // console.log('🟢 SUMMARY SAVE', { decisionType, totalLateMinutes, totalEarlyLeaveMinutes, totalTransitDeductionMinutes });
 
   await DailyAttendanceSummary.updateOne(
     { user: userId, date: dayStart, ...tenantFilter },
@@ -9009,8 +9012,8 @@ name: attendancePolicy.name || null,
     { $set: { 'unpaid.absentDays': absentCount, 'unpaid.unpaidLeaveDays': unpaidLeaveCount, lastCalculatedAt: now } }
   );
 
-  console.log('🔴 COUNTS', { absentCount, unpaidLeaveCount, year, userId: userId.toString() });
-  console.log(`[recalculateDayForUser] Done → ${decisionType} | TZ: ${effectiveTZ}`);
+  // console.log('🔴 COUNTS', { absentCount, unpaidLeaveCount, year, userId: userId.toString() });
+  // console.log(`[recalculateDayForUser] Done → ${decisionType} | TZ: ${effectiveTZ}`);
 
     // ✅ return مع records كاملة + _tz لكل record 
     // (للـ API response فقط،

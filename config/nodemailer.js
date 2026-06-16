@@ -109,7 +109,7 @@ const sendAlert = async (to, subject, body, isHtml = false, tenantId = null) => 
       [isHtml ? 'html' : 'text']: body,
     });
 
-    console.log(`✅ Email sent to ${to}`);
+    // console.log(`✅ Email sent to ${to}`);
   } catch (err) {
     console.error('❌ Error sending email:', err.message);
     throw new Error('Failed to send email');

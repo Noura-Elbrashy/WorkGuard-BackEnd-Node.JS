@@ -173,7 +173,7 @@ async function connect () {
 
   client.on('ready', () => {
     isReady = true;
-    console.log('[Cache] Redis connected ✅');
+    // console.log('[Cache] Redis connected ✅');
   });
   client.on('error', (err) => {
     isReady = false;
@@ -196,7 +196,7 @@ async function connect () {
 async function disconnect () {
   if (client && isReady) {
     await client.quit();
-    console.log('[Cache] Redis disconnected gracefully');
+    // console.log('[Cache] Redis disconnected gracefully');
   }
 }
 

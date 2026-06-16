@@ -772,10 +772,10 @@ async function recalculateMonthForUser(userId, year, month, opts = {}) {
 
   // ── process days ──────────────────────────────────────────
   if (daysToProcess.length > 0) {
-    console.log(
-      `[recalculateMonthForUser] 🔄 user=${userId} | ${year}/${String(month).padStart(2, '0')}` +
-      ` | mode=${mode} | processing ${daysToProcess.length} day(s)`
-    );
+    // console.log(
+    //   `[recalculateMonthForUser] 🔄 user=${userId} | ${year}/${String(month).padStart(2, '0')}` +
+    //   ` | mode=${mode} | processing ${daysToProcess.length} day(s)`
+    // );
 
     const tasks = daysToProcess.map(({ date }) => async () => {
       await recalculateDayForUser(
@@ -899,9 +899,9 @@ async function recalculateMonthForAllUsers(year, month, opts = {}) {
   const users = await User.find(userQuery).select('_id').lean();
   if (!users.length) return { year, month, mode, totalUsers: 0, results: [], errors: [] };
 
-  console.log(
-    `[recalculateMonthForAllUsers] 🚀 mode=${mode} | ${year}/${String(month).padStart(2, '0')} | users: ${users.length}`
-  );
+  // console.log(
+  //   `[recalculateMonthForAllUsers] 🚀 mode=${mode} | ${year}/${String(month).padStart(2, '0')} | users: ${users.length}`
+  // );
 
   const results = [];
   const errors  = [];
@@ -935,9 +935,9 @@ async function recalculateMonthForAllUsers(year, month, opts = {}) {
     });
   }
 
-  console.log(
-    `[recalculateMonthForAllUsers] ✅ Done | success=${results.length} errors=${errors.length}`
-  );
+  // console.log(
+  //   `[recalculateMonthForAllUsers] ✅ Done | success=${results.length} errors=${errors.length}`
+  // );
 
   return {
     year,

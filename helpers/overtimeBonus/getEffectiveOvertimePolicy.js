@@ -352,14 +352,14 @@ if (policy) {
 
 
   // ✅ هنا بعد ما policy اتأكدت
-  console.log('OT POLICY RESULT:', {
-    found: true,
-    name: policy.name,
-    scope: policy.scope,
-    scopeId: policy.scopeId,
-    branchIdPassed: branchId,  // مش workedBranchIds[0] — ده مش موجود هنا
-  });
-console.log('OT CONDITIONS:', JSON.stringify(conditions, null, 2));
+//   console.log('OT POLICY RESULT:', {
+//     found: true,
+//     name: policy.name,
+//     scope: policy.scope,
+//     scopeId: policy.scopeId,
+//     branchIdPassed: branchId,  // مش workedBranchIds[0] — ده مش موجود هنا
+//   });
+// console.log('OT CONDITIONS:', JSON.stringify(conditions, null, 2));
 
 
   return policy;

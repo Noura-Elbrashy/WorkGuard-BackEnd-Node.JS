@@ -181,9 +181,10 @@ const Department = require('../models/Department');
 const User       = require('../models/User');
 
 module.exports = async function canManagePolicy(admin, policy) {
-  console.log('CHECK POLICY ACCESS');
-  console.log('ADMIN:',  admin.adminScope);
-  console.log('POLICY:', policy.scope, policy.scopeId);
+
+  // console.log('CHECK POLICY ACCESS');
+  // console.log('ADMIN:',  admin.adminScope);
+  // console.log('POLICY:', policy.scope, policy.scopeId);
 
   if (admin.adminScope?.type === 'GLOBAL') return true;
   if (admin.adminScope?.type !== 'BRANCH') return false;

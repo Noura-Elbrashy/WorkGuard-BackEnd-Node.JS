@@ -1415,7 +1415,7 @@ exports.getAllPolicies = async (req, res) => {
     const scopeQuery = await buildPolicyScopeFilter(req.user);
     const query      = { ...scopeQuery, tenantId: req.tenantId };
 
-    console.log('QUERY USED:', JSON.stringify(query, null, 2));
+    // console.log('QUERY USED:', JSON.stringify(query, null, 2));
 
     if (scope) {
       if (!VALID_SCOPES.includes(scope))
@@ -1648,8 +1648,8 @@ let timezoneSource =
   'tenant';
 
 
-    console.log('ADMIN BRANCHES', req.user.adminScope?.branches);
-    console.log('REQUEST BRANCH', scopeId);
+    // console.log('ADMIN BRANCHES', req.user.adminScope?.branches);
+    // console.log('REQUEST BRANCH', scopeId);
 
     if (!name?.trim())
       return res.status(400).json({ message: 'name is required' });
@@ -1798,19 +1798,23 @@ if (
 ========================================================= */
 exports.updatePolicy = async (req, res) => {
   try {
-    console.log('==== UPDATE POLICY START ====');
-    console.log('USER:', req.user?._id);
-    console.log('ADMIN TYPE:', req.user?.adminScope?.type);
-    console.log('BODY:', req.body);
+
+
+    // console.log('==== UPDATE POLICY START ====');
+    // console.log('USER:', req.user?._id);
+    // console.log('ADMIN TYPE:', req.user?.adminScope?.type);
+    // console.log('BODY:', req.body);
 
     // ✅ tenantId في الـ findOne
     const policy = await OvertimePolicy.findOne({ _id: req.params.id, tenantId: req.tenantId });
-    console.log('POLICY FOUND:', policy);
+
+    // console.log('POLICY FOUND:', policy);
 
     if (!policy) return res.status(404).json({ message: 'Policy not found' });
 
     const allowed = await canManagePolicy(req.user, policy);
-    console.log('CAN MANAGE POLICY:', allowed);
+
+    // console.log('CAN MANAGE POLICY:', allowed);
 
     if (!allowed) return res.status(403).json({ message: 'You are not allowed to manage this policy' });
 
@@ -1818,7 +1822,9 @@ exports.updatePolicy = async (req, res) => {
     // delete req.body.scopeId;
 
     const rulesErr = validateRules(req.body.rules);
-    console.log('RULE VALIDATION:', rulesErr);
+
+    // console.log('RULE VALIDATION:', rulesErr);
+
     if (rulesErr) return res.status(400).json({ message: rulesErr });
 
     const incoming = JSON.stringify(req.body);
@@ -1886,7 +1892,7 @@ policy.timezoneSnapshot = {
     policy.version = (policy.version || 1) + 1;
     await policy.save();
 
-    console.log('POLICY UPDATED SUCCESS');
+    // console.log('POLICY UPDATED SUCCESS');
 
     await Log.create({
   tenantId: req.tenantId,

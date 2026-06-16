@@ -515,7 +515,8 @@ const User = require('../models/User');
 
 module.exports = async function adminScopeMiddleware(req, res, next) {
   const user = req.user;
-  console.log('ADMIN SCOPE MIDDLEWARE HIT');
+
+  //console.log('ADMIN SCOPE MIDDLEWARE HIT');
 
   if (!user || user.role !== 'admin') return next();
 

@@ -160,7 +160,11 @@ function cacheMiddleware(ttl = 60) {
 
     try {
       const cached = await cache.get(key);
-      if (cached) { console.log('[Cache MW] HIT:', key); return res.json(cached); }
+      if (cached) { 
+        
+        // console.log('[Cache MW] HIT:', key);
+        
+        return res.json(cached); }
     } catch (err) {
       console.warn('[Cache MW] get error:', err.message);
     }
@@ -170,7 +174,9 @@ function cacheMiddleware(ttl = 60) {
       if (res.statusCode >= 200 && res.statusCode < 300) {
         try {
           await cache.set(key, data, ttl);
-          console.log('[Cache MW] SET:', key);
+
+          // console.log('[Cache MW] SET:', key);
+
         } catch (err) {
           console.warn('[Cache MW] set error:', err.message);
         }
@@ -197,7 +203,9 @@ function invalidateCache(patterns = []) {
           await Promise.all(
             patterns.map(p => cache.delByPattern(`mw:${tenantId}:*${p.split(':').pop()}*`))
           );
-          console.log('[Cache MW] INVALIDATED patterns:', patterns);
+
+          // console.log('[Cache MW] INVALIDATED patterns:', patterns);
+
         } catch (err) {
           console.warn('[Cache MW] invalidate error:', err.message);
         }

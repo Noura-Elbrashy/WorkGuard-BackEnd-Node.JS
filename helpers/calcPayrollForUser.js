@@ -1778,15 +1778,15 @@ for (const e of overtimeEntries) {
 
 
 //console.log
-if (process.env.NODE_ENV !== 'production') {
+// if (process.env.NODE_ENV !== 'production') {
 
-// 🔍 DEBUG — شيل بعد التحقق
-console.log('🔍 summaries count:', summaries.length);
-console.log('🔍 summaryMap keys:', [...summaryMap.keys()].slice(0, 5));
-console.log('🔍 daysInMonth:', daysInMonth);
-console.log('🔍 tz:', tz);
+// // 🔍 DEBUG — شيل بعد التحقق
+// console.log('🔍 summaries count:', summaries.length);
+// console.log('🔍 summaryMap keys:', [...summaryMap.keys()].slice(0, 5));
+// console.log('🔍 daysInMonth:', daysInMonth);
+// console.log('🔍 tz:', tz);
 
-}
+// }
 
   /* =========================
      🔁 Monthly Loop
@@ -1847,7 +1847,7 @@ let policyTZ = snap.timezone || 'UTC';
 //  policyTZ = resolveTimezone(branchDoc, { timezone: tz });
 // }
 
-console.log('🚨 summary.branch:', summary.branch);
+// console.log('🚨 summary.branch:', summary.branch);
 
 
 // if (

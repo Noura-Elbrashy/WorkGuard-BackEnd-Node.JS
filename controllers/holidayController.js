@@ -2343,7 +2343,7 @@ exports.getHolidayPlans = async (req,res)=>{
     }
    ]);
 
-   console.log('plans=',plans.length, plans);
+  //  console.log('plans=',plans.length, plans);
 
   res.json({
    plans,

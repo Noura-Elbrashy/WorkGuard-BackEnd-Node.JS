@@ -7474,7 +7474,7 @@ exports.getAttendanceSummary = async (req, res) => {
     const cacheKey = cacheKeys.attSummary(String(req.user._id), req.query, req.tenantId);
     const cached   = await cache.get(cacheKey);
     if (cached) { 
-      console.log('[Cache] HIT:', cacheKey); 
+      // console.log('[Cache] HIT:', cacheKey); 
       return res.json(cached); 
     }
 
@@ -7570,7 +7570,7 @@ effectiveTimezone: row.branch?.timezone
     };
 
     await cache.set(cacheKey, result, 60);
-    console.log('[Cache] SET:', cacheKey);
+    // console.log('[Cache] SET:', cacheKey);
 
     res.json(result);
 
@@ -7606,7 +7606,7 @@ exports.getAttendanceDayDetails = async (req, res) => {
     const cacheKey = cacheKeys.attDayDetails(userId, date, req.tenantId);
     const cached = await cache.get(cacheKey);
     if (cached) {
-      console.log('[Cache] HIT day-details:', cacheKey);
+      // console.log('[Cache] HIT day-details:', cacheKey);
       return res.json(cached);
     }
 
@@ -7622,7 +7622,7 @@ exports.getAttendanceDayDetails = async (req, res) => {
     // حساب الحدود بـ Tenant TZ
     const { summaryDate: dayStart, queryStart, queryEnd } = getDayBoundaries(date, tenantTZ);
 
-    console.log(`[getAttendanceDayDetails] Tenant TZ: ${tenantTZ} | dayStart: ${dayStart.toISOString()}`);
+    // console.log(`[getAttendanceDayDetails] Tenant TZ: ${tenantTZ} | dayStart: ${dayStart.toISOString()}`);
 
     // جلب السجلات
     const rawRecords = await Attendance.find({
@@ -7871,7 +7871,11 @@ exports.getAttendanceByUser = async (req, res) => {
 
     const cacheKey = cacheKeys.attByUser(userId, req.query, req.tenantId);
     const cached   = await cache.get(cacheKey);
-    if (cached) { console.log('[Cache] HIT byUser:', cacheKey); return res.json(cached); }
+    if (cached) { 
+      
+      //console.log('[Cache] HIT byUser:', cacheKey);
+      
+      return res.json(cached); }
 
     // ✅ tenantId في الـ query
     const query = { tenantId: req.tenantId, user: userId };
@@ -8246,7 +8250,7 @@ exports.getUserMonthlyReport = async (req, res) => {
     const cached = await cache.get(cacheKey);
 
     if (cached) {
-      console.log('[Cache] HIT monthly-report:', cacheKey);
+      // console.log('[Cache] HIT monthly-report:', cacheKey);
       return res.json(cached);
     }
 
@@ -8366,7 +8370,7 @@ if (!days.length) {
     // =========================
     await cache.set(cacheKey, { report }, 60);
 
-    console.log('[Cache] SET monthly-report:', cacheKey);
+    // console.log('[Cache] SET monthly-report:', cacheKey);
 
     return res.json({ report });
 
@@ -8710,7 +8714,7 @@ sessionEnded = true;
       cache.del(cacheKeys.attDayDetails(String(userId), dayKey, req.tenantId)),
     ]);
 
-    console.log('[Cache] INVALIDATED after createManualAttendance');
+    // console.log('[Cache] INVALIDATED after createManualAttendance');
 
     return res.status(201).json({
       message: 'Attendance created & day recalculated',

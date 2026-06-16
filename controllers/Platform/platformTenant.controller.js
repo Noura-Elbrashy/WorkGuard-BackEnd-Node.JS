@@ -876,9 +876,9 @@ exports.activateAccount = async (req, res) => {
     let decoded;
     try {
       decoded = jwt.verify(token, process.env.JWT_SECRET);
-      console.log('✅ DECODED:', decoded);
+      // console.log('✅ DECODED:', decoded);
     } catch (err) {
-      console.log('❌ JWT ERROR:', err.message);
+      // console.log('❌ JWT ERROR:', err.message);
       return res.status(400).json({
         message: 'Invalid or expired token'
       });
@@ -891,7 +891,7 @@ exports.activateAccount = async (req, res) => {
       activationTokenExpires: { $gt: Date.now() },
     }).select('+password');
 
-    console.log('👤 USER FOUND:', user);
+    // console.log('👤 USER FOUND:', user);
 
     if (!user) {
       return res.status(400).json({
@@ -912,7 +912,7 @@ exports.activateAccount = async (req, res) => {
 
     const tenant = await Tenant.findById(user.tenantId).select('subdomain');
 
-    console.log('🏢 TENANT:', tenant);
+    // console.log('🏢 TENANT:', tenant);
 
     return res.json({
       success: true,

@@ -2364,7 +2364,7 @@ res.json({ payrollRun: response });
 
 
     // res.json({ payrollRun: run });
-    console.log(run)
+    // console.log(run)
   } catch (err) {
     console.error('[Payroll] getPayrollRunById error:', err);
     res.status(500).json({ message: 'Failed to get payroll run details' });

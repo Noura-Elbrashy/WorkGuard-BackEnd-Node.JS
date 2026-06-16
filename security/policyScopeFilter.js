@@ -174,8 +174,8 @@ const Department = require('../models/Department');
 const User       = require('../models/User');
 
 module.exports = async function buildPolicyScopeFilter(admin) {
-  console.log('ADMIN TYPE:',     admin.adminScope?.type);
-  console.log('ADMIN BRANCHES:', admin.adminScope?.branches);
+  // console.log('ADMIN TYPE:',     admin.adminScope?.type);
+  // console.log('ADMIN BRANCHES:', admin.adminScope?.branches);
 
   if (admin.adminScope?.type === 'GLOBAL') return {};
 
@@ -209,7 +209,7 @@ module.exports = async function buildPolicyScopeFilter(admin) {
     ],
   };
 
-  console.log('FILTER:', JSON.stringify(filter, null, 2));
+  // console.log('FILTER:', JSON.stringify(filter, null, 2));
   return filter;
 };
 

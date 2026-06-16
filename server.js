@@ -155,7 +155,6 @@ const attendanceRoutes = require("./routes/attendanceRoutes");
 const authRoutes = require("./routes/authRoutes");
 const adminRoutes = require("./routes/adminRoutes");
 const branchRoutes = require("./routes/branchRoutes");
-const reportRoutes = require("./routes/reportRoutes");
 const leaveRoutes = require('./routes/leave.routes');
 const testAgendaRoutes = require('./routes/testAgenda');
 const holidayRoutes = require('./routes/holiday');
@@ -301,7 +300,6 @@ app.use("/api/attendance", attendanceRoutes);
 
 app.use("/api/admin", adminRoutes);
 app.use("/api/branches", branchRoutes);
-app.use("/api/report", reportRoutes);
 app.use('/api/leaves', leaveRoutes);
 app.use('/api/test', testAgendaRoutes);
 app.use('/api/holidays', holidayRoutes);
@@ -375,7 +373,7 @@ mongoose.connect(process.env.MONGO_URI)
     // await startAgenda();
     await startCron();
 
-    console.log("Agenda started");
+    console.log("Cron started");
 
     server = app.listen(PORT, () => {
       console.log(`🚀 Server running on port ${PORT}`);

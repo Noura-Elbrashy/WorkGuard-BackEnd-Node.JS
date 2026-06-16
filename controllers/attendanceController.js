@@ -7417,7 +7417,7 @@ exports.checkIn = async (req, res) => {
   try {
     const { lat, lng, accuracy = 0, branchId, deviceInfo, biometricVerified } = req.body;
 
-    console.log(`[CheckIn] Attempt - User: ${userId}, Branch: ${branchId}, Time: ${now}`);
+    // console.log(`[CheckIn] Attempt - User: ${userId}, Branch: ${branchId}, Time: ${now}`);
 
     if (!userId)
       return res.status(401).json({ message: 'User not registered' });
@@ -7469,7 +7469,7 @@ exports.checkIn = async (req, res) => {
     const shiftTZ = user.workTimezone || branch.timezone || req.tenant?.timezone || 'UTC';
     const { summaryDate, queryStart } = getDayBoundaries(now, shiftTZ);
 
-    console.log(`[CheckIn] tz(branch): ${tz} | shiftTZ: ${shiftTZ} | queryStart: ${queryStart.toISOString()} | Now Local: ${now.toLocaleString('en-US', { timeZone: shiftTZ })}`);
+    // console.log(`[CheckIn] tz(branch): ${tz} | shiftTZ: ${shiftTZ} | queryStart: ${queryStart.toISOString()} | Now Local: ${now.toLocaleString('en-US', { timeZone: shiftTZ })}`);
 
     // ─────────────────────────────
     // Location validation
@@ -7537,7 +7537,8 @@ exports.checkIn = async (req, res) => {
 
       if (now > workEnd) isLateCheckIn = true;
 
-      console.log(`[CheckIn] Shift: ${workStart.toISOString()} → ${workEnd.toISOString()} | Now: ${now.toISOString()} | isLateCheckIn: ${isLateCheckIn}`);
+      // console.log(`[CheckIn] Shift: ${workStart.toISOString()} → ${workEnd.toISOString()} | Now: ${now.toISOString()} | isLateCheckIn: ${isLateCheckIn}`);
+
     }
 
     // ─────────────────────────────
@@ -7701,7 +7702,7 @@ if (lastEmployment?.status !== 'active')
     const shiftTZ = user.workTimezone || branch.timezone || req.tenant?.timezone || 'UTC';
     // const { summaryDate } = getDayBoundaries(new Date(), shiftTZ);
 
-    console.log(`[CheckOut] shiftTZ: ${shiftTZ} | tz(branch): ${tz}`);
+    // console.log(`[CheckOut] shiftTZ: ${shiftTZ} | tz(branch): ${tz}`);
 
     if (accuracy > 300) {
       Log.create({ tenantId: req.tenantId, userId, action: 'checkOut', ip, lat, lng, accuracy, branchId, status: 'failed', reason: 'Location accuracy too low' }).catch(() => {});
@@ -7789,7 +7790,7 @@ if (lastEmployment?.status !== 'active')
         );
         if (crossesMidnight) workEnd.setUTCDate(workEnd.getUTCDate() + 1);
 
-        console.log(`[CheckOut] EarlyLeave Shift: ${workStart.toISOString()} → ${workEnd.toISOString()} | Now: ${now.toISOString()}`);
+        // console.log(`[CheckOut] EarlyLeave Shift: ${workStart.toISOString()} → ${workEnd.toISOString()} | Now: ${now.toISOString()}`);
 
         if (now > workStart && now < workEnd) {
           earlyLeaveMinutes = Math.floor((workEnd - now) / 60000);

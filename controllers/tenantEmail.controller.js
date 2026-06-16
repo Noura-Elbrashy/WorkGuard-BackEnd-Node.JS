@@ -66,7 +66,7 @@ exports.testEmailSettings = async (req, res) => {
       html:    `<h3>Test Successful</h3><p>Your email settings are configured correctly.</p>`,
     });
 
-    console.log('TEST EMAIL SENT to', user);
+    // console.log('TEST EMAIL SENT to', user);
     res.json({ message: 'Test email sent successfully' });
 
   } catch (err) {

@@ -1005,8 +1005,8 @@ const formatted = await Promise.all(
     };
   })
 );
-    console.log('REQ.TENANT:', req.tenant);
-console.log('REQ.TENANT TIMEZONE:', req.tenantTimezone);
+//     console.log('REQ.TENANT:', req.tenant);
+// console.log('REQ.TENANT TIMEZONE:', req.tenantTimezone);
     res.json({
      // data: policies,
        data: formatted,
@@ -1025,8 +1025,8 @@ console.log('REQ.TENANT TIMEZONE:', req.tenantTimezone);
    ============================================================ */
 exports.createPolicy = async (req, res) => {
   try {
-    console.log('RAW effectiveFrom:', JSON.stringify(req.body.effectiveFrom));
-    console.log('RAW effectiveTo:',   JSON.stringify(req.body.effectiveTo));
+    // console.log('RAW effectiveFrom:', JSON.stringify(req.body.effectiveFrom));
+    // console.log('RAW effectiveTo:',   JSON.stringify(req.body.effectiveTo));
 
     const payload = { ...req.body };
 

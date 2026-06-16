@@ -1391,7 +1391,7 @@ exports.loginUser = async (req, res) => {
 
 
    if (process.env.NODE_ENV !== 'production') {
-  console.log('Login attempt for email:', email);
+  // console.log('Login attempt for email:', email);
 }
 
     // const user = await User.findOne({ email });
@@ -1414,7 +1414,7 @@ exports.loginUser = async (req, res) => {
 // }).select('+password');
 
     if (!user) {
-      console.log('User not found for email:', email);
+      // console.log('User not found for email:', email);
       return res.status(400).json({ success: false, message: 'Email or password is incorrect' });
     }
 
@@ -1432,7 +1432,7 @@ exports.loginUser = async (req, res) => {
 
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
-      console.log('Password mismatch for user:', email);
+      // console.log('Password mismatch for user:', email);
       return res.status(400).json({ success: false, message: 'Email or password is incorrect' });
     }
 
@@ -1449,7 +1449,7 @@ exports.loginUser = async (req, res) => {
     );
 
 
-    console.log('Login successful for user:', email);
+    // console.log('Login successful for user:', email);
     res.json({
       success: true,
       message: 'Login successful',
@@ -1517,13 +1517,13 @@ const activationUrl = buildFrontendUrl(
       isActive: false,
     });
 
-    console.log('Complete Activation URL:', activationUrl);
+    // console.log('Complete Activation URL:', activationUrl);
 
     try {
       // ✅ بنبعت بإيميل الشركة — tenantId آخر parameter
       await sendAlert(email, 'Activate Your Account in WorkGuard', activationEmailHtml(name, activationUrl), true, req.tenantId);
 
-      console.log(`Activation email sent to ${email}`);
+      // console.log(`Activation email sent to ${email}`);
       res.status(201).json({
         message: 'User registered successfully. Activation email sent.',
         user:    { _id: user._id, name: user.name, email: user.email, role: user.role, branches: user.branches },
@@ -1570,12 +1570,12 @@ const activationUrl = buildFrontendUrl(
 );
 
 
-    console.log('Complete Activation URL:', activationUrl);
+    // console.log('Complete Activation URL:', activationUrl);
 
     // ✅ بنبعت بإيميل الشركة — tenantId آخر parameter
     await sendAlert(user.email, 'Reactivate Your Account in WorkGuard', activationEmailHtml(user.name, activationUrl), true, req.tenantId);
 
-    console.log(`Resend activation email sent to ${user.email}`);
+    // console.log(`Resend activation email sent to ${user.email}`);
     res.json({ message: 'New activation email sent successfully' });
 
   } catch (err) {
@@ -1623,14 +1623,14 @@ const resetUrl = buildFrontendUrl(
   `/reset-password/${resetToken}`
 );
 
-    console.log('Complete Reset URL:', resetUrl);
+    // console.log('Complete Reset URL:', resetUrl);
 
     // ✅ بنبعت بإيميل الشركة — user.tenantId موجود على الـ user object
     await sendAlert(user.email, 'Password Reset - WorkGuard', resetPasswordEmailHtml(user.name, resetUrl), true, user.tenantId);
 
     await Log.create({ userId: user._id,
       tenantId: req.tenantId, action: 'forgotPassword', status: 'success', ip: req.ip });
-    console.log(`Password reset email sent to ${user.email}`);
+    // console.log(`Password reset email sent to ${user.email}`);
     res.json({ message: 'Password reset email sent' });
 
   } catch (err) {
@@ -1648,7 +1648,7 @@ exports.verifyResetToken = async (req, res) => {
   try {
     const { token }   = req.params;
     const hashedToken = crypto.createHash('sha256').update(token).digest('hex');
-    console.log('Verifying token:', { plainToken: token, hashedToken });
+    // console.log('Verifying token:', { plainToken: token, hashedToken });
 
    const user = await User.findOne({
   resetPasswordToken: hashedToken,
@@ -1657,11 +1657,11 @@ exports.verifyResetToken = async (req, res) => {
 });
 
     if (!user) {
-      console.log('No user found for hashed token:', hashedToken);
+      // console.log('No user found for hashed token:', hashedToken);
       return res.status(400).json({ message: 'Invalid or expired reset token' });
     }
 
-    console.log('Token verified successfully for user:', user.email);
+    // console.log('Token verified successfully for user:', user.email);
     res.json({ message: 'Token is valid', user: { name: user.name, email: user.email } });
 
   } catch (err) {
@@ -1691,7 +1691,7 @@ exports.resetPassword = async (req, res) => {
       return res.status(400).json({ message: 'Password must be at least 8 characters' });
 
     const hashedToken = crypto.createHash('sha256').update(token).digest('hex');
-    console.log('Resetting password with token:', { plainToken: token, hashedToken });
+    // console.log('Resetting password with token:', { plainToken: token, hashedToken });
 
     const user = await User.findOne({
   resetPasswordToken: hashedToken,
@@ -1700,7 +1700,7 @@ exports.resetPassword = async (req, res) => {
 });
 
     if (!user) {
-      console.log('No user found for hashed token:', hashedToken);
+      // console.log('No user found for hashed token:', hashedToken);
 
       await Log.create({ userId: null, 
         tenantId: req.tenantId,
@@ -1716,9 +1716,9 @@ exports.resetPassword = async (req, res) => {
     user.resetPasswordExpires = undefined;
     await user.save();
 
-    console.log('Password reset successfully for user:', user.email, {
-      isActive: user.isActive, passwordSet: user.passwordSet, hasPassword: !!user.password,
-    });
+    // console.log('Password reset successfully for user:', user.email, {
+    //   isActive: user.isActive, passwordSet: user.passwordSet, hasPassword: !!user.password,
+    // });
 
     await Log.create({ userId: user._id,tenantId: req.tenantId, action: 'resetPassword', status: 'success', ip: req.ip });
     res.json({ message: 'Password reset successfully' });

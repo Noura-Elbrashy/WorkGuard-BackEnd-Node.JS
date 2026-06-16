@@ -53,7 +53,7 @@ module.exports = async (req, res, next) => {
       
     const host = req.headers.host; 
 
-    console.log("HOST:", host);
+    // console.log("HOST:", host);
 
     // 🔥 شيل البورت
     const hostname = host.split(':')[0]; 
@@ -61,8 +61,8 @@ module.exports = async (req, res, next) => {
 
     const parts = hostname.split('.');
 
-    console.log("HOSTNAME:", hostname);
-    console.log("PARTS:", parts);
+    // console.log("HOSTNAME:", hostname);
+    // console.log("PARTS:", parts);
 
     // لو مفيش subdomain
     if (parts.length < 2) {
@@ -71,7 +71,7 @@ module.exports = async (req, res, next) => {
 
     const subdomain = parts[0];
 
-    console.log("SUBDOMAIN:", subdomain);
+    // console.log("SUBDOMAIN:", subdomain);
 
     // ignore localhost itself
     if (subdomain === 'localhost') {
@@ -80,7 +80,7 @@ module.exports = async (req, res, next) => {
 
     const tenant = await Tenant.findOne({ subdomain });
 
-    console.log("TENANT FOUND:", tenant);
+    // console.log("TENANT FOUND:", tenant);
 
     if (!tenant) {
       return res.status(404).json({ message: 'Company not found' });
