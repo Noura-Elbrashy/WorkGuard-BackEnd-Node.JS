@@ -8668,19 +8668,38 @@ let sessionEnded = false;
 
       branchDoc = branch; // ✅ نحفظه بره
 
-      const docs = await Attendance.create(
-        [{
-          tenantId: req.tenantId,
-          user: userId,
-          branch: branchId,
-          checkInTime: inTime,
-          checkOutTime: outTime,
-          invalidated,
-          notes,
-          createdByAdmin: true
-        }],
-        { session }
-      );
+      // const docs = await Attendance.create(
+      //   [{
+      //     tenantId: req.tenantId,
+      //     user: userId,
+      //     branch: branchId,
+      //     checkInTime: inTime,
+      //     checkOutTime: outTime,
+      //     invalidated,
+      //     notes,
+      //     createdByAdmin: true
+      //   }],
+      //   { session }
+      // );
+const attendanceData = {
+  tenantId: req.tenantId,
+  user: userId,
+  branch: branchId,
+  checkInTime: inTime,
+  invalidated,
+  notes,
+  createdByAdmin: true
+};
+
+// ضيف checkOutTime فقط إذا كان موجود
+if (outTime) {
+  attendanceData.checkOutTime = outTime;
+}
+
+const docs = await Attendance.create(
+  [attendanceData],
+  { session }
+);
 
       createdAttendance = docs[0];
     });
@@ -8731,6 +8750,7 @@ sessionEnded = true;
      if (!sessionEnded) await session.endSession();
   }
 };
+
 
 /* ============================================================
    GET ADMIN DEVICES

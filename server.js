@@ -173,7 +173,7 @@ const companyReportRoutes = require('./routes/companyReportRoutes');
 
 const tenantEmailRoutes = require('./routes/tenantEmail.routes')
 
-
+const docs =require('./routes/docs')
 
 // Platform routes
 const platformAuthRoutes = require('./routes/Platform/platformAuth.routes');
@@ -215,6 +215,8 @@ app.use(
 
 const allowedOrigins = [
   "http://localhost:5173",
+  "http://localhost:5174",
+   "https://workguard-docs.vercel.app",
   "https://deluxe-crumble-cab6eb.netlify.app"
 ];
 
@@ -223,10 +225,15 @@ app.use(cors({
     if (!origin) return callback(null, true);
 
     // ✅ يسمح بأي subdomain من localhost
+    // if (
+    //   origin.endsWith(".localhost:5173") ||
+    //   allowedOrigins.includes(origin)
+    // ) 
     if (
-      origin.endsWith(".localhost:5173") ||
-      allowedOrigins.includes(origin)
-    ) {
+  origin.includes("localhost") ||
+  allowedOrigins.includes(origin)
+)
+{
       return callback(null, true);
     }
 
@@ -289,6 +296,11 @@ app.use('/platform/plans',   subscriptionPlan);
 
 // Public routes
 app.use("/api/auth", authRoutes);
+
+app.use(
+  '/api/docs',docs
+);
+
 // Protected routes
 
 app.use('/api', protect,tenantGuard,tenantContext);
@@ -319,6 +331,8 @@ app.use('/api/bonus-policies', bonusPolicyRoutes);
 app.use('/api/reports', companyReportRoutes);
 // app.use('/api/settings-email', tenantEmailRoutes);
 app.use('/api/tenant-email', tenantEmailRoutes);
+
+
 
 app.use('/api/system-admin', systemAdmin);
 

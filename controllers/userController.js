@@ -4193,12 +4193,40 @@ exports.updateUser = async (req, res) => {
       requiredWorkingDays, workingDaysNames, workingHoursPerDay,
       workStartTime, workEndTime,
       allowRemoteAbsence, allowedTransitMinutes,
-      requireBiometrics, isNightShift,
+      requireBiometrics, isNightShift,  adminScope
+
+      
+      
+      // currentEmploymentStatus,
+      // employmentEndReason,
     } = req.body;
 
     // ✅ timezone validation
     if (workTimezone && !isValidTimezone(workTimezone))
       return res.status(400).json({ message: 'Invalid workTimezone' });
+
+
+
+    //role validation
+    if (role === 'admin') {
+  if (!adminScope?.type) {
+    return res.status(400).json({ message: 'adminScope type required' });
+  }
+
+  if (!['GLOBAL', 'BRANCH'].includes(adminScope.type)) {
+    return res.status(400).json({ message: 'Invalid adminScope type' });
+  }
+
+  if (
+    adminScope.type === 'BRANCH' &&
+    (!adminScope.branches || adminScope.branches.length === 0)
+  ) {
+    return res.status(400).json({
+      message: 'Branches required for branch admin'
+    });
+  }
+}
+
 
     const updateData = {};
 
@@ -4207,83 +4235,83 @@ exports.updateUser = async (req, res) => {
 // Employment Status Handling
 // ======================================================
 
-if (
-  currentEmploymentStatus &&
-  [
-    'active',
-    'resigned',
-    'terminated',
-    'suspended'
-  ].includes(currentEmploymentStatus)
-) {
+// if (
+//   currentEmploymentStatus &&
+//   [
+//     'active',
+//     'resigned',
+//     'terminated',
+//     'suspended'
+//   ].includes(currentEmploymentStatus)
+// ) {
 
-  const currentUser =
-    await User.findOne({
-      _id: id,
-      tenantId: req.tenantId,
-    });
+//   const currentUser =
+//     await User.findOne({
+//       _id: id,
+//       tenantId: req.tenantId,
+//     });
 
-  const oldStatus =
-    currentUser.currentEmploymentStatus;
+//   const oldStatus =
+//     currentUser.currentEmploymentStatus;
 
-  // status changed
-  if (oldStatus !== currentEmploymentStatus) {
+//   // status changed
+//   if (oldStatus !== currentEmploymentStatus) {
 
-    updateData.currentEmploymentStatus =
-      currentEmploymentStatus;
+//     updateData.currentEmploymentStatus =
+//       currentEmploymentStatus;
 
-    const history =
-      currentUser.employmentHistory || [];
+//     const history =
+//       currentUser.employmentHistory || [];
 
-    // close old active period
-   const activeRecord =
-  history.find(
-    h =>
-      h.status === oldStatus &&
-      h.endDate === null
-  );
+//     // close old active period
+//    const activeRecord =
+//   history.find(
+//     h =>
+//       h.status === oldStatus &&
+//       h.endDate === null
+//   );
 
-    if (activeRecord) {
-      activeRecord.endDate = new Date();
-    }
+//     if (activeRecord) {
+//       activeRecord.endDate = new Date();
+//     }
 
-    // push new status record
-    history.push({
-      startDate: new Date(),
-      endDate: null,
-      status: currentEmploymentStatus,
-      reason:
-        employmentEndReason || '',
-    });
+//     // push new status record
+//     history.push({
+//       startDate: new Date(),
+//       endDate: null,
+//       status: currentEmploymentStatus,
+//       reason:
+//         employmentEndReason || '',
+//     });
 
-    updateData.employmentHistory =
-      history;
+//     updateData.employmentHistory =
+//       history;
 
-    // resigned / terminated
-    if (
-      ['terminated', 'resigned']
-        .includes(currentEmploymentStatus)
-    ) {
+//     // resigned / terminated
+//     if (
+//       ['terminated', 'resigned']
+//         .includes(currentEmploymentStatus)
+//     ) {
 
-      updateData.employmentEndedAt =
-        new Date();
+//       updateData.employmentEndedAt =
+//         new Date();
 
-      updateData.employmentEndReason =
-        employmentEndReason || '';
-    }
+//       updateData.employmentEndReason =
+//         employmentEndReason || '';
+//     }
 
-    // re-activated
-    if (currentEmploymentStatus === 'active') {
+//     // re-activated
+//     if (currentEmploymentStatus === 'active') {
 
-      updateData.employmentEndedAt =
-        null;
-updateData.employmentEndReason =
-  null;
-      updateData.rehireDate =
-        new Date();
-    }
-  }
-}
+//       updateData.employmentEndedAt =
+//         null;
+// updateData.employmentEndReason =
+//   null;
+//       updateData.rehireDate =
+//         new Date();
+//     }
+//   }
+// }
 
 
     if (name) updateData.name = name;
@@ -4329,6 +4357,23 @@ updateData.employmentEndReason =
 
     if (password)
       updateData.password = await bcrypt.hash(password, 10);
+
+if (role === 'staff') {
+  updateData.adminScope = {
+    type: null,
+    branches: []
+  };
+}
+
+if (role === 'admin' && adminScope) {
+  updateData.adminScope = {
+    type: adminScope.type,
+    branches:
+      adminScope.type === 'BRANCH'
+        ? adminScope.branches || []
+        : []
+  };
+}
 
     const user = await User.findOneAndUpdate(
       { _id: id, tenantId: req.tenantId },
@@ -4856,6 +4901,7 @@ exports.getProfile = async (req, res) => {
     })
       .select('-password')
       .populate('branches' ,'name timezone location radius allowedIPs')
+      .populate('departments', 'name')
       .populate('adminScope.branches', 'name timezone')
   .populate({
   path: 'employmentHistory.changedBy',
@@ -4903,6 +4949,9 @@ else if (user.branches?.[0]?.timezone) {
       _id:                user._id,
       name:               user.name,
       email:              user.email,
+      phone: user.phone,
+      address: user.address,
+      departments: user.departments,
       role:               user.role,
       adminScope:         user.adminScope,
       isActive:           user.isActive,

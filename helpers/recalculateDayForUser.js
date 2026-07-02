@@ -8086,7 +8086,11 @@ module.exports = async function recalculateDayForUser(userId, tenantId, inputDat
   if (!userId || !tenantId || !inputDate)
     throw new Error('recalculateDayForUser: userId, tenantId and date are required');
 
-
+console.log("🔥 RECALC STARTED", {
+  userId,
+  tenantId,
+  inputDate
+});
   
   const now          = new Date();
   const tenantFilter = { tenantId };
@@ -8143,9 +8147,18 @@ const calcTZ = shiftTZ;
   if (locked) throw new Error('Payroll approved for this period. Recalculation is locked.');
 
   // ── 6. Future day ──────────────────────────────────────────
-  const todayUTC = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  if (dayStart > todayUTC) return { skipped: true, reason: 'future_day' };
+  // const todayUTC = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  
+  // if (dayStart > todayUTC) return { skipped: true, reason: 'future_day' };
+const { summaryDate: todayInShiftTZ } =
+  getDayBoundaries(now, shiftTZ);
 
+if (dayStart > todayInShiftTZ) {
+  return {
+    skipped: true,
+    reason: 'future_day'
+  };
+}
   // ── 7. Leave + existing summary ───────────────────────────
 
   // const leaveTZ = leave.metadata?.timezoneSnapshot || effectiveTZ;
@@ -9019,7 +9032,10 @@ name: attendancePolicy.name || null,
     // (للـ API response فقط،
     //  مش 
     // للـ DB)
-
+console.log("🔥 ABOUT TO RETURN", {
+  decisionType,
+  finalDayStatus
+});
  // return calculatedData;
   return {
     ...calculatedData,

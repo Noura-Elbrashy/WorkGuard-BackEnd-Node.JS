@@ -87,6 +87,7 @@ const protectAdminActions = require('../middleware/protectAdminActions');
 
 const adminScopeMiddleware = require("../middleware/adminScope.middleware")
 const canCreateUser =require('../middleware/createUserPermission.middleware')
+const superAdminOnly = require('../middleware/superAdminOnly.middleware');
 const enforceScopedAccess =require('../middleware/enforceScopedAccess')
 
 
@@ -265,7 +266,7 @@ router.put('/:id', protect, adminOnly,
 
 
 router.delete('/:id', protect, adminOnly,
-  protectAdminActions, adminScopeMiddleware,
+  protectAdminActions, adminScopeMiddleware,superAdminOnly,
   // enforceScopedAccess,
   deleteUser);
 

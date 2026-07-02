@@ -983,7 +983,7 @@
 
 
 //------------------------new model 
-
+//device controller
 const mongoose       = require('mongoose');
 const { v4: uuidv4 } = require('uuid');
 const User           = require('../models/User');

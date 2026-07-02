@@ -1,3 +1,4 @@
+//tanentEmail.controller
 const TenantSettings = require('../models/TenantSettings');
 
 exports.setEmailSettings = async (req, res) => {

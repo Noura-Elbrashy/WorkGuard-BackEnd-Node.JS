@@ -35,7 +35,7 @@
 // };
 
 
-
+//helpers/location.js
 const getDistance = (from, to) => {
   const R = 6371e3; // Earth's radius in meters
   const φ1 = (from.lat * Math.PI) / 180;

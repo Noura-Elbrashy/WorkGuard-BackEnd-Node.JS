@@ -120,10 +120,16 @@ function attDayDetails(userId, date, tenantId = '') {
   return `att:day:${tenantId}:${userId}:${date}`;
 }
 
+
+function docsSSO(token) {
+  return `docs:sso:${token}`;
+}
+
 module.exports = {
   attSummary,
   attSummaryPattern,
   attByUser,
   attByUserPattern,
   attDayDetails,
+  docsSSO
 };

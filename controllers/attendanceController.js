@@ -7415,7 +7415,9 @@ exports.checkIn = async (req, res) => {
   let notifyUser_missingCheckout = false;
 
   try {
-    const { lat, lng, accuracy = 0, branchId, deviceInfo, biometricVerified } = req.body;
+    const { lat, lng, accuracy = 0, branchId, deviceInfo, biometricVerified ,force = false,} = req.body;
+// force=true means the user confirmed invalidating a previous open attendance
+
 
     // console.log(`[CheckIn] Attempt - User: ${userId}, Branch: ${branchId}, Time: ${now}`);
 
@@ -7553,25 +7555,77 @@ exports.checkIn = async (req, res) => {
         checkInTime:  { $gte: searchFrom },
         checkOutTime: { $exists: false },
         invalidated:  { $ne: true },
-      }).session(session);
+      }).populate('branch', 'name').session(session);
 
-      if (openAttendance && String(openAttendance.branch) === String(branchId)) {
-        const err = new Error('Already checked in');
-        err.isDuplicateOpen = true;
-        throw err;
-      }
+      if (openAttendance && !openAttendance.branch) {
+  const err = new Error('Referenced branch no longer exists');
+  err.status = 500;
+  throw err;
+}
 
-      if (openAttendance && String(openAttendance.branch) !== String(branchId)) {
-        openAttendance.invalidated   = true;
-        openAttendance.invalidatedAt = now;
-        openAttendance.invalidatedBy = 'system';
-        await openAttendance.save({ session });
-        notifyUser_missingCheckout = true;
-      }
+   if (
+  openAttendance &&
+  openAttendance.branch._id.equals(branchId)
+) {
+  const err = new Error('Already checked in');
+  err.isDuplicateOpen = true;
+  throw err;
+}
+
+      if (
+  openAttendance &&
+  !openAttendance.branch._id.equals(branchId)
+) {
+
+if (!force) {
+  const err = new Error('OPEN_ATTENDANCE_EXISTS');
+  err.status = 409;
+  err.requiresConfirmation = true;
+  err.previousBranch = {
+    id: openAttendance.branch._id,
+    name: openAttendance.branch.name,
+  };
+
+  throw err;
+}
+
+  openAttendance.invalidated = true;
+  openAttendance.invalidatedAt = now;
+  openAttendance.invalidatedBy = 'system';
+
+  await openAttendance.save({ session });
+
+  notifyUser_missingCheckout = true;
+}
+
+      // if (openAttendance && String(openAttendance.branch) !== String(branchId)) {
+      //   openAttendance.invalidated   = true;
+      //   openAttendance.invalidatedAt = now;
+      //   openAttendance.invalidatedBy = 'system';
+      //   await openAttendance.save({ session });
+      //   notifyUser_missingCheckout = true;
+      // }
+
+
+      const lastCompletedAttendance = await Attendance.findOne({
+  tenantId: req.tenantId,
+  user: userId,
+  invalidated: { $ne: true },
+  checkOutTime: { $exists: true },
+  checkInTime: {
+    $gte: queryStart,
+    $lt: now
+  }
+})
+.sort({ checkOutTime: -1 })
+.session(session);
+
+const isFirstCheckIn = !lastCompletedAttendance;
+
 
       // ✅ lateMinutes بتوقيت الشيفت
       let lateMinutes = 0;
-      if (!isLateCheckIn && user.workStartTime && user.workEndTime) {
+      if ( isFirstCheckIn && !isLateCheckIn && user.workStartTime && user.workEndTime) {
         const [startHour, startMin] = user.workStartTime.split(':').map(Number);
 
         const workStart = new Date(queryStart.getTime() + (startHour * 60 + startMin) * 60 * 1000);
@@ -7641,6 +7695,14 @@ exports.checkIn = async (req, res) => {
 
   } catch (err) {
     console.error('Error in check-in:', err);
+    if (err?.requiresConfirmation) {
+  return res.status(409).json({
+    code: 'OPEN_ATTENDANCE_EXISTS',
+    requiresConfirmation: true,
+    previousBranch: err.previousBranch,
+    message: `You are currently checked in at "${err.previousBranch.name}". Continuing will invalidate that attendance. Do you want to continue?`,
+  });
+}
     if (err?.isDuplicateOpen)
       return res.status(409).json({ message: err.message });
     return res.status(err.status || 500).json({ message: err.message || 'Check-in failed' });
@@ -8060,6 +8122,11 @@ if (startDate || endDate) {
 
 /* ============================================================
    GET CURRENT ATTENDANCE BY BRANCH
+
+   // Current attendance view:
+// show only open, non-invalid attendance records
+// from the last 48 hours to support overnight shifts
+// and avoid stale records.
 ============================================================ */
 exports.getCurrentAttendanceByBranch = async (req, res) => {
   try {
@@ -8073,47 +8140,71 @@ exports.getCurrentAttendanceByBranch = async (req, res) => {
     let { page = 1, limit = 10 } = req.query;
     page = Number(page); limit = Number(limit);
     const skip       = (page - 1) * limit;
-    // const startOfDay = new Date(); startOfDay.setHours(0, 0, 0, 0);
-    // const endOfDay   = new Date(); endOfDay.setHours(23, 59, 59, 999);
-const branchDoc  = await Branch.findOne({ _id: branchId, tenantId: req.tenantId })
-  .select('timezone').lean();
-const tz  = resolveTimezone(branchDoc, req.tenant);
-//const tz = req.tenantTimezone;
+   
+// const branchDoc  = await Branch.findOne({ _id: branchId, tenantId: req.tenantId })
+//   .select('timezone').lean();
+// const tz  = resolveTimezone(branchDoc, req.tenant);
+const searchFrom = new Date(
+  Date.now() - 48 * 60 * 60 * 1000 // آخر 48 ساعة
+);
 
+const query = {
+  tenantId: req.tenantId,
+  branch: branchId,
+
+  checkInTime: {
+    $gte: searchFrom
+  },
+
+  checkOutTime: { $exists: false },
+
+  $or: [
+    { invalidated: { $exists: false } },
+    { invalidated: false }
+  ],
+};
 // const startOfDay = normalizeDay(new Date(), tz);
 // const endOfDay   = new Date(startOfDay);
 // endOfDay.setUTCHours(23, 59, 59, 999);
 // const nextDayStart = new Date(startOfDay);
 // nextDayStart.setUTCDate(nextDayStart.getUTCDate() + 1);
 
-const { summaryDate, queryStart, queryEnd } = getDayBoundaries(new Date(), tz);
+// const { summaryDate, queryStart, queryEnd } = getDayBoundaries(new Date(), tz);
 
-    const query = {
-      tenantId: req.tenantId, branch: branchId,
-     // checkInTime: { $gte: startOfDay, $lte: endOfDay },
-     checkInTime: {
-  $gte: queryStart,
-  $lt: queryEnd
-}
-,
-  //       checkInTime: {
-  //   $gte: startOfDay,
-  //   $lt: nextDayStart
-  // },
+//     const query = {
+//       tenantId: req.tenantId, branch: branchId,
+//      // checkInTime: { $gte: startOfDay, $lte: endOfDay },
+// //      checkInTime: {
+// //   $gte: queryStart,
+// //   $lt: queryEnd
+// // }
+// // ,
+//   //       checkInTime: {
+//   //   $gte: startOfDay,
+//   //   $lt: nextDayStart
+//   // },
 
-      checkOutTime: { $exists: false },
-      $or: [{ invalidated: { $exists: false } }, { invalidated: false }],
-    };
+//       checkOutTime: { $exists: false },
+//       $or: [{ invalidated: { $exists: false } }, { invalidated: false }],
+//     };
 
     const [records, total] = await Promise.all([
       Attendance.find(query).populate({ path: 'user', select: 'name email departments', populate: { path: 'departments', select: 'name' } }).sort({ checkInTime: 1 }).skip(skip).limit(limit).lean(),
       Attendance.countDocuments(query),
     ]);
 
-    return res.json({ branchId,
-     //  date: startOfDay.toISOString().slice(0, 10), 
-       date: summaryDate.toISOString().slice(0, 10),
-       page, limit, total, pages: Math.ceil(total / limit), data: records });
+    // return res.json({ branchId,
+    //    date: summaryDate.toISOString().slice(0, 10),
+    //    page, limit, total, pages: Math.ceil(total / limit), data: records });
+       return res.json({
+  branchId,
+  page,
+  limit,
+  total,
+  pages: Math.ceil(total / limit),
+  data: records
+});
+
   } catch (error) {
     console.error('Error in getCurrentAttendanceByBranch:', error);
     return res.status(500).json({ message: 'Failed to fetch current attendance' });
@@ -8277,14 +8368,29 @@ targetDate = _localDateStr(
         { $group: { _id: null, totalLate: { $sum: { $ifNull: ['$lateMinutes', 0] } }, totalEarly: { $sum: { $ifNull: ['$earlyLeaveMinutes', 0] } }, totalTransit: { $sum: { $ifNull: ['$transitDeductionMinutes', 0] } } } },
       ]);
       const stats   = agg[0] || {};
-      const userDoc = await User.findOne({ _id: targetUserId, tenantId: req.tenantId });
-      if (userDoc) {
-        userDoc.stats = userDoc.stats || {};
-        userDoc.stats.totalLateMinutes             = stats.totalLate    || 0;
-        userDoc.stats.totalEarlyLeaves             = stats.totalEarly   || 0;
-        userDoc.stats.totalTransitDeductionMinutes = stats.totalTransit || 0;
-        await userDoc.save();
-      }
+
+      // const userDoc = await User.findOne({ _id: targetUserId, tenantId: req.tenantId });
+      // if (userDoc) {
+      //   userDoc.stats = userDoc.stats || {};
+      //   userDoc.stats.totalLateMinutes             = stats.totalLate    || 0;
+      //   userDoc.stats.totalEarlyLeaves             = stats.totalEarly   || 0;
+      //   userDoc.stats.totalTransitDeductionMinutes = stats.totalTransit || 0;
+      //   await userDoc.save();
+      // }
+
+      await User.updateOne(
+  {
+    _id: targetUserId,
+    tenantId: req.tenantId
+  },
+  {
+    $set: {
+      'stats.totalLateMinutes': stats.totalLate || 0,
+      'stats.totalEarlyLeaves': stats.totalEarly || 0,
+      'stats.totalTransitDeductionMinutes': stats.totalTransit || 0
+    }
+  }
+);
     }
 
     if (targetUserId) await _invalidateUserCache(targetUserId, targetDate, req.tenantId);

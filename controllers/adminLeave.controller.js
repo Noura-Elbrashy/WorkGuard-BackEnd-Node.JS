@@ -1581,7 +1581,7 @@ user	user.workTimezone
 role	tenant.timezone
 global	tenant.timezone
 An employee who works in more than one branch is not affected by any branch policies.*/
-
+//adminleave.controller
 const mongoose               = require('mongoose');
 const User                   = require('../models/User');
 const Branch = require('../models/Branch');
