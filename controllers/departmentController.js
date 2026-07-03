@@ -679,7 +679,7 @@ exports.getDepartments = async (req, res) => {
 
     // ✅ tenantId أول حاجة دايماً
     const filter = { tenantId: req.tenantId };
-
+const tenantObjectId = new mongoose.Types.ObjectId(req.tenantId);
     if (req.user.adminScope?.type === 'BRANCH')
       filter.branches = { $in: req.user.adminScope.branches };
 
@@ -699,7 +699,7 @@ exports.getDepartments = async (req, res) => {
     return res.status(403).json({ message: 'Branch outside your scope' });
 
   filter.branches = {
-    $in: [mongoose.Types.ObjectId.createFromHexString(branchId)]
+    $in: [new mongoose.Types.ObjectId(branchId)]
   };
 }
 
@@ -716,29 +716,61 @@ exports.getDepartments = async (req, res) => {
 
     const deptIds = departments.map(d => d._id);
 
+    if (!deptIds.length) {
+  return res.json({
+    departments: [],
+    pagination: {
+      page: pageNum,
+      limit: limitNum,
+      total,
+      pages: Math.ceil(total / limitNum),
+    },
+  });
+}
+
     // ✅ tenantId في الـ User.aggregate
+// const userCounts = await User.aggregate([
+//   {
+//     $match: {
+//       tenantId: req.tenantId,
+//       departments: { $in: deptIds },
+//       currentEmploymentStatus: 'active',
+//     },
+//   },
+//   { $unwind: '$departments' },
+//   {
+//     $match: {
+//       departments: { $in: deptIds }
+//     }
+//   },
+//   {
+//     $group: {
+//       _id: '$departments',
+//       count: { $sum: 1 }
+//     }
+//   }
+// ]);
 const userCounts = await User.aggregate([
   {
     $match: {
-      tenantId: req.tenantId,
-      departments: { $in: deptIds },
+      tenantId: tenantObjectId,
+      // tenantId: mongoose.Types.ObjectId.createFromHexString(req.tenantId),
       currentEmploymentStatus: 'active',
     },
   },
   { $unwind: '$departments' },
   {
     $match: {
-      departments: { $in: deptIds }
-    }
+      departments: { $in: deptIds },
+    },
   },
   {
     $group: {
       _id: '$departments',
-      count: { $sum: 1 }
-    }
-  }
+      count: { $sum: 1 },
+    },
+  },
 ]);
-
     const countMap = Object.fromEntries(userCounts.map(u => [String(u._id), u.count]));
 
     const result = departments.map(d => ({

@@ -3843,11 +3843,23 @@ const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
    ============================================================ */
 exports.getAllUsers = async (req, res) => {
   try {
-    let { page = 1, limit = 10, name, branch, status, department } = req.query;
-    page  = parseInt(page);
-    limit = parseInt(limit);
-    const skip = (page - 1) * limit;
+    
+    // let { page = 1, limit = 10, name, branch, status, department } = req.query;
+    // page  = parseInt(page);
+    // limit = parseInt(limit);
+    // const skip = (page - 1) * limit;
+let {
+  page = 1,
+  limit = 10,
+  name,
+  branch,
+  status,
+  department,
+  autoCorrectPage,
+} = req.query;
 
+page = Math.max(1, parseInt(page) || 1);
+limit = Math.max(1, parseInt(limit) || 10);
     // ✅ scopeFilter أول — tenantId آخر عشان مايتـoverwriteش أبداً
     const query         = { ...req.scopeFilter, tenantId: req.tenantId };
     const andConditions = [];
@@ -3873,18 +3885,49 @@ exports.getAllUsers = async (req, res) => {
     }
     if (andConditions.length) query.$and = andConditions;
 
-    const [users, totalUsers] = await Promise.all([
-      User.find(query)
-        .select('-password')
-        .populate('branches', 'name timezone')
-        .populate('departments', 'name')
-        .sort({ createdAt: -1 })
-        .skip(skip).limit(limit)
-        .lean(),
-      User.countDocuments(query),
-    ]);
+    // const [users, totalUsers] = await Promise.all([
+    //   User.find(query)
+    //     .select('-password')
+    //     .populate('branches', 'name timezone')
+    //     .populate('departments', 'name')
+    //     .sort({ createdAt: -1 })
+    //     .skip(skip).limit(limit)
+    //     .lean(),
+    //   User.countDocuments(query),
+    // ]);
 
-    res.json({ totalUsers, totalPages: Math.ceil(totalUsers / limit), currentPage: page, users });
+    const totalUsers = await User.countDocuments(query);
+
+const totalPages = Math.max(1, Math.ceil(totalUsers / limit));
+
+const shouldAutoCorrect = autoCorrectPage === 'true';
+
+const currentPage = shouldAutoCorrect
+  ? Math.min(page, totalPages)
+  : page;
+// const currentPage =
+//   autoCorrectPage === 'true'
+//     ? Math.min(page, totalPages)
+//     : page;
+
+const skip = (currentPage - 1) * limit;
+
+const users = await User.find(query)
+  .select('-password')
+  .populate('branches', 'name timezone')
+  .populate('departments', 'name')
+  .sort({ createdAt: -1 })
+  .skip(skip)
+  .limit(limit)
+  .lean();
+
+  res.json({
+  totalUsers,
+  totalPages,
+  currentPage,
+  users,
+});
+    // res.json({ totalUsers, totalPages: Math.ceil(totalUsers / limit), currentPage: page, users });
 
   } catch (err) {
     console.error('getAllUsers error:', err);
@@ -3933,7 +3976,7 @@ exports.getUserById = async (req, res) => {
    ============================================================ */
 exports.searchUsers = async (req, res) => {
   try {
-    const { q = '', branch } = req.query;
+    const { q = '', branch,department  } = req.query;
     const safe = escapeRegex(q.trim());
 
     // ✅ scopeFilter أول — tenantId آخر دايماً
@@ -3950,11 +3993,20 @@ exports.searchUsers = async (req, res) => {
     if (branch) query.branches = branch;
 
     const users = await User.find(query)
-      .select('_id name email branches workTimezone')
+      .select('_id name email branches departments  workTimezone')
       .limit(20)
       .lean();
 
-    res.json({ data: users });
+   const data = users.map(({ departments, ...user }) => ({
+  ...user,
+  isAssignedToDepartment: department
+    ? departments.some(d => String(d) === String(department))
+    : false,
+}));
+
+
+res.json({ data });
+    // res.json({ data: users });
 
   } catch (err) {
     console.error('searchUsers error:', err);
