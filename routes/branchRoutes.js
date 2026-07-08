@@ -35,6 +35,10 @@ const {
 
 const { protect, adminOnly } = require("../middleware/auth");
 const superAdminOnly = require("../middleware/superAdminOnly.middleware");
+const { checkBranchLimit } = require('../middleware/Platform/subscriptionLimits');
+
+
+
 
 /* =========================
    READ
@@ -57,7 +61,7 @@ router.get("/user/:userId", protect, adminOnly, getUserBranches);
    WRITE (SUPER ADMIN)
 ========================= */
 
-router.post("/", protect, adminOnly, superAdminOnly, createBranch);
+router.post("/", protect, adminOnly, superAdminOnly, checkBranchLimit,  createBranch);
 router.put("/:id", protect, adminOnly, superAdminOnly, updateBranch);
 router.delete("/:id", protect, adminOnly, superAdminOnly, deleteBranch);
 

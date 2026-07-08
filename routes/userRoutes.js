@@ -90,6 +90,7 @@ const canCreateUser =require('../middleware/createUserPermission.middleware')
 const superAdminOnly = require('../middleware/superAdminOnly.middleware');
 const enforceScopedAccess =require('../middleware/enforceScopedAccess')
 
+const { checkEmployeeLimit, checkAdminLimit } = require('../middleware/Platform/subscriptionLimits');
 
 
 /* =====================
@@ -132,74 +133,7 @@ router.get('/lookup',protect,adminOnly,adminScopeMiddleware,searchUsers);
 ===================== */
 
 router.get('/', protect, adminOnly,adminScopeMiddleware, getAllUsers);
-router.post('/', protect, adminOnly,adminScopeMiddleware,canCreateUser, addUser);
-
-// /* =====================
-//    Device routes (specific before /:id)
-// ===================== */
-// // ✅ approve device
-// router.patch(
-//   '/:userId/devices/:deviceId/approve',
-//   protect,
-//   adminOnly,
-//    adminScopeMiddleware,
-//   //  enforceScopedAccess,
-//   approveUserDevice
-// );
-
-// // 📱 get all devices for user
-// router.get(
-//   '/:userId/devices',
-//   protect,
-//   adminOnly,
-//   adminScopeMiddleware,
-//   // enforceScopedAccess,
-//   getUserDevices
-// );
-
-
-
-// // ❌ remove device
-// router.delete(
-//   '/:userId/devices/:deviceId',
-//   protect,
-//   adminOnly,
-//   adminScopeMiddleware,
-//   // enforceScopedAccess,
-//   removeUserDevice
-// );
-
-// // 🔄 enable / disable device
-// // router.patch(
-// //   '/:userId/devices/:deviceId',
-// //   protect,
-// //   adminOnly,
-// //   toggleUserDeviceStatus
-// // );
-// router.put(
-//   '/:userId/devices/:deviceId',
-//   protect,
-//   adminOnly,
-//   adminScopeMiddleware,
-//   // enforceScopedAccess,
-//   toggleUserDeviceStatus
-// );
-
-/* =====================
-   Feedback
-===================== */
-// router.post('/:id/feedback', protect, adminOnly,adminScopeMiddleware,
-//   // enforceScopedAccess,
-//  addFeedback);
-// router.get('/:userId/feedback', protect,
-//   //  enforceScopedAccess,
-//   getUserFeedbacks);
-// router.put('/:userId/feedback/:feedbackId', protect, adminOnly,adminScopeMiddleware,
-//   //  enforceScopedAccess,
-//   updateFeedback);
-// router.delete('/:userId/feedback/:feedbackId', protect, adminOnly,adminScopeMiddleware, 
-//   // enforceScopedAccess,
-//   deleteFeedback);
+router.post('/', protect, adminOnly,adminScopeMiddleware,canCreateUser,checkEmployeeLimit, checkAdminLimit, addUser);
 
 /* =====================
    Reports
@@ -208,24 +142,6 @@ router.get('/:userId/reports/monthly', protect, adminOnly,adminScopeMiddleware,
   // enforceScopedAccess,
    getMonthlyReport);
 // ?year=2024&month=8
-
-
-/* =====================
-   Devices
-===================== */
-
-
-
-
-
-// router.put('/approve-device', protect, adminOnly, approveDevice);
-
-// router.put('/disable-device', protect, adminOnly, disableDevice);
-// router.delete('/reject-device', protect, adminOnly, rejectDevice);
-
-// router.post('/reject-device', protect, adminOnly, rejectDevice);
-
-
 
 
 

@@ -9,7 +9,7 @@ const {
   updatePlan,
   togglePlan,
   deletePlan,
-} = require('../../controllers/Platform/subscriptionplan.controller');
+} = require('../../controllers/Platform/subscriptionPlan.controller');
 
 const {
   protectPlatform,

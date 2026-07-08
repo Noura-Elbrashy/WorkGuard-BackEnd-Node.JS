@@ -28,6 +28,43 @@ function validatePlan({ name, slug, price, durationDays }) {
   return errors;
 }
 
+
+/* ─────────────────────────────────────────────
+   Overage Validation & Normalization
+───────────────────────────────────────────── */
+
+const OVERAGE_RESOURCES = ['employees', 'branches', 'admins'];
+
+function normalizeOverages(overages, errors) {
+  if (!overages || typeof overages !== 'object') return undefined;
+
+  const normalized = {};
+
+  for (const resource of OVERAGE_RESOURCES) {
+    const item = overages[resource];
+    if (!item) continue;
+
+    const enabled = !!item.enabled;
+
+    const unitPrice = Number(item.unitPrice);
+
+    if (enabled && (isNaN(unitPrice) || unitPrice < 0)) {
+      errors.push(
+        `overages.${resource}.unitPrice must be a non-negative number`
+      );
+      continue;
+    }
+
+    normalized[resource] = {
+      enabled,
+      unitPrice: isNaN(unitPrice) ? 0 : unitPrice,
+      policyOverride:
+        item.policyOverride ?? null,
+    };
+  }
+
+  return normalized;
+}
 /* ============================================================
    LIST — public (tenants can see active plans)
    GET /platform/plans
@@ -101,10 +138,20 @@ exports.getPlan = async (req, res) => {
 ============================================================ */
 exports.createPlan = async (req, res) => {
   try {
-    const {
-      name, slug, description, price, currency,
-      durationDays, isTrial, limits, features, sortOrder,
-    } = req.body;
+  const {
+  name,
+  slug,
+  description,
+  price,
+  currency,
+  durationDays,
+  isTrial,
+  limits,
+  features,
+  overagePolicy,
+  overages,
+  sortOrder,
+} = req.body;
 
     if (req.platformUser.role !== 'owner_admin') {
   return res.status(403).json({ message: 'Only owner admin allowed' });
@@ -113,6 +160,8 @@ exports.createPlan = async (req, res) => {
 
     const errors = validatePlan({ name, slug, price, durationDays });
 
+const normalizedOverages =
+  normalizeOverages(overages, errors);
 
     if (errors.length)
       return res.status(400).json({ message: 'Validation failed', errors });
@@ -134,6 +183,11 @@ exports.createPlan = async (req, res) => {
       isTrial:     !!isTrial,
       limits:      limits    || undefined,
       features:    features  || undefined,
+      overagePolicy:
+    overagePolicy || 'hardLimit',
+
+overages:
+    normalizedOverages || undefined,
       sortOrder:   sortOrder ?? 0,
       createdBy:   req.platformUser._id,
     });
@@ -170,15 +224,27 @@ exports.updatePlan = async (req, res) => {
     if (!plan)
       return res.status(404).json({ message: 'Plan not found' });
 
-    const {
-      name, description, price, currency,
-      durationDays, isTrial, isActive,
-      limits, features, sortOrder,
-    } = req.body;
+const {
+    name,
+    description,
+    price,
+    currency,
+    durationDays,
+    isTrial,
+    isActive,
+
+    limits,
+    features,
+
+    overagePolicy,
+    overages,
+
+    sortOrder,
+} = req.body;
 
     //منع تعديل plan وهو مستخدم
 const inUse = await TenantSubscription.exists({
-  plan: plan.slug,
+  planSlug: plan.slug,
   status: 'active'
 });
 
@@ -219,6 +285,31 @@ if (limits) {
          ...(plan.features?.toObject?.() || {}), 
          ...features };
     }
+
+
+    if (overagePolicy !== undefined) {
+  plan.overagePolicy = overagePolicy;
+}
+
+if (overages) {
+
+  const errors = [];
+
+  const normalizedOverages =
+    normalizeOverages(overages, errors);
+
+  if (errors.length) {
+    return res.status(400).json({
+      message: 'Validation failed',
+      errors,
+    });
+  }
+
+  plan.overages = {
+    ...(plan.overages?.toObject?.() || {}),
+    ...normalizedOverages,
+  };
+}
 
     plan.updatedBy = req.platformUser._id;
     await plan.save();
@@ -266,7 +357,7 @@ if (!plan)
 
 if (plan.isActive) {
   const inUse = await TenantSubscription.exists({
-    plan: plan.slug,
+    planSlug: plan.slug,
     status: 'active'
   });
 
@@ -326,7 +417,7 @@ exports.deletePlan = async (req, res) => {
       return res.status(404).json({ message: 'Plan not found' });
 
     const inUse = await TenantSubscription.exists({
-  plan: plan.slug,
+  planSlug: plan.slug,
   status: 'active'
 });
 

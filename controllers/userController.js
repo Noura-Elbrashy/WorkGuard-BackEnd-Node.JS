@@ -3815,6 +3815,13 @@ const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
 const UserLeaveYear          = require('../models/UserLeaveYear');
 const Tenant = require('../models/Tenant');
 
+const SubscriptionService = require('../services/subscription/SubscriptionService');
+const {
+  buildSubscriptionWarning,
+} = require('../helpers/subscriptionWarning.helper');
+
+const SubscriptionChargeService = require('../services/subscription/SubscriptionChargeService');
+
 
 const { sendAlert }                                       = require('../config/nodemailer');
 const calcPayrollForUser                                  = require('../helpers/calcPayrollForUser');
@@ -4021,7 +4028,12 @@ exports.lookupUsers = exports.searchUsers;
    ADD USER
    ============================================================ */
 exports.addUser = async (req, res) => {
+  const session = await mongoose.startSession();
+
   try {
+        session.startTransaction();
+
+
     const {
       name, email, role, branches, adminScope ,departments, phone, address, salary,
       requiredWorkingDays, workingDaysNames, workingHoursPerDay,
@@ -4031,20 +4043,75 @@ exports.addUser = async (req, res) => {
     } = req.body;
 
       //✅ validation
-     if (workTimezone && !isValidTimezone(workTimezone))
+     if (workTimezone && !isValidTimezone(workTimezone)){await session.abortTransaction();
   return res.status(400).json({ message: 'Invalid workTimezone' });
-
+     }
 
     const existingUser = await User.findOne({
       email:    email.toLowerCase().trim(),
       tenantId: req.tenantId,
-    }).lean();
+    }).session(session).lean();
 
-    if (existingUser)
+    if (existingUser){
+      await session.abortTransaction();
       return res.status(400).json({ success: false, message: 'Email already in use within this company' });
+    }
 
+/* ==========================================
+   Validate Subscription Limits
+========================================== */
 
+const decisions = {};
 
+const employeeDecision =
+  await SubscriptionService.validateResourceLimit(
+    req.tenantId,
+    'employees',
+    session
+  );
+
+if (!employeeDecision.allowed) {
+
+  await session.abortTransaction();
+
+  return res.status(403).json({
+    success: false,
+    message: employeeDecision.message,
+    code: employeeDecision.reason,
+  });
+
+}
+
+if (employeeDecision.overage) {
+  decisions.employees = employeeDecision;
+}
+
+if (role === 'admin') {
+
+  const adminDecision =
+    await SubscriptionService.validateResourceLimit(
+      req.tenantId,
+      'admins',
+      session
+    );
+
+  if (!adminDecision.allowed) {
+
+    await session.abortTransaction();
+
+    return res.status(403).json({
+      success: false,
+      message: adminDecision.message,
+      code: adminDecision.reason,
+    });
+
+  }
+
+  if (adminDecision.overage) {
+    decisions.admins = adminDecision;
+  }
+
+}
 
 
     const activationToken = jwt.sign({ email }, process.env.JWT_SECRET, { expiresIn: '1d' });
@@ -4081,11 +4148,13 @@ if (role === 'admin') {
 
   // ✅ validation
   if (!adminScope?.type) {
+    await session.abortTransaction();
     return res.status(400).json({ message: 'adminScope type required' });
   }
 
   if (!['GLOBAL', 'BRANCH'].includes(adminScope.type)) {
-  return res.status(400).json({ message: 'Invalid adminScope type' });
+    await session.abortTransaction();
+    return res.status(400).json({ message: 'Invalid adminScope type' });
 }
 
 
@@ -4093,17 +4162,19 @@ if (role === 'admin') {
     adminScope.type === 'BRANCH' &&
     (!adminScope.branches || adminScope.branches.length === 0)
   ) {
+    await session.abortTransaction();
     return res.status(400).json({ message: 'Branches required for branch admin' });
   }
 if (adminScope.type === 'BRANCH') {
-  const validBranches = await Branch.countDocuments({
-    _id: { $in: adminScope.branches },
-    tenantId: req.tenantId
-  });
+ const validBranches = await Branch.countDocuments({
+  _id: { $in: adminScope.branches },
+  tenantId: req.tenantId
+}).session(session);
 
  
 
   if (validBranches !== adminScope.branches.length) {
+    await session.abortTransaction();
     return res.status(400).json({ message: 'Invalid branches' });
   }
 }
@@ -4121,7 +4192,98 @@ if (adminScope.type === 'BRANCH') {
 }
 
 
-    await user.save();
+
+    /* ==========================================
+   Require Overage Confirmation
+========================================== */
+
+// if (req.subscriptionOverage) {
+
+//   const warnings = Object.values(
+//     req.subscriptionOverage
+//   ).map(buildSubscriptionWarning);
+
+//   if (req.body.confirmOverage !== true) {
+// await session.abortTransaction();
+//     return res.status(409).json({
+
+//       success: false,
+
+//       requiresConfirmation: true,
+
+//       warnings,
+
+//     });
+
+//   }
+if (Object.keys(decisions).length > 0) {
+
+  const warnings =
+    Object.values(decisions).map(buildSubscriptionWarning);
+
+  if (req.body.confirmOverage !== true) {
+
+    await session.abortTransaction();
+
+    return res.status(409).json({
+
+      success: false,
+
+      requiresConfirmation: true,
+
+      warnings,
+
+    });
+
+  }
+
+
+}
+
+await user.save({
+  session,
+});
+/* ==========================================
+   Create Pending Subscription Charges
+========================================== */
+let subscription = null;
+if (Object.keys(decisions).length > 0) {
+
+   subscription =
+    await SubscriptionService.getCurrentSubscription(
+      req.tenantId,
+       session
+    );
+
+  for (const [resource, decision] of Object.entries(decisions)) {
+
+    await SubscriptionChargeService.createOverageCharge({
+
+      tenantId: req.tenantId,
+
+      subscriptionId: subscription._id,
+
+      resource,
+
+      unitPrice: decision.unitPrice,
+
+      quantity: decision.extraUnits || 1,
+
+      currency: decision.currency,
+
+      eventKey:
+`${resource}:create:${user.employmentHistory[0]._id.toString()}`,
+
+      metadata: {
+        userId: user._id,
+        userName: user.name,
+      },
+session,
+    });
+
+  }
+
+}
 
     const year          = now.getFullYear();
     const tenantTz = req.tenantTimezone;
@@ -4131,7 +4293,7 @@ let tz = tenantTz;
 const isSingleBranch = user.branches?.length === 1;
 
 if (isSingleBranch) {
-  const branch = await Branch.findById(user.branches[0]).select('timezone').lean();
+  const branch = await Branch.findById(user.branches[0]).select('timezone').session(session).lean();
   tz = resolveTimezone(branch, req.tenant);
 }
 
@@ -4153,7 +4315,7 @@ const branchId =
     });
 
 
-    const tenant = await Tenant.findById(req.tenantId);
+    const tenant = await Tenant.findById(req.tenantId).session(session);
 
 const activationUrl = buildFrontendUrl(
   tenant,
@@ -4162,17 +4324,16 @@ const activationUrl = buildFrontendUrl(
 
   //  const tz = req.tenantTimezone;
 
-await Promise.all([
-  UserLeaveYear.create({
+await UserLeaveYear.create(
+  [{
     tenantId: req.tenantId,
     user: user._id,
     year,
     annual: { total: leaveSettings.annualDays, usedPaid: 0 },
     sick: { total: leaveSettings.sickDays, usedPaid: 0 },
     unpaid: { absentDays: 0, unpaidLeaveDays: 0 },
-    // effectiveFrom: new Date(year, 0, 1),
 
-effectiveFrom: normalizeDay(new Date(year, 0, 1), tz),
+    effectiveFrom: normalizeDay(new Date(year, 0, 1), tz),
 
     policySnapshot: {
       scope: leaveSettings._scope,
@@ -4186,34 +4347,73 @@ effectiveFrom: normalizeDay(new Date(year, 0, 1), tz),
       source: 'UserCreation',
     },
     generatedFrom: 'system',
-  }),
+  }],
+  { session }
+);
 
-  sendAlert(
+  await Log.create(
+  [{
+    tenantId: req.tenantId,
+    userId: req.user._id,
+    action: 'createUser',
+    status: 'success',
+    reason: `Created employee ${name}`,
+    metadata: {
+      targetUserId: user._id,
+      email,
+    },
+  }],
+  { session }
+);
+
+      // const subscriptionWarnings = req.subscriptionOverage
+      // ? Object.values(req.subscriptionOverage)
+      // : [];
+// const subscriptionWarnings =
+//   req.subscriptionOverage
+//     ? Object.values(req.subscriptionOverage).map(
+//         buildSubscriptionWarning
+//       )
+//     : [];
+await session.commitTransaction();
+let emailSent = true;
+try {
+
+  await sendAlert(
     email,
     'Activate Your WorkGuard Account',
     `Hello ${name},\n\nPlease activate your account:\n${activationUrl}\n\nValid for 24 hours.`
-  )
-]);
+  );
 
-    Log.create({
-      tenantId: req.tenantId,
-      userId:   req.user._id,
-      action:   'createUser',
-      status:   'success',
-      reason:   `Created employee ${name}`,
-      metadata: { targetUserId: user._id, email },
-    }).catch(() => {});
+} catch (err) {
+emailSent = false;
+  console.error('Activation email failed:', err);
 
-    res.status(201).json({
+}
+  return  res.status(201).json({
       success: true,
-      message: 'Employee created successfully and activation email sent',
+      message: emailSent
+    ? 'Employee created successfully and activation email sent.'
+    : 'Employee created successfully. Activation email could not be sent.',
       data:    user,
+      //  ...(subscriptionWarnings.length ? { subscriptionWarnings } : {}),
     });
 
   } catch (err) {
     console.error('addUser error:', err);
-    res.status(500).json({ success: false, message: 'Failed to create employee' });
-  }
+    if(session.inTransaction()){
+
+      await session.abortTransaction();
+
+   }
+   
+   return res.status(500).json({ success: false, message: 'Failed to create employee' });
+  }finally{
+
+if (session) {
+  await session.endSession();
+}
+}
 };
 
 
@@ -4222,22 +4422,34 @@ effectiveFrom: normalizeDay(new Date(year, 0, 1), tz),
    ============================================================ */
 
 exports.updateUser = async (req, res) => {
+    const session = await mongoose.startSession();
+
   try {
+     session.startTransaction();
+
     const { id } = req.params;
 
-    if (!isValidId(id))
+    if (!isValidId(id)){
+        await session.abortTransaction();
+
       return res.status(400).json({ message: 'Invalid id' });
+    }
 
     const existingUser = await User.findOne({
       _id: id,
       tenantId: req.tenantId
-    }).select('branches').lean();
+    }).session(session).select('branches role email').lean();
 
-    if (!existingUser)
+    if (!existingUser){
+        await session.abortTransaction();
+
       return res.status(404).json({ message: 'User not found' });
+    }
 
-    if (!(await scopeGuard.canAccessUser(req.user, existingUser._id)))
-      return res.status(403).json({ message: 'Cannot modify user outside your scope' });
+    if (!(await scopeGuard.canAccessUser(req.user, existingUser._id))){
+        await session.abortTransaction();
+
+      return res.status(403).json({ message: 'Cannot modify user outside your scope' });}
 
     const {
       name, email, branches, workTimezone, role, password,
@@ -4253,19 +4465,68 @@ exports.updateUser = async (req, res) => {
       // employmentEndReason,
     } = req.body;
 
+
+    // ✅ فحص حد الأدمن — فقط لو دي ترقية فعلية (staff → admin)
+    // مش لو المستخدم أدمن بالفعل (تحديث بيانات أدمن موجود مالوش تأثير على العدد)
+    // let adminUpgradeWarning = null;
+    let adminDecision = null;
+    if (role === 'admin' && existingUser.role !== 'admin') {
+       adminDecision =
+  await SubscriptionService.validateResourceLimit(
+    req.tenantId,
+    'admins'
+  );
+
+      if (!adminDecision.allowed) {
+          await session.abortTransaction();
+
+        return res.status(403).json({
+          success: false,
+          message: adminDecision.message || 'You have reached your plan\'s admin limit.',
+          code: adminDecision.reason,
+        });
+      }
+      if (adminDecision.overage) {
+
+  if (req.body.confirmOverage !== true) {
+  await session.abortTransaction();
+
+    return res.status(409).json({
+
+      success: false,
+
+      requiresConfirmation: true,
+
+      warning: buildSubscriptionWarning(
+        adminDecision
+      ),
+
+    });
+
+  }
+
+}
+    }
+
     // ✅ timezone validation
-    if (workTimezone && !isValidTimezone(workTimezone))
-      return res.status(400).json({ message: 'Invalid workTimezone' });
+    if (workTimezone && !isValidTimezone(workTimezone)){
+        await session.abortTransaction();
+
+      return res.status(400).json({ message: 'Invalid workTimezone' });}
 
 
 
     //role validation
     if (role === 'admin') {
   if (!adminScope?.type) {
+      await session.abortTransaction();
+
     return res.status(400).json({ message: 'adminScope type required' });
   }
 
   if (!['GLOBAL', 'BRANCH'].includes(adminScope.type)) {
+      await session.abortTransaction();
+
     return res.status(400).json({ message: 'Invalid adminScope type' });
   }
 
@@ -4273,101 +4534,61 @@ exports.updateUser = async (req, res) => {
     adminScope.type === 'BRANCH' &&
     (!adminScope.branches || adminScope.branches.length === 0)
   ) {
+     await session.abortTransaction();
+
     return res.status(400).json({
-      message: 'Branches required for branch admin'
+        message: 'Branches required for branch admin'
     });
+}
+
+if (adminScope.type === 'BRANCH') {
+
+    const validBranches = await Branch.countDocuments({
+        _id: { $in: adminScope.branches },
+        tenantId: req.tenantId,
+    }).session(session);
+
+    if (validBranches !== adminScope.branches.length) {
+
+        await session.abortTransaction();
+
+        return res.status(400).json({
+            message: 'Invalid branches'
+        });
+
+    }
+
+    
   }
 }
 
+if (email && email !== existingUser.email) {
 
+  const emailExists = await User.findOne({
+    tenantId: req.tenantId,
+    email: email.toLowerCase().trim(),
+    _id: { $ne: id },
+  })
+    .session(session)
+    .lean();
+
+  if (emailExists) {
+
+    await session.abortTransaction();
+
+    return res.status(400).json({
+      message: 'Email already in use within this company',
+    });
+
+  }
+
+}
     const updateData = {};
 
 
-    // ======================================================
-// Employment Status Handling
-// ======================================================
-
-// if (
-//   currentEmploymentStatus &&
-//   [
-//     'active',
-//     'resigned',
-//     'terminated',
-//     'suspended'
-//   ].includes(currentEmploymentStatus)
-// ) {
-
-//   const currentUser =
-//     await User.findOne({
-//       _id: id,
-//       tenantId: req.tenantId,
-//     });
-
-//   const oldStatus =
-//     currentUser.currentEmploymentStatus;
-
-//   // status changed
-//   if (oldStatus !== currentEmploymentStatus) {
-
-//     updateData.currentEmploymentStatus =
-//       currentEmploymentStatus;
-
-//     const history =
-//       currentUser.employmentHistory || [];
-
-//     // close old active period
-//    const activeRecord =
-//   history.find(
-//     h =>
-//       h.status === oldStatus &&
-//       h.endDate === null
-//   );
-
-//     if (activeRecord) {
-//       activeRecord.endDate = new Date();
-//     }
-
-//     // push new status record
-//     history.push({
-//       startDate: new Date(),
-//       endDate: null,
-//       status: currentEmploymentStatus,
-//       reason:
-//         employmentEndReason || '',
-//     });
-
-//     updateData.employmentHistory =
-//       history;
-
-//     // resigned / terminated
-//     if (
-//       ['terminated', 'resigned']
-//         .includes(currentEmploymentStatus)
-//     ) {
-
-//       updateData.employmentEndedAt =
-//         new Date();
-
-//       updateData.employmentEndReason =
-//         employmentEndReason || '';
-//     }
-
-//     // re-activated
-//     if (currentEmploymentStatus === 'active') {
-
-//       updateData.employmentEndedAt =
-//         null;
-// updateData.employmentEndReason =
-//   null;
-//       updateData.rehireDate =
-//         new Date();
-//     }
-//   }
-// }
-
-
     if (name) updateData.name = name;
-    if (email) updateData.email = email;
+    if (email)
+    updateData.email = email.toLowerCase().trim();
     if (role) updateData.role = role;
     if (Array.isArray(branches)) updateData.branches = branches;
     if (Array.isArray(departments)) updateData.departments = departments;
@@ -4430,121 +4651,176 @@ if (role === 'admin' && adminScope) {
     const user = await User.findOneAndUpdate(
       { _id: id, tenantId: req.tenantId },
       updateData,
-      { new: true, runValidators: true }
+      { new: true, runValidators: true,session }
     )
       .select('-password')
       .populate('branches')
       .lean();
 
-    if (!user)
-      return res.status(404).json({ message: 'User not found' });
+    if (!user){
+        await session.abortTransaction();
 
+      return res.status(404).json({ message: 'User not found' });}
+
+
+    /* ==========================================
+   Create Pending Subscription Charge
+========================================== */
+
+if (adminDecision?.overage) {
+
+  const subscription =
+    await SubscriptionService.getCurrentSubscription(
+      req.tenantId,
+      session
+    );
+
+  await SubscriptionChargeService.createOverageCharge({
+
+    tenantId: req.tenantId,
+
+    subscriptionId: subscription._id,
+
+    resource: 'admins',
+
+    unitPrice: adminDecision.unitPrice,
+
+    quantity: adminDecision.extraUnits || 1,
+
+    currency: adminDecision.currency,
+eventKey:
+`admin:upgrade:${user._id}`,
+//     eventKey:
+// `admin:upgrade:${user._id}:${Date.now()}`,
+
+    metadata: {
+      userId: user._id,
+      userName: user.name,
+    },
+session,
+  });
+
+}
     // ✅ log
-    Log.create({
+    await Log.create(
+[
+{
       tenantId: req.tenantId,
       userId: req.user._id,
       action: 'updateUser',
       status: 'success',
       reason: 'Updated employee',
       metadata: { targetUserId: id, fields: Object.keys(updateData) },
-    }).catch(() => {});
+    }],{
+    session,
+});
 
-    // // 🚀 Recalculation (SAFE)
-    // setImmediate(async () => {
-    //   try {
-    //     const tz = user.workTimezone || req.tenantTimezone || 'UTC';
-
-    //     const today = normalizeDay(new Date(), tz);
-
-    //     const startRaw = new Date();
-    //     startRaw.setUTCMonth(startRaw.getUTCMonth() - 2);
-
-    //     const start = normalizeDay(startRaw, tz);
-
-    //     const days = [];
-
-    //     for (let d = new Date(start); d <= today;) {
-    //       const day = normalizeDay(d, tz);
-    //       days.push(day);
-    //       d.setUTCDate(d.getUTCDate() + 1);
-    //     }
-
-    //     // 🔒 skip locked payroll days
-    //     const lockChecks = await Promise.all(
-    //       days.map(day => isPayrollLocked(user._id, day, req.tenantId))
-    //     );
-
-    //     const unlockedDays = days.filter((_, i) => !lockChecks[i]);
-
-    //     // ⚡ batching
-    //     const CONCURRENCY = 10;
-
-    //     for (let i = 0; i < unlockedDays.length; i += CONCURRENCY) {
-    //       await Promise.all(
-    //         unlockedDays.slice(i, i + CONCURRENCY).map(day =>
-    //           recalculateDayForUser(
-    //             user._id,
-    //             req.tenantId,
-    //             day,
-    //             null
-    //           )
-    //         )
-    //       );
-    //     }
-
-    //     console.log(`[UserRecalcDone] user=${user._id} days=${unlockedDays.length}`);
-
-    //   } catch (err) {
-    //     console.error(`[UserRecalcFailed] user=${user._id}`, err);
-    //   }
-    // });
+   
+await session.commitTransaction();
 
     return res.json({
 
       message: 'User updated successfully.',
       // message: 'User updated successfully. Safe recalculation started.',
       user,
+      //  ...(adminUpgradeWarning ? { subscriptionWarnings: [adminUpgradeWarning] } : {}),
     });
 
   } catch (err) {
+    if (session.inTransaction()) {
+        await session.abortTransaction();
+    }
+
     console.error('updateUser error:', err);
+      
+
     return res.status(500).json({ message: 'Failed to update user' });
   }
+  finally {
+
+    await session.endSession();
+
+}
 };
 
 /* ============================================================
    DELETE USER
    ============================================================ */
-exports.deleteUser = async (req, res) => {
-  try {
-    const { id } = req.params;
-    if (!isValidId(id)) return res.status(400).json({ message: 'Invalid id' });
+exports.deleteUser = async (req, res) => {const session = await mongoose.startSession();
 
-    const existingUser = await User.findOne({ _id: id, tenantId: req.tenantId })
-      .select('_id name email').lean();
+  try {
+        session.startTransaction();
+    const { id } = req.params;
+    if (!isValidId(id)) {
+
+    await session.abortTransaction();
+
+    return res.status(400).json({
+        message: 'Invalid id',
+    });
+
+}
+
+    const existingUser = await User.findOne({
+    _id: id,
+    tenantId: req.tenantId,
+})
+.session(session)
+.select('_id name email')
+.lean();
 
     if (!existingUser) return res.status(404).json({ message: 'User not found' });
 
-    if (!(await scopeGuard.canAccessUser(req.user, existingUser._id)))
+    if (!(await scopeGuard.canAccessUser(req.user, existingUser._id))){
+      await session.abortTransaction();
       return res.status(403).json({ message: 'Cannot delete user outside your scope' });
+    }
 
-    await User.deleteOne({ _id: id, tenantId: req.tenantId });
+    await User.deleteOne(
+    {
+        _id: id,
+        tenantId: req.tenantId,
+    },
+    {
+        session,
+    }
+);
 
-    Log.create({
+    await Log.create(
+[
+{
       tenantId: req.tenantId,
       userId:   req.user._id,
       action:   'deleteUser',
       status:   'success',
       reason:   `Deleted employee ${existingUser.name}`,
       metadata: { targetUserId: id, email: existingUser.email },
-    }).catch(() => {});
+    }
+],
+{
+    session,
+});
+await session.commitTransaction();
 
     res.json({ message: 'User deleted' });
 
   } catch (err) {
+
+    if (session.inTransaction()) {
+        await session.abortTransaction();
+    }
+
     console.error('deleteUser error:', err);
-    res.status(500).json({ message: 'Failed to delete user' });
-  }
+
+    return res.status(500).json({
+        message: 'Failed to delete user',
+    });
+
+}finally {
+
+    await session.endSession();
+
+}
 };
 
 
@@ -4858,24 +5134,142 @@ exports.resetUserBiometrics = async (req, res) => {
    UPDATE EMPLOYMENT STATUS
    ============================================================ */
 exports.updateEmploymentStatus = async (req, res) => {
+    const session = await mongoose.startSession();
+
   try {
+  
+ session.startTransaction();
+
     const { id }             = req.params;
     const { status, reason } = req.body;
 
-    if (!isValidId(id)) return res.status(400).json({ message: 'Invalid id' });
+    if (!isValidId(id)){
+      await session.abortTransaction();
+      return res.status(400).json({ message: 'Invalid id' });
+    }
     if (!(await scopeGuard.canAccessUser(req.user, id)))
+    {
+      await session.abortTransaction();
       return res.status(403).json({ message: 'User outside your scope' });
+    }
 
     const allowedStatuses = ['active', 'resigned', 'terminated', 'suspended'];
-    if (!allowedStatuses.includes(status))
+    if (!allowedStatuses.includes(status)){
+      await session.abortTransaction();
       return res.status(400).json({ message: 'Invalid employment status' });
+    }
 
-    const user = await User.findOne({ _id: id, tenantId: req.tenantId });
-    if (!user) return res.status(404).json({ message: 'User not found' });
+    const user = await User.findOne({ _id: id, tenantId: req.tenantId }).session(session);
+    if (!user) {
+
+  await session.abortTransaction();
+
+  return res.status(404).json({
+    message: 'User not found'
+  });
+
+}
 
     const lastEmployment = user.employmentHistory?.at(-1);
-    if (lastEmployment?.status === status)
+    if (lastEmployment?.status === status){
+      await session.abortTransaction();
       return res.status(400).json({ message: `Employee is already ${status}` });
+    }
+    // ✅ إعادة تفعيل موظف (Rehire) بتزوّد عدد الموظفين النشطين فعليًا —
+    // نفس أثر إنشاء موظف جديد بالظبط، فلازم تمر بنفس فحص الحد
+    // وإلا بقت ثغرة لتخطي الليمت (استقالة وهمية ثم رجوع بدل إنشاء جديد).
+    // let rehireWarning = null;
+// req.subscriptionWarnings =
+//   req.subscriptionWarnings || [];
+  let employeeDecision = null;
+let adminDecision = null;
+
+  if (status === 'active' && lastEmployment?.status !== 'active') {
+      // const employeeDecision = await SubscriptionService.validateResourceLimit(req.tenantId, 'employees');
+      employeeDecision =
+  await SubscriptionService.validateResourceLimit(
+    req.tenantId,
+    'employees'
+  );
+      if (!employeeDecision.allowed) {
+        await session.abortTransaction();
+        return res.status(403).json({
+          success: false,
+          message: employeeDecision.message || 'You have reached your plan\'s employee limit.',
+          code: employeeDecision.reason,
+        });
+      }
+      // if (employeeDecision.overage) rehireWarning = employeeDecision;
+      
+// if (employeeDecision.overage) {
+//   req.subscriptionWarnings.push(
+//   buildSubscriptionWarning(employeeDecision)
+// );
+// }
+if (employeeDecision.overage) {
+
+  if (req.body.confirmOverage !== true) {
+await session.abortTransaction();
+    return res.status(409).json({
+
+      success: false,
+
+      requiresConfirmation: true,
+
+      warning:
+        buildSubscriptionWarning(employeeDecision),
+
+    });
+
+  }
+
+}
+      // ✅ لو الموظف ده أدمن، إعادة تفعيله بتزوّد خانة الأدمنز كمان
+      if (user.role === 'admin') {
+        // const adminDecision = await SubscriptionService.validateResourceLimit(req.tenantId, 'admins');
+        adminDecision =
+  await SubscriptionService.validateResourceLimit(
+    req.tenantId,
+    'admins'
+  );
+
+        if (!adminDecision.allowed) {
+          await session.abortTransaction();
+          return res.status(403).json({
+            success: false,
+            message: adminDecision.message || 'You have reached your plan\'s admin limit.',
+            code: adminDecision.reason,
+          });
+        } 
+        // if (adminDecision.overage) rehireWarning = rehireWarning
+        //   ? [rehireWarning, adminDecision]
+        //   : adminDecision;
+//         if (adminDecision.overage) {
+//   req.subscriptionWarnings.push(
+//   buildSubscriptionWarning(adminDecision)
+// );
+// }
+if (adminDecision.overage) {
+
+  if (req.body.confirmOverage !== true) {
+    await session.abortTransaction();
+    return res.status(409).json({
+
+      success: false,
+
+      requiresConfirmation: true,
+
+      warning:
+        buildSubscriptionWarning(adminDecision),
+
+    });
+
+  }
+
+}
+
+      }
+    }
 
     const now = new Date();
     if (
@@ -4915,23 +5309,145 @@ if (status === 'active') {
     null;
 }
     
-    await user.save();
+    await user.save({
+  session,
+});
 
-    Log.create({
+/* =======================================
+   Create Pending Charges
+======================================= */
+
+let employmentEvent = null;
+
+let subscription = null;
+
+if (
+  employeeDecision?.overage ||
+  adminDecision?.overage
+) {
+
+    employmentEvent =
+user.employmentHistory.at(-1);
+
+
+  subscription =
+    await SubscriptionService.getCurrentSubscription(
+      req.tenantId,
+       session,
+    );
+}
+
+if (employeeDecision?.overage) {
+
+
+
+  await SubscriptionChargeService.createOverageCharge({
+
+    tenantId: req.tenantId,
+
+    subscriptionId: subscription._id,
+
+    resource: 'employees',
+
+    unitPrice: employeeDecision.unitPrice,
+
+    quantity: employeeDecision.extraUnits || 1,
+
+    currency: employeeDecision.currency,
+
+
+
+eventKey:
+`employee:rehire:${employmentEvent._id.toString()}`,
+
+    metadata: {
+      userId: user._id,
+      userName: user.name,
+    },
+ session,
+
+  });
+
+}
+if (adminDecision?.overage) {
+
+  
+
+  await SubscriptionChargeService.createOverageCharge({
+
+    tenantId: req.tenantId,
+
+    subscriptionId: subscription._id,
+
+    resource: 'admins',
+
+    unitPrice: adminDecision.unitPrice,
+
+    quantity: adminDecision.extraUnits || 1,
+
+    currency: adminDecision.currency,
+
+    eventKey: `admin:rehire:${employmentEvent._id.toString()}`,
+
+    metadata: {
+      userId: user._id,
+      userName: user.name,
+    },
+ session,
+
+  });
+
+}
+    await Log.create([{
       tenantId: req.tenantId,
       userId:   req.user._id,
       action:   'updateEmploymentStatus',
       status:   'success',
       reason:   `Status changed to ${status}`,
       metadata: { targetUserId: id, newStatus: status, reason },
-    }).catch(() => {});
+    }], {
+  session,
+});
+    await session.commitTransaction();
 
-    res.json({ message: 'Employment status updated', user });
+    // res.json({ message: 'Employment status updated', user,
+    //    ...(rehireWarning ? { subscriptionWarnings: [].concat(rehireWarning) } : {}),
+    //  });
+
+return res.json({
+
+  message: 'Employment status updated',
+
+  user,
+
+//  ...(req.subscriptionWarnings.length
+//   ? {
+//       subscriptionWarnings:
+//         req.subscriptionWarnings,
+//     }
+//   : {}),
+
+});
+
+
 
   } catch (err) {
-    console.error('updateEmploymentStatus error:', err);
-    res.status(500).json({ message: 'Server error' });
+
+  if (session.inTransaction()) {
+    await session.abortTransaction();
   }
+
+  console.error('updateEmploymentStatus error:', err);
+
+  return res.status(500).json({
+    message: 'Server error',
+  });
+
+}finally {
+
+await session.endSession();
+  }
+
 };
 
 

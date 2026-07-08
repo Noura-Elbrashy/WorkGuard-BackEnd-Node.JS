@@ -149,6 +149,8 @@ const systemAdmin = require ('./routes/systemAdmin.routes');
 // const { startAgenda, stopAgenda } = require('./jobs/agenda');
 const { startCron, stopCron } = require('./jobs/cronJobs');
 
+const subscriptionStatusRoutes = require('./routes/subscriptionStatus.routes');
+
 
 const userRoutes = require("./routes/userRoutes");
 const attendanceRoutes = require("./routes/attendanceRoutes");
@@ -180,7 +182,7 @@ const platformAuthRoutes = require('./routes/Platform/platformAuth.routes');
 const platformTenant = require ('./routes/Platform/platformTenant.routes')
 const subscriptionPlan =require ('./routes/Platform/subscriptionPlan.routes')
 
-
+const subscriptionRenewalRoutes = require('./routes/Platform/subscriptionRenewal');
 
 
 
@@ -293,7 +295,7 @@ app.use('/platform/auth',    platformAuthRoutes);
 
 app.use('/platform/tenants', platformTenant);
 app.use('/platform/plans',   subscriptionPlan);
-
+app.use('/platform', subscriptionRenewalRoutes);
 // Public routes
 app.use("/api/auth", authRoutes);
 
@@ -303,8 +305,9 @@ app.use(
 
 // Protected routes
 
-app.use('/api', protect,tenantGuard,tenantContext);
+app.use('/api', protect,checkTenantActive,tenantGuard,tenantContext);
 
+app.use('/api/subscription-status', subscriptionStatusRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/feedbacks', feedbackRoutes);
 

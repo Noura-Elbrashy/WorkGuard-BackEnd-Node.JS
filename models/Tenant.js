@@ -45,6 +45,17 @@ timezone: {
       enum: ['active', 'inactive', 'suspended'],
       default: 'active',
     },
+       // ⚠️ CACHE FIELD ONLY — DO NOT USE FOR BUSINESS LOGIC
+    // هذا الحقل مخصص فقط للعرض السريع والفلترة (listTenants, getTenantStats).
+    // أي عملية Validation أو حساب Limits/Overages/Features/Price
+    // يجب أن تُقرأ دائماً من Tenant.currentSubscription (الـ Snapshot الكامل)
+    // وليس من هذا الحقل، لأنه قد لا يعكس أحدث تغييرات الخطة.
+
+     subscriptionPlan: {
+      type: String,
+      default: null,
+    },
+
 currentSubscription: {
   type: mongoose.Schema.Types.ObjectId,
   ref: 'TenantSubscription'
@@ -80,6 +91,18 @@ currentSubscription: {
     //   default: 50, // حسب الباقة
     // },
 
+    // ✅ جديد — Grace Period بعد انتهاء الاشتراك
+    // graceUntil: {
+    //   type: Date,
+    //   default: null,
+    // },
+
+    // // ✅ جديد — منع تكرار إرسال إيميلات التذكير في نفس دورة الاشتراك
+    // nextReminderSent7: { type: Boolean, default: false },
+    // nextReminderSent3: { type: Boolean, default: false },
+    // nextReminderSent1: { type: Boolean, default: false },
+
+
     // مين عمل الشركة دي في السيستم (super admin)
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
@@ -104,6 +127,8 @@ TenantSchema.index({ status: 1 });
 // TenantSchema.index({ slug: 1 });
 
 TenantSchema.index({ currentSubscription: 1 });
+TenantSchema.index({ subscriptionPlan: 1 }); // للفلترة السريعة فقط (Cache)
+
 // ── Slug auto-generate ───────────────────────────────
 // TenantSchema.pre('validate', function (next) {
 //   if (!this.slug && this.companyName) {

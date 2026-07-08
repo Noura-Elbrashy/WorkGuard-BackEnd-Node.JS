@@ -1,4 +1,6 @@
+// jobs/cronJobs.js
 const cron = require('node-cron');
+const subscriptionLifecycleJob = require('./subscriptionLifecycle.job');
 
 const closeOpenAttendancesJob         = require('./closeOpenAttendances');
 const ensureDailyAttendanceSummaryJob = require('./ensureDailyAttendanceSummary.job');
@@ -74,6 +76,21 @@ async function startCron() {
   tasks.push(
     cron.schedule('0 6 * * *', () => {
       runJob('autoGeneratePayroll', autoGeneratePayrollJob);
+    }, { timezone: 'UTC' })
+  );
+
+
+   
+ 
+  // ✅ subscriptionLifecycle: كل يوم 12:05 صبح UTC
+
+   // بيعمل 3 حاجات بالتتابع: تذكيرات 7/3/1 يوم، تحويل الاشتراكات المنتهية
+  // لـ expired + بدء Grace Period، وتعليق الشركات اللي خلصت فترة السماح بدون تجديد.
+
+  
+  tasks.push(
+    cron.schedule('5 0 * * *', () => {
+      runJob('subscriptionLifecycle', subscriptionLifecycleJob);
     }, { timezone: 'UTC' })
   );
 

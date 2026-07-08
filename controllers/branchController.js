@@ -293,17 +293,29 @@ const User = require('../models/User');
 const { buildBranchScopeQuery } = require('../security/scopeQueryBuilder');
 const authorizeScopedResource   = require('../security/authorizeScopedResource');
 
-const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
 
+const SubscriptionService = require('../services/subscription/SubscriptionService');
+const {
+  buildSubscriptionWarning,
+} = require('../helpers/subscriptionWarning.helper');
+
+const SubscriptionChargeService = require('../services/subscription/SubscriptionChargeService');
+
+const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
 
 /* ============================================================
    CREATE BRANCH
    ============================================================ */
 exports.createBranch = async (req, res) => {
+  const session = await mongoose.startSession();
+
   try {
+        session.startTransaction();
+
     const { name, location, radius, allowedIPs, transitThresholdMinutes, timezone } = req.body;
 
     if (!name) {
+      await session.abortTransaction();
   return res.status(400).json({ message: 'Branch name is required' });
 }
 
@@ -311,6 +323,8 @@ if (timezone) {
   try {
     Intl.DateTimeFormat(undefined, { timeZone: timezone });
   } catch {
+
+await session.abortTransaction();
     return res.status(400).json({ message: 'Invalid timezone' });
   }
 }
@@ -322,31 +336,158 @@ if (
   location.lat < -90 || location.lat > 90 ||
   location.lng < -180 || location.lng > 180
 ) {
+  await session.abortTransaction();
   return res.status(400).json({ message: 'Invalid location' });
 }
 
 if (radius != null && radius <= 0) {
+  await session.abortTransaction();
   return res.status(400).json({ message: 'Radius must be positive' });
 }
+
+const decision =
+  await SubscriptionService.validateResourceLimit(
+    req.tenantId,
+    'branches',
+    session
+  );
+
+  if (!decision.allowed) {
+
+  await session.abortTransaction();
+
+  return res.status(403).json({
+    success: false,
+    message:
+      decision.message ||
+      'You have reached your plan\'s branch limit.',
+    code: decision.reason,
+  });
+
+}
+
+if (decision.overage) {
+
+  if (req.body.confirmOverage !== true) {
+
+    await session.abortTransaction();
+
+    return res.status(409).json({
+
+      success: false,
+
+      requiresConfirmation: true,
+
+      warning: buildSubscriptionWarning(decision),
+
+    });
+
+  }
+
+}
+
     // ✅ tenantId في الـ create
-    const branch = await Branch.create({
-      tenantId:  req.tenantId,
+    const branch = (
+  await Branch.create(
+    [{
+      tenantId: req.tenantId,
       name,
       location,
       radius,
-        timezone: timezone || req.tenantTimezone,
-
+      timezone: timezone || req.tenantTimezone,
       allowedIPs: allowedIPs || [],
       transitThresholdMinutes:
-        typeof transitThresholdMinutes === 'number' ? transitThresholdMinutes : null,
+        typeof transitThresholdMinutes === 'number'
+          ? transitThresholdMinutes
+          : null,
+    }],
+    { session }
+  )
+)[0];
+  // ✅ لو الـ Middleware رصدت تجاوز مسموح (Overage) على الفروع
+    // if (req.subscriptionOverage?.branches) {
+    //   return res.status(201).json({
+    //     ...branch.toObject(),
+    //     subscriptionWarnings: [req.subscriptionOverage.branches],
+    //   });
+    // }
+
+    if (decision.overage) {
+
+  const subscription =
+    await SubscriptionService.getCurrentSubscription(
+      req.tenantId,
+      session
+    );
+
+  await SubscriptionChargeService.createOverageCharge({
+
+    tenantId: req.tenantId,
+
+    subscriptionId: subscription._id,
+
+    resource: 'branches',
+
+    unitPrice: decision.unitPrice,
+
+    quantity: decision.extraUnits || 1,
+
+    currency: decision.currency,
+
+    eventKey:
+      `branch:create:${branch._id}`,
+
+    metadata: {
+      branchId: branch._id,
+      branchName: branch.name,
+    },
+
+    session,
+
+  });
+
+}
+
+    await Log.create(
+[
+{
+    tenantId: req.tenantId,
+    userId: req.user._id,
+    action: 'createBranch',
+    status: 'success',
+    reason: `Created branch ${branch.name}`,
+    metadata: {
+      branchId: branch._id,
+    },
+}
+],
+{
+    session,
+});
+
+await session.commitTransaction();
+return res.status(201).json(branch);
+
+
+
+
+  }  catch (err) {
+
+    if (session.inTransaction()) {
+        await session.abortTransaction();
+    }
+
+    console.error('[createBranch]', err);
+
+    return res.status(500).json({
+        message: 'Failed to create branch',
     });
 
-    res.status(201).json(branch);
+} finally {
 
-  } catch (err) {
-    console.error('[createBranch]', err);
-    res.status(500).json({ message: 'Failed to create branch' });
-  }
+    await session.endSession();
+
+}
 };
 
 

@@ -21,6 +21,7 @@
 //   schema.pre('countDocuments', autoFilter);
 // };
 
+//plugins/tenant.plugin.js
 module.exports = function tenantPlugin(schema) {
 
   function autoFilter(next) {

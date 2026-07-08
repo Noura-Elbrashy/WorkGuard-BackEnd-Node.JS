@@ -95,7 +95,6 @@
 
 
 // routes/Platform/platformTenant.routes.js
-'use strict';
 
 const express = require('express');
 const router  = express.Router();

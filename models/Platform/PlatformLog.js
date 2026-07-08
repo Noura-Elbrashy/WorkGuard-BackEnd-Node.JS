@@ -15,7 +15,7 @@ const PLATFORM_ACTIONS = [
   'createTenant',
   'updateTenantStatus',
   'deleteTenant',
-
+'updateTenant',
 
 
 
@@ -31,6 +31,23 @@ const PLATFORM_ACTIONS = [
 'updatePlan',
 'togglePlan',
 'deletePlan',
+
+// Subscription lifecycle
+  'renewSubscription',
+  'changeSubscriptionPlan',
+  'suspendSubscription',
+  'expireSubscription',
+
+   // ✅ مقسّمة لـ 3 (لا يجوز تجميعها في limitReached واحدة — كده التقارير بتضيع)
+  'employeeLimitReached',
+  'branchLimitReached',
+  'adminLimitReached',
+  
+  'limitReached',
+  'overageCreated',
+
+  'subscriptionReminderSent',
+  'subscriptionGraceStarted',
 ];
 
 const PlatformLogSchema = new mongoose.Schema(
