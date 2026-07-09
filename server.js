@@ -121,7 +121,7 @@
 //   gracefulShutdown('uncaughtException');
 // });
 
-
+//server.js
 const express = require("express");
 const mongoose = require("mongoose");
 const tenantGuard = require('./middleware/tenantGuard');
@@ -218,29 +218,49 @@ app.use(
 const allowedOrigins = [
   "http://localhost:5173",
   "http://localhost:5174",
-   "https://workguard-docs.vercel.app",
+
+  "https://work-guard-frontend.vercel.app",
+
+  "https://workguard-docs.vercel.app",
   "https://deluxe-crumble-cab6eb.netlify.app"
 ];
 
+
+// const allowedOrigins = [
+//   "http://localhost:5173",
+//   "http://localhost:5174",
+//    "https://workguard-docs.vercel.app",
+//   "https://deluxe-crumble-cab6eb.netlify.app"
+// ];
+
 app.use(cors({
-  origin: function (origin, callback) {
-    if (!origin) return callback(null, true);
+//   origin: function (origin, callback) {
+//     if (!origin) return callback(null, true);
 
-    // ✅ يسمح بأي subdomain من localhost
-    // if (
-    //   origin.endsWith(".localhost:5173") ||
-    //   allowedOrigins.includes(origin)
-    // ) 
-    if (
-  origin.includes("localhost") ||
-  allowedOrigins.includes(origin)
-)
-{
-      return callback(null, true);
-    }
+//     if (
+//   origin.includes("localhost") ||
+//   allowedOrigins.includes(origin)
+// )
+// {
+//       return callback(null, true);
+//     }
 
-    return callback(new Error("Not allowed by CORS"));
-  },
+//     return callback(new Error("Not allowed by CORS"));
+//   },
+origin: function (origin, callback) {
+  if (!origin) return callback(null, true);
+
+  if (
+    origin.includes("localhost") ||
+    origin.endsWith(".vercel.app") ||
+    allowedOrigins.includes(origin)
+  ) {
+    return callback(null, true);
+  }
+
+  return callback(new Error("Not allowed by CORS"));
+},
+
   methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization"],
   credentials: true
