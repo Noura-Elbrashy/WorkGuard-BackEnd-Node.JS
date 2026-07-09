@@ -22,6 +22,13 @@ const {
   getCurrentSubscription,
 } = require('./TenantBillingService');
 
+
+const {
+    sendRenewalEmail,
+} = require('./SubscriptionEmailService');
+const User = require('../../models/User');
+const { sendAlert } = require('../../config/nodemailer'); 
+
 const MS_PER_DAY = 86_400_000;
 
 // ── Mapping between Resource name and Limit field name ──────────
@@ -629,9 +636,99 @@ await SubscriptionChargeService.markChargesPaid(
   renewalRecord._id,
   session,
 );
-      return { oldSubscription, newSubscription, renewalRecord, breakdown, renewalType };
+
+
+
+      return {  tenant,oldSubscription, newSubscription, renewalRecord, breakdown, renewalType };
     });
 
+const {
+    tenant,
+    newSubscription,
+    renewalRecord,
+    breakdown,
+    renewalType,
+} = result;
+    const adminUser = await User.findOne({
+    tenantId,
+    role: 'admin',
+    'adminScope.type': 'GLOBAL',
+    isActive: true,
+}).lean();
+
+if (adminUser) {
+    setImmediate(async () => {
+        try {
+            const loginUrl =
+`${process.env.FRONTEND_PROTOCOL || 'http'}://${tenant.subdomain}.${process.env.FRONTEND_BASE_DOMAIN}`;
+
+            await sendAlert(
+                adminUser.email,
+                'WorkGuard Subscription Updated',
+                `
+                <div style="font-family:Arial,sans-serif;padding:20px">
+                    <h2>Subscription Updated</h2>
+
+                    <p>Your subscription has been updated successfully.</p>
+
+                    <table style="border-collapse:collapse">
+                        <tr>
+                            <td><strong>Company</strong></td>
+                           <td>${tenant.companyName}</td>
+                        </tr>
+
+                        <tr>
+                            <td><strong>Plan</strong></td>
+                          <td>${renewalRecord.planName}</td>
+
+                        </tr>
+
+                        <tr>
+                            <td><strong>Renewal Type</strong></td>
+                           <td>${renewalType}</td>
+
+                        </tr>
+
+                        <tr>
+                            <td><strong>Total</strong></td>
+                          <td>${breakdown.totalAmount} ${newSubscription.currency}</td>
+
+                        </tr>
+<tr>
+    <td><strong>Payment Status</strong></td>
+    <td>${newSubscription.paymentStatus}</td>
+</tr>
+
+<tr>
+    <td><strong>Payment Method</strong></td>
+    <td>${newSubscription.paymentMethod}</td>
+</tr>
+                        <tr>
+                            <td><strong>Expires</strong></td>
+                          <td>${new Date(newSubscription.endDate).toLocaleDateString()}</td>
+
+                        </tr>
+
+                        <tr>
+                            <td><strong>Login</strong></td>
+                            <td>${loginUrl}</td>
+                        </tr>
+                    </table>
+
+                    <p style="margin-top:20px">
+                        Thank you for using WorkGuard.
+                    </p>
+                </div>
+                `,
+                true,
+                tenant._id,
+            );
+
+        } catch (err) {
+            console.error('[Renewal Email]', err);
+        }
+    });
+}
 //     await SubscriptionChargeService
 // .markChargesPaid(
 

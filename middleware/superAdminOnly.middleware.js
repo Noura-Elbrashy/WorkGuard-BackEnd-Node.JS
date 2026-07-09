@@ -11,6 +11,7 @@
 //   });
 // };
 
+//superAdminOnly.middleware.js
 module.exports = function superAdminOnly(req, res, next) {
   // ✅ تأكد إن req.user موجود الأول
   if (!req.user) {

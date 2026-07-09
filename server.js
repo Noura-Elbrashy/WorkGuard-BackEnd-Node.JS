@@ -145,7 +145,7 @@ const { apiLimiter } = require('./middleware/ratelimiter');
 
 
 
-const systemAdmin = require ('./routes/systemAdmin.routes');
+
 // const { startAgenda, stopAgenda } = require('./jobs/agenda');
 const { startCron, stopCron } = require('./jobs/cronJobs');
 
@@ -337,7 +337,7 @@ app.use('/api/tenant-email', tenantEmailRoutes);
 
 
 
-app.use('/api/system-admin', systemAdmin);
+
 
 
 

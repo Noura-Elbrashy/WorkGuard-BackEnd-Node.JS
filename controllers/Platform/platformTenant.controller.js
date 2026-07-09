@@ -439,40 +439,7 @@ async function resolveSubdomain(companyName) {
 /**
  * Fire-and-forget activation email — never blocks response.
  */
-// function dispatchActivationEmail({ tenant, adminUser, plan, subdomain }) {
-//   setImmediate(async () => {
-//     try {
-//       const url = `http://localhost:5173/platform/activate/${adminUser.activationToken}`;
-
-//       await sendAlert(
-//         adminUser.email,
-//         'Welcome to WorkGuard — Activate Your Account',
-//         `<div style="font-family:Arial,sans-serif;max-width:600px;padding:24px">
-//           <h2>Welcome 🎉</h2>
-//           <p>Company <strong>${tenant.companyName}</strong> is ready.</p>
-//           <table style="background:#f8f9fa;padding:16px;border-radius:8px;width:100%;border-collapse:collapse">
-//             <tr><td><b>🌐 URL</b></td><td>http://${subdomain}.localhost:5173</td></tr>
-//             <tr><td><b>📦 Plan</b></td><td>${plan.name} (${plan.durationDays}d)</td></tr>
-//             <tr><td><b>💰 Price</b></td><td>${plan.price} ${plan.currency}</td></tr>
-//           </table>
-//           <div style="text-align:center;margin:24px 0">
-//             <a href="${url}" style="background:#3b82f6;color:#fff;padding:12px 28px;border-radius:6px;text-decoration:none;font-weight:bold">
-//               Activate Account
-//             </a>
-//           </div>
-//           <p style="color:#888;font-size:12px">Link valid 7 days.</p>
-//         </div>`,
-//         true,
-//         tenant._id,
-//       );
-//     } catch (e) {
-//       console.error('[dispatchActivationEmail]', e.message);
-//     }
-//   });
-// }
-
 //helper
-
 
 function dispatchActivationEmail({
   tenant,
@@ -483,195 +450,176 @@ function dispatchActivationEmail({
 }) {
   setImmediate(async () => {
     try {
-      const activationUrl =
-        `http://localhost:5173/platform/activate/${adminUser.activationToken}`;
-
-      const workspaceUrl =
-        `http://${subdomain}.localhost:5173`;
+      // const activationUrl =
+      //   `http://localhost:5173/platform/activate/${adminUser.activationToken}`;
+const activationUrl =
+`${process.env.FRONTEND_URL}/platform/activate/${adminUser.activationToken}`;
+      // const workspaceUrl =
+      //   `http://${subdomain}.localhost:5173`;
+const workspaceUrl =
+`http://${subdomain}.${process.env.FRONTEND_BASE_DOMAIN}`;
 
       await sendAlert(
         adminUser.email,
         `Welcome to WorkGuard • Activate Your Account`,
         `
-<div style="background:#f4f7fb;padding:40px 0;font-family:Arial,Helvetica,sans-serif">
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Welcome to WorkGuard</title>
+<style>
+  @media only screen and (max-width: 600px) {
+    .wg-wrapper { padding: 20px 12px !important; }
+    .wg-card { border-radius: 8px !important; }
+    .wg-header { padding: 24px 16px !important; }
+    .wg-header h1 { font-size: 22px !important; }
+    .wg-body { padding: 22px 18px !important; }
+    .wg-body h2 { font-size: 19px !important; }
+    .wg-cta-btn { display: block !important; width: 100% !important; box-sizing: border-box; }
+    .wg-detail-label, .wg-detail-value {
+      display: block !important;
+      width: 100% !important;
+      padding: 6px 0 !important;
+    }
+    .wg-detail-label { padding-bottom: 0 !important; font-size: 12px !important; color: #6b7280 !important; }
+    .wg-detail-row { display: block !important; padding: 10px 14px !important; }
+    .wg-footer { padding: 18px !important; font-size: 12px !important; }
+  }
+</style>
+</head>
+<body style="margin:0;padding:0;background:#f4f7fb;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f7fb;">
+    <tr>
+      <td class="wg-wrapper" style="padding:40px 16px;">
+        <table role="presentation" class="wg-card" width="100%" cellpadding="0" cellspacing="0"
+          style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e5e7eb;">
 
-  <div style="max-width:650px;margin:auto;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e5e7eb">
+          <!-- Header -->
+          <tr>
+            <td class="wg-header" style="background:#2563eb;padding:32px 28px;text-align:center;">
+              <div style="color:#ffffff;font-size:26px;font-weight:bold;letter-spacing:0.5px;">
+                WorkGuard
+              </div>
+              <div style="margin-top:8px;color:#dbeafe;font-size:14px;">
+                Workforce Management Platform
+              </div>
+            </td>
+          </tr>
 
-    <div style="background:#2563eb;padding:28px;text-align:center">
+          <!-- Body -->
+          <tr>
+            <td class="wg-body" style="padding:32px 28px;">
 
-      <h1 style="margin:0;color:#ffffff;font-size:28px">
-        WorkGuard
-      </h1>
+              <h2 style="margin:0 0 16px;color:#111827;font-size:20px;">
+                Welcome, ${adminUser.name} 👋
+              </h2>
 
-      <p style="margin:10px 0 0;color:#dbeafe;font-size:15px">
-        Workforce Management Platform
-      </p>
+              <p style="margin:0 0 24px;font-size:15px;color:#374151;line-height:1.7;">
+                Your company workspace has been successfully created on <strong>WorkGuard</strong>.
+                You have been assigned as the <strong>Company Administrator</strong>.
+                Please activate your account to set your password and access your dashboard.
+              </p>
 
-    </div>
+              <!-- Details table -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+                style="border:1px solid #e5e7eb;border-radius:8px;background:#f9fafb;font-size:14px;margin-bottom:28px;overflow:hidden;">
+                <tr class="wg-detail-row">
+                  <td class="wg-detail-label" style="padding:12px 16px;width:170px;color:#6b7280;border-bottom:1px solid #e5e7eb;">Company</td>
+                  <td class="wg-detail-value" style="padding:12px 16px;color:#111827;font-weight:600;border-bottom:1px solid #e5e7eb;">${tenant.companyName}</td>
+                </tr>
+                <tr class="wg-detail-row">
+                  <td class="wg-detail-label" style="padding:12px 16px;color:#6b7280;border-bottom:1px solid #e5e7eb;">Administrator</td>
+                  <td class="wg-detail-value" style="padding:12px 16px;color:#111827;font-weight:600;border-bottom:1px solid #e5e7eb;">${adminUser.name}</td>
+                </tr>
+                <tr class="wg-detail-row">
+                  <td class="wg-detail-label" style="padding:12px 16px;color:#6b7280;border-bottom:1px solid #e5e7eb;">Email</td>
+                  <td class="wg-detail-value" style="padding:12px 16px;color:#111827;font-weight:600;border-bottom:1px solid #e5e7eb;">${adminUser.email}</td>
+                </tr>
+                <tr class="wg-detail-row">
+                  <td class="wg-detail-label" style="padding:12px 16px;color:#6b7280;border-bottom:1px solid #e5e7eb;">Subdomain</td>
+                  <td class="wg-detail-value" style="padding:12px 16px;color:#111827;font-weight:600;border-bottom:1px solid #e5e7eb;">${subdomain}</td>
+                </tr>
+                <tr class="wg-detail-row">
+                  <td class="wg-detail-label" style="padding:12px 16px;color:#6b7280;border-bottom:1px solid #e5e7eb;">Workspace URL</td>
+                  <td class="wg-detail-value" style="padding:12px 16px;color:#2563eb;font-weight:600;word-break:break-all;border-bottom:1px solid #e5e7eb;">${workspaceUrl}</td>
+                </tr>
+                <tr class="wg-detail-row">
+                  <td class="wg-detail-label" style="padding:12px 16px;color:#6b7280;border-bottom:1px solid #e5e7eb;">Plan</td>
+                  <td class="wg-detail-value" style="padding:12px 16px;color:#111827;font-weight:600;border-bottom:1px solid #e5e7eb;">${plan.name}</td>
+                </tr>
+                <tr class="wg-detail-row">
+                  <td class="wg-detail-label" style="padding:12px 16px;color:#6b7280;border-bottom:1px solid #e5e7eb;">Subscription</td>
+                  <td class="wg-detail-value" style="padding:12px 16px;color:#111827;font-weight:600;border-bottom:1px solid #e5e7eb;">${plan.durationDays} Days</td>
+                </tr>
+                <tr class="wg-detail-row">
+                  <td class="wg-detail-label" style="padding:12px 16px;color:#6b7280;border-bottom:1px solid #e5e7eb;">Price</td>
+                  <td class="wg-detail-value" style="padding:12px 16px;color:#111827;font-weight:600;border-bottom:1px solid #e5e7eb;">${subscription.price.toLocaleString()} ${subscription.currency}</td>
+                </tr>
+                <tr class="wg-detail-row">
+                  <td class="wg-detail-label" style="padding:12px 16px;color:#6b7280;">Valid Until</td>
+                  <td class="wg-detail-value" style="padding:12px 16px;color:#111827;font-weight:600;">${new Date(subscription.endDate).toLocaleDateString("en-GB")}</td>
+                </tr>
+              </table>
 
-    <div style="padding:35px">
+              <!-- CTA -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:28px;">
+                <tr>
+                  <td align="center">
+                    <a href="${activationUrl}" class="wg-cta-btn"
+                      style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;
+                      padding:15px 40px;border-radius:8px;font-size:16px;font-weight:bold;text-align:center;">
+                      Activate Account
+                    </a>
+                  </td>
+                </tr>
+              </table>
 
-      <h2 style="margin-top:0;color:#111827">
-        Welcome, ${adminUser.name} 👋
-      </h2>
+              <p style="margin:0 0 8px;font-size:14px;color:#4b5563;">
+                This activation link will expire in <strong>7 days</strong>.
+              </p>
 
-      <p style="font-size:15px;color:#374151;line-height:1.7">
+              <p style="margin:0 0 6px;font-size:14px;color:#4b5563;">
+                If the button doesn't work, copy and paste this link into your browser:
+              </p>
 
-        Your company workspace has been successfully created on
-        <strong>WorkGuard</strong>.
+              <p style="word-break:break-all;color:#2563eb;font-size:13px;margin:0 0 28px;">
+                ${activationUrl}
+              </p>
 
-        <br><br>
+              <hr style="border:none;border-top:1px solid #e5e7eb;margin:0 0 24px;">
 
-        You have been assigned as the
-        <strong>Company Administrator</strong>.
+              <h3 style="margin:0 0 14px;color:#111827;font-size:16px;">
+                After activation you'll be able to
+              </h3>
 
-        Please activate your account to set your password and access your dashboard.
+              <table role="presentation" cellpadding="0" cellspacing="0" style="font-size:14px;color:#374151;line-height:2;">
+                <tr><td>✓&nbsp;&nbsp;Access your company dashboard</td></tr>
+                <tr><td>✓&nbsp;&nbsp;Manage employees and administrators</td></tr>
+                <tr><td>✓&nbsp;&nbsp;Create branches and departments</td></tr>
+                <tr><td>✓&nbsp;&nbsp;Configure attendance policies</td></tr>
+                <tr><td>✓&nbsp;&nbsp;View reports and analytics</td></tr>
+              </table>
 
-      </p>
+            </td>
+          </tr>
 
-      <table
-        width="100%"
-        cellpadding="10"
-        style="
-          margin:30px 0;
-          border:1px solid #e5e7eb;
-          border-radius:8px;
-          background:#f9fafb;
-          font-size:14px;
-        ">
+          <!-- Footer -->
+          <tr>
+            <td class="wg-footer" style="background:#f9fafb;border-top:1px solid #e5e7eb;padding:22px;text-align:center;color:#6b7280;font-size:13px;">
+              Need help? <a href="mailto:support.workguard@gmail.com" style="color:#2563eb;text-decoration:none;">support.workguard@gmail.com</a>
+              <br><br>
+              © ${new Date().getFullYear()} WorkGuard
+            </td>
+          </tr>
 
-        <tr>
-          <td width="180"><strong>Company</strong></td>
-          <td>${tenant.companyName}</td>
-        </tr>
-
-        <tr>
-          <td><strong>Administrator</strong></td>
-          <td>${adminUser.name}</td>
-        </tr>
-
-        <tr>
-          <td><strong>Email</strong></td>
-          <td>${adminUser.email}</td>
-        </tr>
-
-        <tr>
-          <td><strong>Subdomain</strong></td>
-          <td>${subdomain}</td>
-        </tr>
-
-        <tr>
-          <td><strong>Workspace URL</strong></td>
-          <td>${workspaceUrl}</td>
-        </tr>
-
-        <tr>
-          <td><strong>Plan</strong></td>
-          <td>${plan.name}</td>
-        </tr>
-
-        <tr>
-          <td><strong>Subscription</strong></td>
-          <td>${plan.durationDays} Days</td>
-        </tr>
-
-        <tr>
-          <td><strong>Price</strong></td>
-          <td>${subscription.price.toLocaleString()} ${subscription.currency}</td>
-        </tr>
-
-        <tr>
-          <td><strong>Valid Until</strong></td>
-          <td>${new Date(subscription.endDate).toLocaleDateString("en-GB")}</td>
-        </tr>
-
-      </table>
-
-      <div style="text-align:center;margin:35px 0">
-
-        <a
-          href="${activationUrl}"
-          style="
-            display:inline-block;
-            background:#2563eb;
-            color:white;
-            text-decoration:none;
-            padding:15px 34px;
-            border-radius:8px;
-            font-size:16px;
-            font-weight:bold;
-          ">
-          Activate Account
-        </a>
-
-      </div>
-
-      <p style="font-size:14px;color:#4b5563">
-
-        This activation link will expire in
-        <strong>7 days</strong>.
-
-      </p>
-
-      <p style="font-size:14px;color:#4b5563">
-
-        If the button doesn't work, copy and paste this link into your browser:
-
-      </p>
-
-      <p style="word-break:break-all;color:#2563eb;font-size:13px">
-
-        ${activationUrl}
-
-      </p>
-
-      <hr style="margin:35px 0;border:none;border-top:1px solid #e5e7eb">
-
-      <h3 style="margin-top:0;color:#111827">
-        After activation you'll be able to
-      </h3>
-
-      <ul style="line-height:2;color:#374151">
-
-        <li>Access your company dashboard</li>
-
-        <li>Manage employees and administrators</li>
-
-        <li>Create branches and departments</li>
-
-        <li>Configure attendance policies</li>
-
-        <li>View reports and analytics</li>
-
-      </ul>
-
-    </div>
-
-    <div
-      style="
-        background:#f9fafb;
-        border-top:1px solid #e5e7eb;
-        padding:20px;
-        text-align:center;
-        color:#6b7280;
-        font-size:13px;
-      ">
-
-      Need help?
-
-      <br>
-
-      support.workguard@gmail.com
-
-      <br><br>
-
-      © ${new Date().getFullYear()} WorkGuard
-
-    </div>
-
-  </div>
-
-</div>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
 `,
         true,
         tenant._id,
@@ -682,6 +630,214 @@ function dispatchActivationEmail({
     }
   });
 }
+// function dispatchActivationEmail({
+//   tenant,
+//   adminUser,
+//   plan,
+//   subscription,
+//   subdomain,
+// }) {
+//   setImmediate(async () => {
+//     try {
+//       const activationUrl =
+//         `http://localhost:5173/platform/activate/${adminUser.activationToken}`;
+
+//       const workspaceUrl =
+//         `http://${subdomain}.localhost:5173`;
+
+//       await sendAlert(
+//         adminUser.email,
+//         `Welcome to WorkGuard • Activate Your Account`,
+//         `
+// <div style="background:#f4f7fb;padding:40px 0;font-family:Arial,Helvetica,sans-serif">
+
+//   <div style="max-width:650px;margin:auto;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e5e7eb">
+
+//     <div style="background:#2563eb;padding:28px;text-align:center">
+
+//       <h1 style="margin:0;color:#ffffff;font-size:28px">
+//         WorkGuard
+//       </h1>
+
+//       <p style="margin:10px 0 0;color:#dbeafe;font-size:15px">
+//         Workforce Management Platform
+//       </p>
+
+//     </div>
+
+//     <div style="padding:35px">
+
+//       <h2 style="margin-top:0;color:#111827">
+//         Welcome, ${adminUser.name} 👋
+//       </h2>
+
+//       <p style="font-size:15px;color:#374151;line-height:1.7">
+
+//         Your company workspace has been successfully created on
+//         <strong>WorkGuard</strong>.
+
+//         <br><br>
+
+//         You have been assigned as the
+//         <strong>Company Administrator</strong>.
+
+//         Please activate your account to set your password and access your dashboard.
+
+//       </p>
+
+//       <table
+//         width="100%"
+//         cellpadding="10"
+//         style="
+//           margin:30px 0;
+//           border:1px solid #e5e7eb;
+//           border-radius:8px;
+//           background:#f9fafb;
+//           font-size:14px;
+//         ">
+
+//         <tr>
+//           <td width="180"><strong>Company</strong></td>
+//           <td>${tenant.companyName}</td>
+//         </tr>
+
+//         <tr>
+//           <td><strong>Administrator</strong></td>
+//           <td>${adminUser.name}</td>
+//         </tr>
+
+//         <tr>
+//           <td><strong>Email</strong></td>
+//           <td>${adminUser.email}</td>
+//         </tr>
+
+//         <tr>
+//           <td><strong>Subdomain</strong></td>
+//           <td>${subdomain}</td>
+//         </tr>
+
+//         <tr>
+//           <td><strong>Workspace URL</strong></td>
+//           <td>${workspaceUrl}</td>
+//         </tr>
+
+//         <tr>
+//           <td><strong>Plan</strong></td>
+//           <td>${plan.name}</td>
+//         </tr>
+
+//         <tr>
+//           <td><strong>Subscription</strong></td>
+//           <td>${plan.durationDays} Days</td>
+//         </tr>
+
+//         <tr>
+//           <td><strong>Price</strong></td>
+//           <td>${subscription.price.toLocaleString()} ${subscription.currency}</td>
+//         </tr>
+
+//         <tr>
+//           <td><strong>Valid Until</strong></td>
+//           <td>${new Date(subscription.endDate).toLocaleDateString("en-GB")}</td>
+//         </tr>
+
+//       </table>
+
+//       <div style="text-align:center;margin:35px 0">
+
+//         <a
+//           href="${activationUrl}"
+//           style="
+//             display:inline-block;
+//             background:#2563eb;
+//             color:white;
+//             text-decoration:none;
+//             padding:15px 34px;
+//             border-radius:8px;
+//             font-size:16px;
+//             font-weight:bold;
+//           ">
+//           Activate Account
+//         </a>
+
+//       </div>
+
+//       <p style="font-size:14px;color:#4b5563">
+
+//         This activation link will expire in
+//         <strong>7 days</strong>.
+
+//       </p>
+
+//       <p style="font-size:14px;color:#4b5563">
+
+//         If the button doesn't work, copy and paste this link into your browser:
+
+//       </p>
+
+//       <p style="word-break:break-all;color:#2563eb;font-size:13px">
+
+//         ${activationUrl}
+
+//       </p>
+
+//       <hr style="margin:35px 0;border:none;border-top:1px solid #e5e7eb">
+
+//       <h3 style="margin-top:0;color:#111827">
+//         After activation you'll be able to
+//       </h3>
+
+//       <ul style="line-height:2;color:#374151">
+
+//         <li>Access your company dashboard</li>
+
+//         <li>Manage employees and administrators</li>
+
+//         <li>Create branches and departments</li>
+
+//         <li>Configure attendance policies</li>
+
+//         <li>View reports and analytics</li>
+
+//       </ul>
+
+//     </div>
+
+//     <div
+//       style="
+//         background:#f9fafb;
+//         border-top:1px solid #e5e7eb;
+//         padding:20px;
+//         text-align:center;
+//         color:#6b7280;
+//         font-size:13px;
+//       ">
+
+//       Need help?
+
+//       <br>
+
+//       support.workguard@gmail.com
+
+//       <br><br>
+
+//       © ${new Date().getFullYear()} WorkGuard
+
+//     </div>
+
+//   </div>
+
+// </div>
+// `,
+//         true,
+//         tenant._id,
+//       );
+
+//     } catch (e) {
+//       console.error('[dispatchActivationEmail]', e.message);
+//     }
+//   });
+// }
 
 function signTenantToken(user) {
   return jwt.sign(
@@ -1209,8 +1365,11 @@ exports.createTenant = async (req, res) => {
           id: tenant._id,
           name: tenant.companyName,
           subdomain,
-          loginUrl: `http://${subdomain}.localhost:5173`,
+           loginUrl: `http://${subdomain}.${process.env.FRONTEND_BASE_DOMAIN}`,
         },
+
+        //   loginUrl: `http://${subdomain}.localhost:5173`,
+        // },
         subscription: {
           id: subscription._id,
           plan: plan.name,
@@ -1373,8 +1532,10 @@ exports.activateAccount = async (req, res) => {
       success: true,
       message: 'Account activated successfully',
       token: tenantToken,
-      redirectUrl:
-        `http://${tenant.subdomain}.localhost:5173/activate-success?token=${tenantToken}`
+       redirectUrl:
+        `http://${tenant.subdomain}.${process.env.FRONTEND_BASE_DOMAIN}/activate-success?token=${tenantToken}`
+      // redirectUrl:
+      //   `http://${tenant.subdomain}.localhost:5173/activate-success?token=${tenantToken}`
     });
 
   } catch (err) {
