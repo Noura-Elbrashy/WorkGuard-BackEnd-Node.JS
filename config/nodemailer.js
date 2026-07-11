@@ -50,36 +50,21 @@ const TenantSettings = require('../models/TenantSettings');
 // ─────────────────────────────────────────────────────────────
 // const defaultTransporter = nodemailer.createTransport({
 //   service: 'gmail',
-//    host: "smtp.gmail.com",
 //   auth: {
 //     user: process.env.EMAIL_USER,
 //     pass: process.env.EMAIL_PASS,
 //   },
 // });
+
 const defaultTransporter = nodemailer.createTransport({
-  host: "smtp.gmail.com",
+  host: 'smtp.gmail.com',
   port: 465,
   secure: true,
   auth: {
     user: process.env.EMAIL_USER,
     pass: process.env.EMAIL_PASS,
   },
-  connectionTimeout: 30000,
-  greetingTimeout: 30000,
-  socketTimeout: 30000,
 });
-
-console.log("EMAIL_USER:", process.env.EMAIL_USER);
-console.log("EMAIL_PASS exists:", !!process.env.EMAIL_PASS);
-
-defaultTransporter.verify((error, success) => {
-  if (error) {
-    console.error("SMTP Verify Error:", error);
-  } else {
-    console.log("SMTP Server is ready");
-  }
-});
-
 // ─────────────────────────────────────────────────────────────
 // getTransporter — internal helper
 // ─────────────────────────────────────────────────────────────
@@ -93,34 +78,16 @@ async function getTransporter(tenantId) {
       const pass = settingsDoc.getEmailPassword();
 
       if (pass) {
-        const port = settingsDoc.email.smtpPort || 587;
-
-return {
-  transporter: nodemailer.createTransport({
-    host: settingsDoc.email.smtpHost || "smtp.gmail.com",
-    port,
-    secure: port === 465,
-    auth: {
-      user: settingsDoc.email.user,
-      pass,
-    },
-    connectionTimeout: 30000,
-    greetingTimeout: 30000,
-    socketTimeout: 30000,
-  }),
-  fromEmail: settingsDoc.email.user,
-  fromName: settingsDoc.email.fromName || "WorkGuard",
-};
-        // return {
-        //   transporter: nodemailer.createTransport({
-        //     host:   settingsDoc.email.smtpHost || 'smtp.gmail.com',
-        //     port:   settingsDoc.email.smtpPort || 587,
-        //     secure: false,
-        //     auth:   { user: settingsDoc.email.user, pass },
-        //   }),
-        //   fromEmail: settingsDoc.email.user,
-        //   fromName:  settingsDoc.email.fromName || 'WorkGuard',
-        // };
+        return {
+          transporter: nodemailer.createTransport({
+            host:   settingsDoc.email.smtpHost || 'smtp.gmail.com',
+            port:   settingsDoc.email.smtpPort || 587,
+            secure: false,
+            auth:   { user: settingsDoc.email.user, pass },
+          }),
+          fromEmail: settingsDoc.email.user,
+          fromName:  settingsDoc.email.fromName || 'WorkGuard',
+        };
       }
     }
   } catch (err) {
