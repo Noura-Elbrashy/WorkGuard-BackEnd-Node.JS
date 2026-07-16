@@ -3532,6 +3532,9 @@ const { normalizeDay, resolveTimezone } = require('../helpers/normalizeDay');
 const Tenant = require('../models/Tenant');
 const {buildFrontendUrl}=require('../helpers/urlBuilder');
 const getScopeTimezone = require('../helpers/getScopeTimezone');
+
+
+const RemotePermissionNotificationService = require('../services/notifications/locales/remotePermissionNotification.service');
 // ─────────────────────────────────────────────────────────────
 // Internal Helpers
 // ─────────────────────────────────────────────────────────────
@@ -3569,7 +3572,19 @@ const sendEmailSafe = async (logData, fn) => {
 // ✅ auditLog دايماً بـ tenantId
 const auditLog = (data) => Log.create(data).catch(() => {});
 
-
+// //
+// async function sendRemotePermissionNotifications(permissions) {
+//   for (const permission of permissions) {
+//     try {
+//       await RemotePermissionNotificationService.sendGranted(permission);
+//     } catch (err) {
+//       console.warn(
+//         "Remote permission notification failed:",
+//         err
+//       );
+//     }
+//   }
+// }
 /* ============================================================
    1. GRANT — single employee
    ============================================================ */
@@ -3684,6 +3699,25 @@ nextDay.setUTCDate(nextDay.getUTCDate() + 1);
 
     const created = await RemotePermission.insertMany(docsToInsert, { ordered: false });
 
+// //notification
+
+// try {
+//   for (const permission of created) {
+//     await RemotePermissionNotificationService.sendGranted(permission);
+//   }
+// } catch (err) {
+//   console.warn(
+//     'Remote permission notification failed:',
+//     err
+//   );
+// }
+
+
+
+// Notifications — fire-and-forget, exactly like the email below; never blocks the response.
+RemotePermissionNotificationService.sendGrantedBatch(created);
+
+
     if (user.email) {
       sendEmailSafe(
         { tenantId: req.tenantId, userId: adminId, action: 'remotePermissionEmail' },
@@ -3789,6 +3823,7 @@ const tz = resolveTimezone(branchDoc, tenant);
 
     const scopeQuery = buildUserScope(req.user);
     let users = [];
+let branch = null;
 
     if (Array.isArray(userIds) && userIds.length > 0) {
       users = await User.find({
@@ -3804,7 +3839,7 @@ const tz = resolveTimezone(branchDoc, tenant);
         return res.status(400).json({ message: 'Some employees were not found or are inactive' });
 
     } else if (branchId) {
-      const branch = await Branch.findOne({ _id: branchId, tenantId: req.tenantId })
+       branch = await Branch.findOne({ _id: branchId, tenantId: req.tenantId })
         .select('name').lean();
       if (!branch) return res.status(404).json({ message: 'Branch not found' });
 
@@ -3936,6 +3971,10 @@ const tz = resolveTimezone(branchDoc, tenant);
               tenantId: req.tenantId,
               user: user._id,
               branch: bId,
+              branchName:
+    isBranchMode
+        ? branch.name
+        : null,
               date: new Date(targetDate),
               // timezone:tz,
               timezone:userTZ,
@@ -3943,6 +3982,25 @@ const tz = resolveTimezone(branchDoc, tenant);
               grantedAt: new Date(),
               reason: reason || 'Bulk remote work permission',
             });
+
+//             const permission = {
+//   _id: new mongoose.Types.ObjectId(),
+
+//   tenantId: req.tenantId,
+//   user: user._id,
+//   branch: bId,
+//   date: new Date(targetDate),
+//   timezone: userTZ,
+//   grantedBy: adminId,
+//   grantedAt: new Date(),
+//   reason: reason || 'Bulk remote work permission',
+//   branchName:
+//     isBranchMode
+//         ? branch.name
+//         : null,
+// };
+
+// toInsert.push(permission);
             dateGranted = true;
           }
         }
@@ -3979,7 +4037,7 @@ if (granted > 0 && skipped > 0) {
 
     }
 
-
+ 
 
     
     let successCount = 0;
@@ -3988,16 +4046,83 @@ if (granted > 0 && skipped > 0) {
     if (toInsert.length > 0) {
       try {
         const result = await RemotePermission.insertMany(toInsert, { ordered: false, rawResult: true });
-        successCount = result.insertedCount ?? toInsert.length;
+
+//         successCount = result.insertedCount ?? toInsert.length;
+
+// await sendRemotePermissionNotifications(toInsert);
+successCount = result.insertedCount ?? toInsert.length;
+// RemotePermissionNotificationService.sendGrantedBatch(toInsert);
+
       } catch (bulkErr) {
         if (bulkErr.code === 11000 || bulkErr.name === 'BulkWriteError') {
           successCount  = bulkErr.result?.nInserted ?? 0;
           skippedCount += bulkErr.writeErrors?.length ?? 0;
+const failedIndexes = new Set(
+  (bulkErr.writeErrors || []).map(e => e.index)
+);
+
+// const successfulPermissions = toInsert.filter(
+//   (_, index) => !failedIndexes.has(index)
+// );
+
+// await sendRemotePermissionNotifications(successfulPermissions);
+
+// const successfulPermissions = toInsert.filter(
+//   (_, index) => !failedIndexes.has(index)
+// );
+
+// RemotePermissionNotificationService.sendGrantedBatch(successfulPermissions);
+//           const failedIndexes = new Set(
+//   (bulkErr.writeErrors || []).map(e => e.index)
+// );
+
+// for (let i = 0; i < toInsert.length; i++) {
+
+//   if (failedIndexes.has(i))
+//     continue;
+
+//   try {
+//     await RemotePermissionNotificationService.sendGranted(
+//       toInsert[i]
+//     );
+//   } catch (err) {
+//     console.warn(
+//       "Remote permission notification failed:",
+//       err
+//     );
+//   }
+// }
         } else {
           throw bulkErr;
         }
       }
     }
+
+    
+    // ✅ جديد: إشعار واحد لكل موظف يغطي كل التواريخ اللي اتمنحله، بدل إشعار لكل يوم
+    const bulkBranchName = isBranchMode ? branch.name : null;
+    const notificationItems = users
+      .map((user) => {
+        const uid = String(user._id);
+        const result = userResults[uid];
+        if (!result || result.grantedDates.length === 0) return null;
+
+        return {
+          tenantId: req.tenantId,
+          userId: user._id,
+          timezone: result.timezone,
+          branchName: bulkBranchName,
+          reason: reason || 'Bulk remote work permission',
+          dates: result.grantedDates,
+        };
+      })
+      .filter(Boolean);
+
+  if (successCount > 0 && notificationItems.length > 0) {
+    RemotePermissionNotificationService.sendBulkGranted(notificationItems);
+}
+
+  
 
     await auditLog({
       tenantId: req.tenantId,
@@ -4182,73 +4307,62 @@ const tenant =
    filter.date.$lt=end;
  }
 }
-// const [tenant, branchDoc] = await Promise.all([
-//   req.tenantId ? Tenant.findById(req.tenantId).select('timezone').lean() : null,
-//   branchId ? Branch.findById(branchId).select('timezone').lean() : null,
-// ]);
-
-// const tz = resolveTimezone(branchDoc, tenant);
 
 
-// const today = normalizeDay(new Date(), tz); 
 
-    // const today = midnight(new Date());
-
-
-    // date ranges:
-// if (status === 'active') {
-//   filter.isActive = true;
-//   // const fromDate  = dateFrom
-//   //   ? new Date(Math.max(normalizeDay(dateFrom, tz), today))
-//   //   : today;
-//   const fromDate = dateFrom
-//   ? (normalizeDay(dateFrom, tz) > today
-//       ? normalizeDay(dateFrom, tz)
-//       : today)
-//   : today;
-  
-//   filter.date = { $gte: fromDate };
-//   if (dateTo) {
-//    const end = new Date(normalizeDay(dateTo, tz));
+//   if (status === 'revoked') {
+//   filter.isActive = false;
+//   if (dateFrom || dateTo) {
+//     filter.date = {};
+//     if (dateFrom) filter.date.$gte = normalizeDay(dateFrom, tz); // ✅
+//     if (dateTo) {
+//       const end = new Date(normalizeDay(dateTo, tz));
 // end.setUTCDate(end.getUTCDate() + 1); // ✅
-//     filter.date.$lt = end;
+//       filter.date.$lt = end;
+//     }
 //   }
-// } else if (status === 'expired') {
-//   filter.isActive = true;
-//   filter.date     = { $lt: today };
-//   if (dateFrom) filter.date.$gte = normalizeDay(dateFrom, tz); // ✅
-// }else
-  
+// } else {
+//   if (dateFrom || dateTo) {
+//     filter.date = {};
+//     if (dateFrom) filter.date.$gte = normalizeDay(dateFrom, 
+//       tenant?.timezone || 'UTC'
+//      // tz
+//     ); // ✅
+//     if (dateTo) {
+//      const end = new Date(normalizeDay(dateTo, tenant?.timezone || 'UTC'
+//     //  tz
+//     ));
+// end.setUTCDate(end.getUTCDate() + 1);
 
-
-  if (status === 'revoked') {
-  filter.isActive = false;
-  if (dateFrom || dateTo) {
-    filter.date = {};
-    if (dateFrom) filter.date.$gte = normalizeDay(dateFrom, tz); // ✅
-    if (dateTo) {
-      const end = new Date(normalizeDay(dateTo, tz));
-end.setUTCDate(end.getUTCDate() + 1); // ✅
-      filter.date.$lt = end;
+//       filter.date.$lt = end;
+//     }
+//   }
+// }
+if (status === 'revoked') {
+    filter.isActive = false;
+    if (dateFrom || dateTo) {
+      filter.date = {};
+      if (dateFrom) filter.date.$gte = normalizeDay(dateFrom, tenant?.timezone || 'UTC');
+      if (dateTo) {
+        const end = new Date(normalizeDay(dateTo, tenant?.timezone || 'UTC'));
+        end.setUTCDate(end.getUTCDate() + 1);
+        filter.date.$lt = end;
+      }
+    }
+  } else {
+    if (status === 'active' || status === 'expired') {
+      filter.isActive = true;   // ✅ ده اللي كان ناقص وسبب باج الفلتر
+    }
+    if (dateFrom || dateTo) {
+      filter.date = {};
+      if (dateFrom) filter.date.$gte = normalizeDay(dateFrom, tenant?.timezone || 'UTC');
+      if (dateTo) {
+        const end = new Date(normalizeDay(dateTo, tenant?.timezone || 'UTC'));
+        end.setUTCDate(end.getUTCDate() + 1);
+        filter.date.$lt = end;
+      }
     }
   }
-} else {
-  if (dateFrom || dateTo) {
-    filter.date = {};
-    if (dateFrom) filter.date.$gte = normalizeDay(dateFrom, 
-      tenant?.timezone || 'UTC'
-     // tz
-    ); // ✅
-    if (dateTo) {
-     const end = new Date(normalizeDay(dateTo, tenant?.timezone || 'UTC'
-    //  tz
-    ));
-end.setUTCDate(end.getUTCDate() + 1);
-
-      filter.date.$lt = end;
-    }
-  }
-}
     // if (status === 'active') {
     //   filter.isActive = true;
     //   filter.date     = { $gte: dateFrom ? new Date(Math.max(new Date(dateFrom), today)) : today };
@@ -4472,6 +4586,7 @@ exports.revokeRemotePermission = async (req, res) => {
 
     await permission.revoke(adminId, reason);
 
+    
     // ✅ email after revoke
 const user = await User.findOne({
   _id: userId,
@@ -4492,6 +4607,10 @@ if (user?.email) {
         .select('name')
         .lean())?.name ?? 'Unknown'
     : 'All branches';
+
+    // Notifications — fire-and-forget, exactly like the email below.
+    permission.branchName = branchName;
+    RemotePermissionNotificationService.sendRevoked(permission);
 
   sendEmailSafe(
     { tenantId: req.tenantId, userId: adminId, action: 'revokeRemotePermissionEmail' },

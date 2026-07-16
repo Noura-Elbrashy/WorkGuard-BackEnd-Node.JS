@@ -82,9 +82,20 @@ module.exports = async (req, res, next) => {
 
     // console.log("TENANT FOUND:", tenant);
 
-    if (!tenant) {
-      return res.status(404).json({ message: 'Company not found' });
-    }
+    // مؤقت للدومين 
+if (!tenant) {
+  if (process.env.USE_DEFAULT_TENANT === 'true') {
+    return next();
+  }
+
+  return res.status(404).json({
+    message: 'Company not found'
+  });
+}
+// دا الصح الاصلي -->
+    // if (!tenant) {
+    //   return res.status(404).json({ message: 'Company not found' });
+    // }
 
     req.tenantId = tenant._id;
 

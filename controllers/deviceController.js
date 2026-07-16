@@ -995,6 +995,7 @@ const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
 
 /* ============================================================
    REGISTER DEVICE
+    ""is no longer supported.""
    ============================================================ */
 exports.registerDevice = async (req, res) => {
   try {

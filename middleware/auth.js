@@ -139,7 +139,7 @@
 
 
 
-// middleware/authMiddleware.js
+// middleware/auth.js
 // ✅ tenantId بيتجاب من الـ JWT ويتحط على req.tenantId
 // ✅ User.findOne بـ tenantId بدل findById
 

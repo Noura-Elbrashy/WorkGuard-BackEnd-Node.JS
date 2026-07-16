@@ -76,10 +76,20 @@
 const User = require('../models/User');
 
 module.exports = async function enforceAdminScopeForCreation(admin, payload) {
-  if (!admin.adminScope?.branches?.length)
-    throw new Error('Admin scope not configured');
 
-  if (admin.adminScope?.type === 'GLOBAL') return;
+  
+  
+ if (admin.adminScope?.type === 'GLOBAL') return;
+  if (
+      admin.adminScope?.type === 'BRANCH' &&
+      !admin.adminScope?.branches?.length
+  ) {
+      throw new Error('Admin scope not configured');
+  }
+  // if (!admin.adminScope?.branches?.length)
+  //   throw new Error('Admin scope not configured');
+
+ 
 
   const allowedBranches = admin.adminScope.branches.map(String);
 

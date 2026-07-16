@@ -1118,6 +1118,41 @@ async function canAccessUserOrSelf(admin, userId) {
   }
 }
 
+
+
+//
+async function getScopedAdmins(user) {
+
+    return User.find({
+
+        tenantId: user.tenantId,
+
+        role: 'admin',
+
+        isActive: true,
+
+        $or: [
+
+            {
+                'adminScope.type': 'GLOBAL'
+            },
+
+            {
+                'adminScope.type': 'BRANCH',
+
+                'adminScope.branches': {
+                    $in: user.branches
+                }
+            }
+
+        ]
+
+    })
+    .select('_id')
+    .lean();
+
+}
+
 module.exports = {
   isGlobalAdmin,
   canAccessUser,
@@ -1129,6 +1164,7 @@ module.exports = {
   canModifyPermission,
   getAllowedBranchesSet,
   canAccessUserOrSelf,
+  getScopedAdmins,
 };
 
 

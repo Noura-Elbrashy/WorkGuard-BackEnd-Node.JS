@@ -3325,7 +3325,10 @@ const getHolidaysMap            = require('../helpers/getHolidaysMap');
 const recalculateDayForUser     = require('../helpers/recalculateDayForUser');
 const assertCanManageLeave      = require('../helpers/assertCanManageLeave');
 const { normalizeDay,resolveTimezone }          = require('../helpers/normalizeDay');
+const { formatDateWithTZ } = require('../helpers/formatDateWithTZ');
 
+const NotificationService = require('../services/notifications/notification.service');
+const NOTIFICATION_TYPES = require('../services/notifications/notification.types');
 
 // ─────────────────────────────────────────────────────────────
 // Helpers
@@ -3352,14 +3355,7 @@ const { normalizeDay,resolveTimezone }          = require('../helpers/normalizeD
 //   return `${datePart}, ${timePart} (${tz})`;
 // }
 
-function formatDateWithTZ(date, timezone) {
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone: timezone,
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  }).format(new Date(date));
-}
+
 
 // async function resolveUserTimezone(user, tenantTz) {
 //   if (!user?.branches?.[0]) return tenantTz;
@@ -3631,6 +3627,59 @@ const endFormatted = effectiveDates.length
         );
       } catch (e) { console.warn('Admin leave notification failed:', e.message); }
     }
+
+    //Notifications 
+    try {
+await NotificationService.send({
+    tenantId: req.tenantId,
+    userId: user._id,
+    type: NOTIFICATION_TYPES.LEAVE_SUBMITTED,
+
+    params: {
+        leaveTypeLabel,
+        startDate: startFormatted,
+        endDate: endFormatted,
+        branchName,
+    },
+
+    entityType: 'Leave',
+    entityId: leave._id,
+    link: `/leaves/${leave._id}`,
+});
+
+
+
+//
+
+
+if (admins.length) {
+    await NotificationService.send({
+        tenantId: req.tenantId,
+
+        userIds: admins.map(a => a._id),
+
+        type: NOTIFICATION_TYPES.LEAVE_ADMIN_NEW_REQUEST,
+
+        params: {
+            employeeName: user.name,
+            leaveTypeLabel,
+            startDate: startFormatted,
+            endDate: endFormatted,
+            branchName,
+        },
+
+        entityType: 'Leave',
+        entityId: leave._id,
+        link: '/admin/leaves',
+    });
+}
+} catch (err) {
+  console.warn("Notification delivery failed:", err);
+}
+
+
+
+
 
     return res.status(201).json({ message: 'Leave submitted successfully', leave });
 
@@ -4204,7 +4253,7 @@ const tz =
 
     const branch = await Branch.findOne({ _id: resolvedBranchId, tenantId: req.tenantId })
       .select('name').lean().session(session);
-
+const branchName = branch?.name || "—";
 
 // const tenantTz = req.tenantTimezone;
 
@@ -4418,6 +4467,41 @@ const endFormatted = effectiveDates.length
      await Log.create({ tenantId: req.tenantId, userId: actorId, action: 'notifyUserLeaveApproved', status: 'error', reason: emailErr?.message, metadata: { leaveId: leave._id, to: user.email } }).catch(() => {});
     }
 
+
+    const leaveTypeLabelMap = {
+    annual: 'Annual Leave',
+    sick: 'Sick Leave',
+    unpaid: 'Unpaid Leave',
+};
+
+const leaveTypeLabel =
+    leaveTypeLabelMap[leave.leaveType] || leave.leaveType;
+//Notifications 
+
+try {
+  await NotificationService.send({
+    tenantId: req.tenantId,
+    userId: user._id,
+
+    type: NOTIFICATION_TYPES.LEAVE_APPROVED,
+
+  params: {
+  leaveTypeLabel,
+  startDate: startFormatted,
+  endDate: endFormatted,
+  branchName,
+},
+
+    entityType: 'Leave',
+    entityId: leave._id,
+    link: `/leaves/${leave._id}`,
+  });
+
+} catch (err) {
+  console.warn('Leave approved notification failed:', err);
+}
+
+
     return res.json({ message: 'Leave approved successfully', 
       leave: {
   ...leave.toObject(),
@@ -4467,7 +4551,13 @@ exports.rejectLeave = async (req, res) => {
   : null;
 
 const tz = resolveTimezone(branchDoc, req.tenant);
+const branch = leave.branch
+  ? await Branch.findById(leave.branch)
+      .select("name")
+      .lean()
+  : null;
 
+const branchName = branch?.name || "—";
 /* ─── Update leave ─── */
     leave.status          = 'rejected';
     leave.decision        = 'rejected';
@@ -4501,6 +4591,14 @@ const tzRaw =
 const tzLabel = tzRaw.replace('_', ' ');
 
 const effectiveDates = leave.metadata?.effectiveDates || [];
+const leaveTypeLabelMap = {
+  annual: 'Annual Leave',
+  sick: 'Sick Leave',
+  unpaid: 'Unpaid Leave',
+};
+
+const leaveTypeLabel =
+  leaveTypeLabelMap[leave.leaveType] || leave.leaveType;
 
 const startFormatted = effectiveDates.length
   ? formatDateWithTZ(effectiveDates[0], tzRaw)
@@ -4519,7 +4617,7 @@ const endFormatted = effectiveDates.length
 <p>Dear ${user.name},</p>
 <p>Your leave request has been rejected.</p>
 
-<p><strong>Leave Type:</strong> ${leave.leaveType}</p>
+<p><strong>Leave Type:</strong>${leaveTypeLabel}</p>
 <p><strong>Period:</strong> From ${startFormatted} to ${endFormatted}</p>
 <p><strong>Timezone:</strong> ${tzLabel}</p>
 <p><strong>Working Days:</strong> ${
@@ -4537,6 +4635,33 @@ const endFormatted = effectiveDates.length
     } catch (e) {
       Log.create({ tenantId: req.tenantId, userId: actorId, action: 'notifyUserLeaveRejected', status: 'error', reason: e.message, metadata: { leaveId: leave._id } }).catch(() => {});
     }
+
+
+    //notification
+    try {
+  await NotificationService.send({
+    tenantId: req.tenantId,
+    userId: leave.user,
+
+    type: NOTIFICATION_TYPES.LEAVE_REJECTED,
+
+    params: {
+      leaveTypeLabel,
+      startDate: startFormatted,
+      endDate: endFormatted,
+      branchName,
+      rejectionReason: leave.rejectionReason,
+    },
+
+    entityType: 'Leave',
+    entityId: leave._id,
+    link: `/leaves/${leave._id}`,
+  });
+
+} catch (err) {
+  console.warn("Leave rejected notification failed:", err);
+}
+
 
     return res.json({ message: 'Leave rejected successfully',
       
@@ -4559,288 +4684,6 @@ const endFormatted = effectiveDates.length
 /* ============================================================
    CANCEL LEAVE
    ============================================================ */
-
-
-// exports.cancelLeave = async (req, res) => {
-//   const session = await mongoose.startSession();
-//   session.startTransaction();
-
-//   try {
-//     const { cancelFromDate } = req.body;
-//     const leaveId = req.params.id;
-//     const actorId = req.user._id;
-//     const isAdmin = req.user.role === 'admin';
-
-//     const leave = await Leave.findOne({
-//       _id: leaveId,
-//       tenantId: req.tenantId
-//     }).session(session);
-
-//     if (!leave) throw new Error('Leave not found');
-
-//     assertCanManageLeave(req, leave);
-
-//     const actorUser = await User.findOne({
-//       _id: actorId,
-//       tenantId: req.tenantId
-//     }).select('name email').lean();
-
-//     const cancelledBy = {
-//       role: isAdmin ? 'admin' : 'employee',
-//       userId: actorId,
-//       name: actorUser?.name || actorUser?.email || 'System'
-//     };
-
-//     /* ───────────── Pending ───────────── */
-//     if (leave.status === 'pending') {
-//       leave.status = 'cancelled';
-//       leave.decision = 'cancelled';
-//       leave.decidedBy = actorId;
-//       leave.decidedAt = new Date();
-
-//       leave.metadata = {
-//         ...(leave.metadata || {}),
-//         cancelledBy,
-//         cancelledAt: new Date()
-//       };
-
-//       await leave.save({ session });
-//       await session.commitTransaction();
-//       session.endSession();
-
-//       return res.json({ message: 'Pending leave cancelled successfully', leave });
-//     }
-
-//     /* ───────────── Approved ───────────── */
-//     if (leave.status !== 'approved')
-//       throw new Error('Leave cannot be cancelled in current state');
-
-//     if (!isAdmin)
-//       throw new Error('Only admin can cancel approved leave');
-
-//     const user = await User.findOne({
-//       _id: leave.user,
-//       tenantId: req.tenantId
-//     }).select('branches name email').lean();
-
-//     const branchId = leave.branch || user.branches?.[0] || null;
-
-//     const branchDoc = branchId
-//       ? await Branch.findById(branchId).select('timezone').lean()
-//       : null;
-
-//     const tz =
-//       leave.metadata?.timezoneSnapshot?.timezone ||
-//       resolveTimezone(branchDoc, req.tenant);
-
-//     /* ───────────── Dates ───────────── */
-//     const sNorm = normalizeDay(leave.startDate, tz);
-//     const eNorm = normalizeDay(leave.endDate, tz);
-//     const allDays = iterateDatesInclusive(sNorm, eNorm);
-
-//     const cancelFrom = normalizeDay(cancelFromDate || leave.startDate, tz);
-
-
-//     if (cancelFrom < sNorm) {
-//   throw new Error('cancelFromDate cannot be before leave start date');
-// }
-
-//     const cancelFromTime = cancelFrom.getTime();
-
-//     const daysToCancel = allDays.filter(d => d.getTime() >= cancelFromTime);
-//     const daysToKeep = allDays.filter(d => d.getTime() < cancelFromTime);
-
-//     /* ───────────── Payroll Lock ───────────── */
-//     const lockedDays = [];
-//     for (const d of allDays) {
-//       const locked = await isPayrollLocked(leave.user, d, req.tenantId,null, tz);
-//       if (locked) lockedDays.push(isoDate(d));
-//     }
-
-//     if (lockedDays.length && !req.body.forceCancel) {
-//       await session.abortTransaction();
-//       session.endSession();
-//       return res.status(409).json({
-//         requiresConfirmation: true,
-//         lockedDays,
-//         message: 'Some days are payroll locked'
-//       });
-//     }
-
-//     /* ───────────── Balance Fix ───────────── */
-//    // const totalDays = allDays.length;
-
-//    const totalDays =
-//   leave.metadata?.effectiveDates?.length || allDays.length;
-
-//     const paidDays = leave.metadata?.paidDays || 0;
-
-//     const paidPerDay = totalDays > 0 ? paidDays / totalDays : 0;
-
-//     const cancelledPaidDays = Math.min(
-//   leave.metadata?.paidDays || 0,
-//   Math.round(daysToCancel.length * paidPerDay)
-// );
-//     const cancelledUnpaidDays = daysToCancel.length - cancelledPaidDays;
-
-//     const safePaid = cancelledPaidDays;
-// const safeUnpaid = Math.max(0, cancelledUnpaidDays);
-
-
-//     await UserLeaveYear.updateOne(
-//       { tenantId: req.tenantId, user: leave.user, year: leave.leaveYear },
-//       {
-//         // $inc: {
-//         //   ...(leave.leaveType === 'annual' && {
-//         //     'annual.usedPaid': -cancelledPaidDays
-//         //   }),
-//         //   ...(leave.leaveType === 'sick' && {
-//         //     'sick.usedPaid': -cancelledPaidDays
-//         //   }),
-//         //   ...(cancelledUnpaidDays > 0 && {
-//         //     'unpaid.unpaidLeaveDays': -cancelledUnpaidDays
-//         //   })
-//         // },
-//         $inc: {
-//   ...(leave.leaveType === 'annual' && {
-//     'annual.usedPaid': -safePaid
-//   }),
-//   ...(leave.leaveType === 'sick' && {
-//     'sick.usedPaid': -safePaid
-//   }),
-//   ...(safeUnpaid > 0 && {
-//     'unpaid.unpaidLeaveDays': -safeUnpaid
-//   }),
-// },
-//         $set: { lastCalculatedAt: new Date() }
-//       },
-//       { session }
-//     );
-
-//     /* ───────────── Update Leave ───────────── */
-//     if (daysToKeep.length > 0) {
-
-//       const oneDay = 24 * 60 * 60 * 1000;
-// leave.endDate = new Date(cancelFrom.getTime() - oneDay);
-
-//       // leave.endDate = new Date(cancelFrom.getTime() - 86400000);
-//     } else {
-//       leave.status = 'cancelled';
-//       leave.decision = 'cancelled';
-//     }
-
-//     leave.decidedBy = actorId;
-//     leave.decidedAt = new Date();
-
-//     leave.metadata = {
-//       ...(leave.metadata || {}),
-//       cancelledBy,
-//       lockedDays,
-//       partialCancel: daysToKeep.length > 0,
-//       cancelledFrom: isoDate(cancelFrom),      cancelledDays: daysToCancel.map(d => isoDate(d))
-
-//       //cancelledDays: daysToCancel.length
-//     };
-
-//     await leave.save({ session });
-
-//     await session.commitTransaction();
-//     session.endSession();
-
-//     /* ───────────── Recalculate ───────────── */
-//     for (const d of daysToCancel) {
-//       if (lockedDays.includes(isoDate(d))) continue;
-//       await recalculateDayForUser(leave.user, req.tenantId, d).catch(() => {});
-//     }
-
-//     /* ───────────── Email ───────────── */
-//     try {
-
-
-//   //     const tzLabel =
-//   // leave.metadata?.timezoneSnapshot?.timezone || tz;
-
-
-//   const tzRaw =
-//   leave.metadata?.timezoneSnapshot?.timezone || tz;
-
-// const tzLabel = tzRaw.replace('_', ' ');
-
-//   const cancelFromFormatted = formatDateWithTZ(
-//   cancelFrom,
-//   tzRaw
-// );
-
-// const effectiveDates = leave.metadata?.effectiveDates || [];
-
-// const startFormatted = effectiveDates.length
-//   ? formatDateWithTZ(effectiveDates[0], tzRaw)
-//   : formatDateWithTZ(leave.startDate, tzRaw);
-
-// const endFormatted = effectiveDates.length
-//   ? formatDateWithTZ(
-//       effectiveDates[effectiveDates.length - 1],
-//       tzRaw
-//     )
-//   : formatDateWithTZ(leave.endDate, tzRaw);
-
-//       await sendAlert(
-//   user.email,
-//   'Leave Cancelled',
-//   `
-//   <h3>Leave Cancelled</h3>
-
-//   <p>Dear ${user.name},</p>
-
-//   ${
-//     daysToKeep.length > 0
-//       ? `<p>Your leave has been <strong>partially cancelled</strong>.</p>
-//          <p><strong>Cancelled From:</strong> ${cancelFromFormatted}</p>`
-//       : `<p>Your leave has been <strong>fully cancelled</strong>.</p>`
-//   }
-
-//   <p><strong>Original Period:</strong> From ${startFormatted} to ${endFormatted}</p>
-
-//   <p><strong>Timezone:</strong> ${tzLabel}</p>
-
-//   <p><strong>Working Days:</strong> ${
-//   leave.metadata?.effectiveDates?.length || leave.totalDays
-// }</p>
-
-//   ${
-//     daysToKeep.length > 0
-//       ? `<p><strong>Remaining Days:</strong> ${leave.metadata?.effectiveDates?.length - daysToCancel.length}</p>`
-//       : ''
-//   }
-
-//   <p>Best regards,<br/>Human Resources Department</p>
-//   `,
-//   true,
-//   req.tenantId
-// );
-//     } catch (_) {}
-
-//     return res.json({
-//       message: 'Leave cancelled successfully',
-//       leave: {
-//         ...leave.toObject(),
-//         timezone:
-//           leave.metadata?.timezoneSnapshot?.timezone || tz
-//       },
-//       lockedDays
-//     });
-
-//   } catch (err) {
-//     await session.abortTransaction();
-//     session.endSession();
-//     return res.status(400).json({
-//       message: err.message || 'Failed to cancel leave'
-//     });
-//   }
-// };
-
-
-
 
 
 
@@ -4867,6 +4710,14 @@ exports.cancelLeave = async (req, res) => {
     }).session(session);
 
     if (!leave) throw new Error('Leave record not found.');
+
+    const branch = leave.branch
+  ? await Branch.findById(leave.branch)
+      .select("name")
+      .lean()
+  : null;
+
+const branchName = branch?.name || "—";
 
     assertCanManageLeave(req, leave);
 
@@ -4910,6 +4761,47 @@ exports.cancelLeave = async (req, res) => {
       await session.commitTransaction();
       session.endSession();
 
+      const tz =
+  leave.metadata?.timezoneSnapshot?.timezone ||
+  req.tenant?.timezone ||
+  'UTC';
+
+ 
+
+const leaveTypeLabelMap = {
+  annual: "Annual Leave",
+  sick: "Sick Leave",
+  unpaid: "Unpaid Leave",
+};
+
+const leaveTypeLabel =
+  leaveTypeLabelMap[leave.leaveType] || leave.leaveType;
+//notification
+try {
+  await NotificationService.send({
+    tenantId: req.tenantId,
+    userId: leave.user,
+
+    type: NOTIFICATION_TYPES.LEAVE_CANCELLED,
+
+  params: {
+  partial: false,
+
+  leaveTypeLabel,
+
+  startDate: formatDateWithTZ(leave.startDate, tz),
+  endDate: formatDateWithTZ(leave.endDate, tz),
+  branchName,
+},
+
+    entityType: 'Leave',
+    entityId: leave._id,
+    link: `/leaves/${leave._id}`,
+  });
+} catch (err) {
+  console.warn("Leave cancellation notification failed:", err);
+}
+
       return res.json({
         message: 'Leave cancelled successfully.',
         leave,
@@ -4945,6 +4837,7 @@ exports.cancelLeave = async (req, res) => {
     const tz = leave.metadata?.timezoneSnapshot?.timezone
       || resolveTimezone(branchDoc, req.tenant);
 
+      
     /* ─── Normalize dates ─── */
     const sNorm     = normalizeDay(leave.startDate, tz);
     const eNorm     = normalizeDay(leave.endDate,   tz);
@@ -5167,6 +5060,41 @@ exports.cancelLeave = async (req, res) => {
       });
     }
 
+//notification
+const leaveTypeLabelMap = {
+  annual: "Annual Leave",
+  sick: "Sick Leave",
+  unpaid: "Unpaid Leave",
+};
+
+const leaveTypeLabel =
+  leaveTypeLabelMap[leave.leaveType] || leave.leaveType;
+
+    try {
+  await NotificationService.send({
+    tenantId: req.tenantId,
+    userId: leave.user,
+
+    type: NOTIFICATION_TYPES.LEAVE_CANCELLED,
+
+  params: {
+  partial: daysToKeep.length > 0,
+  cancelledFrom: cancelFromFormatted,
+
+  leaveTypeLabel,
+
+  startDate: startFormatted,
+  endDate: endFormatted,
+  branchName,
+},
+
+    entityType: 'Leave',
+    entityId: leave._id,
+    link: `/leaves/${leave._id}`,
+  });
+} catch (err) {
+  console.warn("Leave cancelled notification failed:", err);
+}
     /* ─── Response ─── */
     return res.json({
       message: daysToKeep.length > 0
@@ -5201,274 +5129,6 @@ exports.cancelLeave = async (req, res) => {
   }
 };
 
-
-// exports.cancelLeave = async (req, res) => {
-//   const session = await mongoose.startSession();
-//   session.startTransaction();
-
-//   try {
-//     const { cancelFromDate } = req.body;
-//     const leaveId = req.params.id;
-//     const actorId = req.user._id;
-//     const isAdmin = req.user.role === 'admin';
-
-//     const leave = await Leave.findOne({
-//       _id: leaveId,
-//       tenantId: req.tenantId
-//     }).session(session);
-
-//     if (!leave) throw new Error('Leave not found');
-
-//     assertCanManageLeave(req, leave);
-
-//     const actorUser = await User.findOne({
-//       _id: actorId,
-//       tenantId: req.tenantId
-//     }).select('name email').lean();
-
-//     const cancelledBy = {
-//       role: isAdmin ? 'admin' : 'employee',
-//       userId: actorId,
-//       name: actorUser?.name || actorUser?.email || 'System'
-//     };
-
-//     /* ───────────── Pending ───────────── */
-//     if (leave.status === 'pending') {
-//       leave.status = 'cancelled';
-//       leave.decision = 'cancelled';
-//       leave.decidedBy = actorId;
-//       leave.decidedAt = new Date();
-//       leave.metadata = {
-//         ...(leave.metadata || {}),
-//         cancelledBy,
-//         cancelledAt: new Date()
-//       };
-//       await leave.save({ session });
-//       await session.commitTransaction();
-//       session.endSession();
-//       return res.json({ message: 'Pending leave cancelled successfully', leave });
-//     }
-
-//     /* ───────────── Approved: موظف ممنوع نهائياً ───────────── */
-//     // FIX #1: بمجرد ما الأدمن وافق، الموظف لا يملك حق الإلغاء بأي حال
-//     if (leave.status === 'approved' && !isAdmin) {
-//       throw new Error('Employees cannot cancel approved leave. Please contact your administrator.');
-//     }
-
-//     if (leave.status !== 'approved') {
-//       throw new Error('Leave cannot be cancelled in current state');
-//     }
-
-//     /* ───────────── Resolve TZ early (نحتاجها لباقي الـ checks) ───────────── */
-//     const user = await User.findOne({
-//       _id: leave.user,
-//       tenantId: req.tenantId
-//     }).select('branches name email').lean();
-
-//     const branchId = leave.branch || user.branches?.[0] || null;
-//     const branchDoc = branchId
-//       ? await Branch.findById(branchId).select('timezone').lean()
-//       : null;
-
-//     const tz =
-//       leave.metadata?.timezoneSnapshot?.timezone ||
-//       resolveTimezone(branchDoc, req.tenant);
-
-//     /* ───────────── Dates ───────────── */
-//     const sNorm = normalizeDay(leave.startDate, tz);
-//     const eNorm = normalizeDay(leave.endDate, tz);
-//     const allDays = iterateDatesInclusive(sNorm, eNorm);
-
-//     /* ───────────── FIX #2: منع إلغاء إجازة انتهت بالكامل ───────────── */
-//     // نحسب "اليوم" بنفس التايم زون بتاع الإجازة عشان المقارنة تكون عادلة
-//     const todayNorm = normalizeDay(new Date(), tz);
-
-//     if (eNorm < todayNorm) {
-//       throw new Error(
-//         'Cannot cancel a leave that has already ended. All days have passed.'
-//       );
-//     }
-
-//     /* ───────────── FIX #3: cancelFrom لا يمكن أن يكون في الماضي ───────────── */
-//     // الأيام الفائتة لا تُلغى — الإلغاء يسري على المستقبل فقط
-//     // effectiveCancelFrom = max(cancelFromDate, todayNorm)
-//     const requestedCancelFrom = normalizeDay(cancelFromDate || leave.startDate, tz);
-
-//     // لا يقدر يحدد cancelFrom قبل بداية الإجازة
-//     if (requestedCancelFrom < sNorm) {
-//       throw new Error('cancelFromDate cannot be before leave start date');
-//     }
-
-//     // الحد الأدنى هو اليوم الحالي — الأيام الفائتة غير قابلة للإلغاء
-//     const effectiveCancelFrom = requestedCancelFrom > todayNorm
-//       ? requestedCancelFrom
-//       : todayNorm;
-
-//     const effectiveCancelFromTime = effectiveCancelFrom.getTime();
-
-//     const daysToCancel = allDays.filter(d => d.getTime() >= effectiveCancelFromTime);
-//     const daysToKeep   = allDays.filter(d => d.getTime() <  effectiveCancelFromTime);
-
-//     /* ───────────── FIX #4: لو كل الأيام المستقبلية صفر (كلها فاتت) ───────────── */
-//     // مثال: إجازة 5 أيام، 4 منهم فاتوا، واليوم الأخير اليوم → daysToCancel = [today]
-//     // لكن لو كلهم فاتوا → نمنع
-//     if (daysToCancel.length === 0) {
-//       throw new Error(
-//         'No future days remaining to cancel. All leave days have already passed.'
-//       );
-//     }
-
-//     /* ───────────── Payroll Lock ───────────── */
-//     const lockedDays = [];
-//     for (const d of daysToCancel) { // نفحص الأيام المراد إلغاؤها فقط (المستقبلية)
-//       const locked = await isPayrollLocked(leave.user, d, req.tenantId, null, tz);
-//       if (locked) lockedDays.push(isoDate(d));
-//     }
-
-//     if (lockedDays.length && !req.body.forceCancel) {
-//       await session.abortTransaction();
-//       session.endSession();
-//       return res.status(409).json({
-//         requiresConfirmation: true,
-//         lockedDays,
-//         message: 'Some days are payroll locked'
-//       });
-//     }
-
-//     /* ───────────── Balance Fix ───────────── */
-//     // نحسب النسبة بناءً على الأيام الفعلية (effectiveDates) وليس الـ allDays الكاملة
-//     const totalDays =
-//       leave.metadata?.effectiveDates?.length || allDays.length;
-
-//     const paidDays = leave.metadata?.paidDays || 0;
-//     const paidPerDay = totalDays > 0 ? paidDays / totalDays : 0;
-
-//     // نسترجع رصيد الأيام المستقبلية فقط (daysToCancel) وليس كل الإجازة
-//     const cancelledPaidDays = Math.min(
-//       leave.metadata?.paidDays || 0,
-//       Math.round(daysToCancel.length * paidPerDay)
-//     );
-//     const cancelledUnpaidDays = Math.max(0, daysToCancel.length - cancelledPaidDays);
-
-//     await UserLeaveYear.updateOne(
-//       { tenantId: req.tenantId, user: leave.user, year: leave.leaveYear },
-//       {
-//         $inc: {
-//           ...(leave.leaveType === 'annual' && cancelledPaidDays > 0 && {
-//             'annual.usedPaid': -cancelledPaidDays
-//           }),
-//           ...(leave.leaveType === 'sick' && cancelledPaidDays > 0 && {
-//             'sick.usedPaid': -cancelledPaidDays
-//           }),
-//           ...(cancelledUnpaidDays > 0 && {
-//             'unpaid.unpaidLeaveDays': -cancelledUnpaidDays
-//           }),
-//         },
-//         $set: { lastCalculatedAt: new Date() }
-//       },
-//       { session }
-//     );
-
-//     /* ───────────── Update Leave ───────────── */
-//     if (daysToKeep.length > 0) {
-//       // إجازة جزئية: نقلّص الإجازة لتنتهي عند آخر يوم يُحتفظ به
-//       const oneDay = 24 * 60 * 60 * 1000;
-//       leave.endDate = new Date(effectiveCancelFrom.getTime() - oneDay);
-//       // لا نغير الـ status — الإجازة لا تزال approved للأيام الماضية
-//     } else {
-//       // إلغاء كامل (كل الأيام مستقبلية)
-//       leave.status = 'cancelled';
-//       leave.decision = 'cancelled';
-//     }
-
-//     leave.decidedBy = actorId;
-//     leave.decidedAt = new Date();
-//     leave.metadata = {
-//       ...(leave.metadata || {}),
-//       cancelledBy,
-//       lockedDays,
-//       partialCancel: daysToKeep.length > 0,
-//       cancelledFrom: isoDate(effectiveCancelFrom), // نستخدم effectiveCancelFrom وليس requestedCancelFrom
-//       cancelledDays: daysToCancel.map(d => isoDate(d))
-//     };
-
-//     await leave.save({ session });
-//     await session.commitTransaction();
-//     session.endSession();
-
-//     /* ───────────── Recalculate ───────────── */
-//     // نعيد الحساب للأيام المستقبلية فقط (daysToCancel) وليس الماضية
-//     for (const d of daysToCancel) {
-//       if (lockedDays.includes(isoDate(d))) continue;
-//       await recalculateDayForUser(leave.user, req.tenantId, d).catch(() => {});
-//     }
-
-//     /* ───────────── Email ───────────── */
-//     try {
-//       const tzRaw =
-//         leave.metadata?.timezoneSnapshot?.timezone || tz;
-//       const tzLabel = tzRaw.replace('_', ' ');
-
-//       const cancelFromFormatted = formatDateWithTZ(effectiveCancelFrom, tzRaw);
-
-//       const effectiveDates = leave.metadata?.effectiveDates || [];
-//       const startFormatted = effectiveDates.length
-//         ? formatDateWithTZ(effectiveDates[0], tzRaw)
-//         : formatDateWithTZ(leave.startDate, tzRaw);
-//       const endFormatted = effectiveDates.length
-//         ? formatDateWithTZ(effectiveDates[effectiveDates.length - 1], tzRaw)
-//         : formatDateWithTZ(leave.endDate, tzRaw);
-
-//       // عدد الأيام المتبقية (المحتفظ بها) من effectiveDates
-//       const remainingWorkingDays = daysToKeep.length > 0
-//         ? (leave.metadata?.effectiveDates?.length || totalDays) - daysToCancel.length
-//         : 0;
-
-//       await sendAlert(
-//         user.email,
-//         'Leave Cancelled',
-//         `
-//         <h3>Leave Cancelled</h3>
-//         <p>Dear ${user.name},</p>
-//         ${
-//           daysToKeep.length > 0
-//             ? `<p>Your leave has been <strong>partially cancelled</strong>.</p>
-//                <p><strong>Cancelled From:</strong> ${cancelFromFormatted}</p>
-//                <p>Days before this date remain approved.</p>`
-//             : `<p>Your leave has been <strong>fully cancelled</strong>.</p>`
-//         }
-//         <p><strong>Original Period:</strong> From ${startFormatted} to ${endFormatted}</p>
-//         <p><strong>Timezone:</strong> ${tzLabel}</p>
-//         <p><strong>Working Days Cancelled:</strong> ${daysToCancel.length}</p>
-//         ${
-//           daysToKeep.length > 0
-//             ? `<p><strong>Remaining Approved Days:</strong> ${remainingWorkingDays}</p>`
-//             : ''
-//         }
-//         <p>Best regards,<br/>Human Resources Department</p>
-//         `,
-//         true,
-//         req.tenantId
-//       );
-//     } catch (_) {}
-
-//     return res.json({
-//       message: 'Leave cancelled successfully',
-//       leave: {
-//         ...leave.toObject(),
-//         timezone: leave.metadata?.timezoneSnapshot?.timezone || tz
-//       },
-//       lockedDays
-//     });
-
-//   } catch (err) {
-//     await session.abortTransaction();
-//     session.endSession();
-//     return res.status(400).json({
-//       message: err.message || 'Failed to cancel leave'
-//     });
-//   }
-// };
 
 /* ============================================================
    GET LEAVE SUMMARY

@@ -290,6 +290,7 @@
 const mongoose    = require('mongoose');
 const Branch      = require('../models/Branch');
 const User = require('../models/User');
+const Log =require('../models/Log');
 const { buildBranchScopeQuery } = require('../security/scopeQueryBuilder');
 const authorizeScopedResource   = require('../security/authorizeScopedResource');
 

@@ -1813,8 +1813,11 @@ const isPastHoliday                    = require('../helpers/isPastHoliday');
 const authorizeScopedResource          = require('../security/authorizeScopedResource');
 const enforceAdminScopeForCreation     = require('../security/enforceAdminScopeForCreation');
 const buildAdminScopeQuery             = require('../security/buildAdminScopeQuery');
-
+const NotificationService = require('../services/notifications/notification.service');
+const NOTIFICATION_TYPES = require('../services/notifications/notification.types');
 const getScopeTimezone = require('../helpers/getScopeTimezone');
+
+const HolidayNotificationService = require('../services/notifications/locales/holidayNotification.service');
 
 // ─────────────────────────────────────────────────────────────
 // Helper
@@ -2097,6 +2100,7 @@ const today = normalizeDay(new Date(), tz);
     );
 
     require('../helpers/holidaysCache').clear();
+    
     res.json({ message: 'Plan activated', plan });
 
   } catch (err) {
@@ -2380,7 +2384,8 @@ exports.getPlanHolidays = async (req, res) => {
     const pageNum  = Math.max(Number(page), 1);
     const limitNum = Math.min(Number(limit), 50);
 
-    const scopeQuery = buildAdminScopeQuery(req.user);
+    // const scopeQuery = buildAdminScopeQuery(req.user);
+    const scopeQuery = await buildAdminScopeQuery(req.user);
     const query      = { ...scopeQuery, plan: planId, tenantId: req.tenantId };
 
     const [holidays, total] = await Promise.all([
@@ -2407,6 +2412,7 @@ exports.getPlanHolidays = async (req, res) => {
    ============================================================ */
 exports.createHoliday = async (req, res) => {
   try {
+       
     const { name, startDate, endDate, scope = 'global', branch, user } = req.body;
 
     await enforceAdminScopeForCreation(req.user, { scope, branch, user });
@@ -2501,7 +2507,8 @@ exports.getHolidays = async (req, res) => {
     const pageNum  = Math.max(Number(page), 1);
     const limitNum = Math.min(Number(limit), 50);
 
-    const scopeQuery = buildAdminScopeQuery(req.user);
+    // const scopeQuery = buildAdminScopeQuery(req.user);
+    const scopeQuery = await buildAdminScopeQuery(req.user);
     const query      = { ...scopeQuery, tenantId: req.tenantId };
 
     if (year) {
@@ -2725,6 +2732,14 @@ exports.cancelHoliday = async (req, res) => {
     if (holiday.plan) await syncHolidayPlanStatus(holiday.plan, req.tenantId);
 
     require('../helpers/holidaysCache').clear();
+
+//notification
+try {
+  await HolidayNotificationService.sendCancelled(holiday);
+} catch (err) {
+  console.warn('Holiday cancellation notification failed:', err);
+}
+
     res.json({ message: 'Holiday cancelled', holiday });
 
   } catch (err) {
@@ -2772,6 +2787,17 @@ exports.activateHoliday = async (req, res) => {
     await holiday.save();
 
     require('../helpers/holidaysCache').clear();
+
+
+    //notification
+try {
+  await HolidayNotificationService.sendActivated(holiday);
+} catch (err) {
+  console.warn('Holiday activation notification failed:', err);
+}
+
+
+
     res.json({ message: 'Holiday activated', holiday });
 
   } catch (err) {

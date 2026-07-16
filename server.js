@@ -124,6 +124,10 @@
 //server.js
 const express = require("express");
 const mongoose = require("mongoose");
+// مؤقت 
+const defaultTenantResolver = require('./middleware/defaultTenantResolver');
+
+
 const tenantGuard = require('./middleware/tenantGuard');
 const { protect } = require('./middleware/auth');
 const tenantResolver = require('./middleware/tenantResolver');
@@ -145,6 +149,12 @@ const { apiLimiter } = require('./middleware/ratelimiter');
 
 
 
+const http = require("http");
+const createSocket = require("./config/socket");
+
+const { initSockets } = require("./sockets");
+
+const notificationRoutes = require("./routes/notification.routes");
 
 // const { startAgenda, stopAgenda } = require('./jobs/agenda');
 const { startCron, stopCron } = require('./jobs/cronJobs');
@@ -185,10 +195,11 @@ const subscriptionPlan =require ('./routes/Platform/subscriptionPlan.routes')
 const subscriptionRenewalRoutes = require('./routes/Platform/subscriptionRenewal');
 
 
-
+const { corsOriginValidator } = require("./config/cors");
 
 //------------------------------------
 const app = express();
+const httpServer = http.createServer(app);
 // app.use(helmet());
 app.use(
   helmet({
@@ -205,66 +216,53 @@ app.use(
 /* =====================
    CORS
 ===================== */
-// app.use(cors({
-//   origin: [
-//     "http://localhost:5173",
-//     "https://deluxe-crumble-cab6eb.netlify.app"
-//   ],
-//   methods: ["GET", "POST", "PUT", "DELETE",'PATCH', 'OPTIONS'],
-//   allowedHeaders: ["Content-Type", "Authorization"],
-//   credentials: true
-// }));
-
-const allowedOrigins = [
-  "http://localhost:5173",
-  "http://localhost:5174",
-
-  "https://work-guard-frontend.vercel.app",
-
-  "https://workguard-docs.vercel.app",
-  "https://deluxe-crumble-cab6eb.netlify.app"
-];
 
 
 // const allowedOrigins = [
 //   "http://localhost:5173",
 //   "http://localhost:5174",
-//    "https://workguard-docs.vercel.app",
+
+//   "https://work-guard-frontend.vercel.app",
+
+//   "https://workguard-docs.vercel.app",
 //   "https://deluxe-crumble-cab6eb.netlify.app"
 // ];
 
+
+
+
+const io = createSocket(httpServer);
+
+initSockets(io);
+
+// app.use(cors({
+
+// origin: function (origin, callback) {
+//   if (!origin) return callback(null, true);
+
+//   if (
+//     origin.includes("localhost") ||
+//     origin.endsWith(".vercel.app") ||
+//     allowedOrigins.includes(origin)
+//   ) {
+//     return callback(null, true);
+//   }
+
+//   return callback(new Error("Not allowed by CORS"));
+// },
+
+//   methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+//   allowedHeaders: ["Content-Type", "Authorization"],
+//   credentials: true
+// }))
+
 app.use(cors({
-//   origin: function (origin, callback) {
-//     if (!origin) return callback(null, true);
-
-//     if (
-//   origin.includes("localhost") ||
-//   allowedOrigins.includes(origin)
-// )
-// {
-//       return callback(null, true);
-//     }
-
-//     return callback(new Error("Not allowed by CORS"));
-//   },
-origin: function (origin, callback) {
-  if (!origin) return callback(null, true);
-
-  if (
-    origin.includes("localhost") ||
-    origin.endsWith(".vercel.app") ||
-    allowedOrigins.includes(origin)
-  ) {
-    return callback(null, true);
-  }
-
-  return callback(new Error("Not allowed by CORS"));
-},
-
-  methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-  allowedHeaders: ["Content-Type", "Authorization"],
-  credentials: true
-}));
+    origin:corsOriginValidator,
+    methods:["GET","POST","PUT","DELETE","PATCH","OPTIONS"],
+    allowedHeaders:["Content-Type","Authorization"],
+    credentials:true
+}))
+;
 
 
 //
@@ -303,7 +301,8 @@ app.use('/api', apiLimiter);
    Routes
 ===================== */
 app.use(tenantResolver);
-
+// مؤقت لللدومين 
+app.use(defaultTenantResolver);
 
 // app.use('/api', protect, checkTenantActive);
 
@@ -326,6 +325,8 @@ app.use(
 // Protected routes
 
 app.use('/api', protect,checkTenantActive,tenantGuard,tenantContext);
+
+app.use('/api/notifications', notificationRoutes);
 
 app.use('/api/subscription-status', subscriptionStatusRoutes);
 app.use('/api/users', userRoutes);
@@ -412,7 +413,7 @@ mongoose.connect(process.env.MONGO_URI)
 
     console.log("Cron started");
 
-    server = app.listen(PORT, () => {
+    server =  httpServer.listen(PORT, () => {
       console.log(`🚀 Server running on port ${PORT}`);
     });
   })

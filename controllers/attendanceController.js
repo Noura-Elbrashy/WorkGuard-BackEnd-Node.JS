@@ -6765,7 +6765,7 @@ const formatDate = (date, timezone = 'UTC') => {
 // ─────────────────────────────────────────────────────────────
 // verifyAndRegisterDevice (بدون أي تغيير)
 // ─────────────────────────────────────────────────────────────
-const verifyAndRegisterDevice = async (user, deviceInfo, req) => {
+const verifyAndRegisterDevice = async (user, deviceInfo,branch, req) => {
   const { deviceId, browserFingerprint, userAgent, platform } = deviceInfo || {};
 
   if (!deviceId) {
@@ -6848,6 +6848,18 @@ const verifyAndRegisterDevice = async (user, deviceInfo, req) => {
         userAgent,
         status:   'pending',
       }).catch(() => {});
+
+        DeviceNotificationService.sendPendingApproval({
+    tenantId: user.tenantId,
+    employee: user,
+    branchName: branch?.name,
+    //device,
+    deviceName: platform,
+
+    deviceId,
+
+    registeredAt: device.registeredAt,
+  });
     }
 
     return {
@@ -7449,7 +7461,7 @@ exports.checkIn = async (req, res) => {
     // ─────────────────────────────
     // Device validation
     // ─────────────────────────────
-    const deviceCheck = await verifyAndRegisterDevice(user, deviceInfo, req);
+    const deviceCheck = await verifyAndRegisterDevice(user, deviceInfo,branch, req);
     if (!deviceCheck.approved) {
       return res.status(
         deviceCheck.status === 'disabled' ? 403 :
@@ -7774,7 +7786,7 @@ if (lastEmployment?.status !== 'active')
     if (!user.branches.some(b => b._id.toString() === branchId))
       return res.status(400).json({ message: 'Invalid branch or user not assigned to this branch' });
 
-    const deviceCheck = await verifyAndRegisterDevice(user, deviceInfo, req);
+    const deviceCheck = await verifyAndRegisterDevice(user, deviceInfo,branch, req);
     if (!deviceCheck.approved) {
       return res.status(
         deviceCheck.status === 'disabled' ? 403 :
@@ -7935,7 +7947,7 @@ const { summaryDate, queryStart, queryEnd } = getDayBoundaries(new Date(), tz);
         throw Object.assign(new Error('Invalid branch'), { status: 400 });
       if (!deviceInfo?.deviceId) throw Object.assign(new Error('Device information is required'), { status: 400 });
 
-      const deviceCheck = await verifyAndRegisterDevice(user, deviceInfo, req);
+      const deviceCheck = await verifyAndRegisterDevice(user, deviceInfo,branch, req);
       if (!deviceCheck.approved) throw Object.assign(new Error('Device not approved'), { status: 403 });
 
       await handleBiometricsOnCheck({ user, biometricVerified, type: 'recordUnpaidAbsence', req });

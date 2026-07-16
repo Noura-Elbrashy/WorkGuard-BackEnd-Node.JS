@@ -1435,7 +1435,9 @@ exports.loginUser = async (req, res) => {
       // console.log('Password mismatch for user:', email);
       return res.status(400).json({ success: false, message: 'Email or password is incorrect' });
     }
-
+const tenant = await Tenant.findById(user.tenantId)
+  .select("timezone")
+  .lean();
     // ✅ tenantId في الـ JWT — بيتحط على req.tenantId في كل request
     const token = jwt.sign(
       {
@@ -1454,6 +1456,7 @@ exports.loginUser = async (req, res) => {
       success: true,
       message: 'Login successful',
       token,
+       tenantTimezone: tenant?.timezone || "UTC",
       user: { id: user._id, name: user.name, email: user.email, role: user.role, adminScope: user.adminScope || null },
     });
 

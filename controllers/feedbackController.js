@@ -5,7 +5,8 @@ const Feedback = require('../models/Feedback');
 const User     = require('../models/User');
 const Log      = require('../models/Log');
 const scopeGuard = require('../security/scopeGuard');
-
+const NotificationService = require('../services/notifications/notification.service');
+const NOTIFICATION_TYPES = require('../services/notifications/notification.types');
 const { sendAlert } = require('../config/nodemailer');
 
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
@@ -140,6 +141,29 @@ exports.addFeedback = async (req, res) => {
         );
     }
  
+    // Notifications
+    if (feedback.visibleToEmployee) {
+      try {
+        await NotificationService.send({
+          tenantId: req.tenantId,
+          userId: userId,
+
+          type: NOTIFICATION_TYPES.FEEDBACK_RECEIVED,
+
+          params: {
+            isWarning: feedback.isWarning,
+          },
+
+          entityType: 'Feedback',
+          entityId: feedback._id,
+          link: `/profile/${userId}`,
+        });
+      } catch (err) {
+        console.warn('Feedback notification failed:', err);
+      }
+    }
+
+    
     res.status(201).json({ message: 'Feedback added', feedback });
  
   } catch (err) {

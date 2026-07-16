@@ -62,6 +62,8 @@ const LOG_ACTIONS = [
   'daily_recalculate_user_day',
   'daily_recalculate_error',
 
+  //branch
+  'createBranch',
   // Device / Biometrics / Security
   'newDeviceRegistration',
   'newDeviceRegistrationEmailFailed',
