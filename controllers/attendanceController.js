@@ -6734,6 +6734,7 @@ const { applyAdminOverrideEffects }   = require('../helpers/adminDayOverrideEffe
 const scopeGuard                      = require('../security/scopeGuard');
 const { normalizeDay, resolveTimezone, getDayBoundaries } = require('../helpers/normalizeDay');
 const { buildDateRange } = require('../helpers/buildDateRange');
+const DeviceNotificationService = require('../services/notifications/locales/deviceNotification.service');
 
 const cache                           = require('../services/cacheService');
 const cacheKeys                       = require('../services/cacheKeys');
