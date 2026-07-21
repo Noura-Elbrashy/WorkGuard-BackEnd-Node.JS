@@ -48,19 +48,6 @@ const TenantSettings = require('../models/TenantSettings');
 // ─────────────────────────────────────────────────────────────
 // Default transporter — من الـ .env
 // ─────────────────────────────────────────────────────────────
-const defaultTransporter = nodemailer.createTransport({
-  host: "smtp.gmail.com",
-  port: 587,
-  secure: false,
-  requireTLS: true,
-  auth: {
-    user: process.env.EMAIL_USER,
-    pass: process.env.EMAIL_PASS,
-  },
-  connectionTimeout: 30000,
-  greetingTimeout: 30000,
-  socketTimeout: 30000,
-});
 // const defaultTransporter = nodemailer.createTransport({
 //   service: 'gmail',
 //   auth: {
@@ -68,18 +55,27 @@ const defaultTransporter = nodemailer.createTransport({
 //     pass: process.env.EMAIL_PASS,
 //   },
 // });
-defaultTransporter.verify((error) => {
-  if (error) {
-    console.error("SMTP Verify Error:", error);
-  } else {
-    console.log("✅ SMTP Server is ready");
-  }
+
+const defaultTransporter = nodemailer.createTransport({
+  host: "smtp-relay.brevo.com",
+  port: 587,
+  secure: false,
+  auth: {
+    user: process.env.EMAIL_USER,
+    pass: process.env.EMAIL_PASS,
+  },
 });
 // ─────────────────────────────────────────────────────────────
 // getTransporter — internal helper
 // ─────────────────────────────────────────────────────────────
 async function getTransporter(tenantId) {
-  if (!tenantId) return { transporter: defaultTransporter, fromEmail: process.env.EMAIL_USER, fromName: 'WorkGuard' };
+  // if (!tenantId) return { transporter: defaultTransporter, fromEmail: process.env.EMAIL_USER, fromName: 'WorkGuard' };
+if (!tenantId)
+  return {
+    transporter: defaultTransporter,
+    fromEmail: process.env.EMAIL_FROM || process.env.EMAIL_USER,
+    fromName: 'WorkGuard'
+  };
 
   try {
     const settingsDoc = await TenantSettings.findOne({ tenantId });
@@ -104,7 +100,12 @@ async function getTransporter(tenantId) {
     console.error('[nodemailer] Failed to load tenant settings, using default:', err.message);
   }
 
-  return { transporter: defaultTransporter, fromEmail: process.env.EMAIL_USER, fromName: 'WorkGuard' };
+  // return { transporter: defaultTransporter, fromEmail: process.env.EMAIL_USER, fromName: 'WorkGuard' };
+  return {
+  transporter: defaultTransporter,
+  fromEmail: process.env.EMAIL_FROM || process.env.EMAIL_USER,
+  fromName: 'WorkGuard'
+};
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -120,26 +121,17 @@ async function getTransporter(tenantId) {
 const sendAlert = async (to, subject, body, isHtml = false, tenantId = null) => {
   try {
     const { transporter, fromEmail, fromName } = await getTransporter(tenantId);
-console.log(process.env.EMAIL_USER);
-console.log(process.env.EMAIL_PASS?.length);
-    // await transporter.sendMail({
-    //   from: `"${fromName}" <${fromEmail}>`,
-    //   to:   Array.isArray(to) ? to.join(', ') : to,
-    //   subject,
-    //   [isHtml ? 'html' : 'text']: body,
-    // });
-const info = await transporter.sendMail({
-  from: `"${fromName}" <${fromEmail}>`,
-  to: Array.isArray(to) ? to.join(", ") : to,
-  subject,
-  [isHtml ? "html" : "text"]: body,
-});
 
-console.log(info);
+    await transporter.sendMail({
+      from: `"${fromName}" <${fromEmail}>`,
+      to:   Array.isArray(to) ? to.join(', ') : to,
+      subject,
+      [isHtml ? 'html' : 'text']: body,
+    });
+
     // console.log(`✅ Email sent to ${to}`);
   } catch (err) {
-   console.error("❌ Error sending email:");
-console.error(err);
+    console.error('❌ Error sending email:', err.message);
     throw new Error('Failed to send email');
   }
 };
