@@ -7721,7 +7721,10 @@ const isFirstCheckIn = !lastCompletedAttendance;
 }
     if (err?.isDuplicateOpen)
       return res.status(409).json({ message: err.message });
-    return res.status(err.status || 500).json({ message: err.message || 'Check-in failed' });
+   return res.status(err.status || 500).json({
+  message: err.message || 'Check-in failed',
+  code: err.code,
+});
   } finally {
     await session.endSession();
   }
@@ -7912,7 +7915,10 @@ if (lastEmployment?.status !== 'active')
   } catch (err) {
     console.error('Error in check-out:', err);
     Log.create({ tenantId: req.tenantId, userId, action: 'checkOut', ip: req.ip, status: 'error', reason: err.message }).catch(() => {});
-    return res.status(err.status || 500).json({ message: err.message || 'Check-out failed' });
+    return res.status(err.status || 500).json({
+  message: err.message || 'Check-out failed',
+  code: err.code,
+});
   }
 };
 
