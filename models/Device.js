@@ -78,7 +78,47 @@ const deviceSchema = new mongoose.Schema({
     default: Date.now,
     index: true
   },
+webauthn: {
+    type: {
 
+        credentialId: {
+            type: String,
+            default: null
+        },
+
+        publicKey: {
+            type: String,
+            default: null
+        },
+
+        counter: {
+            type: Number,
+            default: 0
+        },
+
+        transports: [{
+            type: String
+        }],
+
+        version: {
+            type: Number,
+            default: 1
+        },
+
+        registeredAt: {
+            type: Date,
+            default: null
+        },
+
+        lastUsedAt: {
+            type: Date,
+            default: null
+        }
+
+    },
+
+    default: null
+},
   /* =========================
      Security
   ========================= */
@@ -118,7 +158,10 @@ deviceSchema.index({ tenantId: 1, user: 1 });
 // filtering
 deviceSchema.index({ tenantId: 1, approved: 1 });
 deviceSchema.index({ tenantId: 1, isActive: 1 });
-
+deviceSchema.index({
+  tenantId: 1,
+  'webauthn.credentialId': 1
+});
 // sorting
 deviceSchema.index({ tenantId: 1, registeredAt: -1 });
 deviceSchema.index({ tenantId: 1, lastUsed: -1 });

@@ -6722,6 +6722,7 @@ const DailyAttendanceSummary          = require('../models/DailyAttendanceSummar
 const Attendance                      = require('../models/Attendance');
 const User                            = require('../models/User');
 const Device                          = require('../models/Device');
+
 const Branch                          = require('../models/Branch');
 const { isWithinRadius }              = require('../helpers/location');
 const Log                             = require('../models/Log');
@@ -6734,6 +6735,8 @@ const { applyAdminOverrideEffects }   = require('../helpers/adminDayOverrideEffe
 const scopeGuard                      = require('../security/scopeGuard');
 const { normalizeDay, resolveTimezone, getDayBoundaries } = require('../helpers/normalizeDay');
 const { buildDateRange } = require('../helpers/buildDateRange');
+const webAuthnService = require('../services/webAuthn.service');
+
 const DeviceNotificationService = require('../services/notifications/locales/deviceNotification.service');
 
 const cache                           = require('../services/cacheService');
@@ -7428,7 +7431,7 @@ exports.checkIn = async (req, res) => {
   let notifyUser_missingCheckout = false;
 
   try {
-    const { lat, lng, accuracy = 0, branchId, deviceInfo, biometricVerified ,force = false,} = req.body;
+    const { lat, lng, accuracy = 0, branchId, deviceInfo,force = false,} = req.body;
 // force=true means the user confirmed invalidating a previous open attendance
 
 
@@ -7470,7 +7473,7 @@ exports.checkIn = async (req, res) => {
       ).json({ message: deviceCheck.message, deviceStatus: deviceCheck.status });
     }
 
-    await handleBiometricsOnCheck({ user, biometricVerified, type: 'checkIn', req });
+    await handleBiometricsOnCheck({ user,  type: 'checkIn', req });
 
     // ─────────────────────────────
     // Timezone handling
@@ -7727,7 +7730,7 @@ const isFirstCheckIn = !lastCompletedAttendance;
 
 
 exports.checkOut = async (req, res) => {
-  const { lat, lng, accuracy = 0, branchId, deviceInfo, biometricVerified } = req.body;
+  const { lat, lng, accuracy = 0, branchId, deviceInfo} = req.body;
   const userId = req.user._id;
   const ip     = req.ip;
 
@@ -7795,7 +7798,7 @@ if (lastEmployment?.status !== 'active')
       ).json({ message: deviceCheck.message, deviceStatus: deviceCheck.status });
     }
 
-    await handleBiometricsOnCheck({ user, biometricVerified, type: 'checkOut', req });
+    await handleBiometricsOnCheck({ user, type: 'checkOut', req });
 
     const now  = new Date();
 
@@ -7917,7 +7920,7 @@ if (lastEmployment?.status !== 'active')
    RECORD UNPAID ABSENCE
 ============================================================ */
 exports.recordUnpaidAbsence = async (req, res) => {
-  const { lat, lng, branchId, deviceInfo, biometricVerified } = req.body;
+  const { lat, lng, branchId, deviceInfo } = req.body;
   const userId     = req.user._id;
   const ip         = req.ip;
   const session    = await mongoose.startSession();
@@ -7951,7 +7954,7 @@ const { summaryDate, queryStart, queryEnd } = getDayBoundaries(new Date(), tz);
       const deviceCheck = await verifyAndRegisterDevice(user, deviceInfo,branch, req);
       if (!deviceCheck.approved) throw Object.assign(new Error('Device not approved'), { status: 403 });
 
-      await handleBiometricsOnCheck({ user, biometricVerified, type: 'recordUnpaidAbsence', req });
+      await handleBiometricsOnCheck({ user,  type: 'recordUnpaidAbsence', req });
 
       // const todayEnd = new Date(); todayEnd.setHours(23, 59, 59, 999);
       const searchFrom = new Date(Date.now() - 36 * 60 * 60 * 1000);

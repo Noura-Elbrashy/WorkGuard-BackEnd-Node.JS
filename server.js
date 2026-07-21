@@ -173,6 +173,7 @@ const holidayRoutes = require('./routes/holiday');
 
 const feedbackRoutes = require('./routes/feedback.routes');
 const deviceRoutes = require('./routes/deviceRoutes');
+const biometricRoutes = require('./routes/biometricRoutes')
 const leavePolicyRoutes = require('./routes/leavePolicy.routes');
 const payrollRoutes = require('./routes/payroll.routes');
 const attendancePolicyRoutes = require('./routes/attendancePolicy.routes')
@@ -342,6 +343,7 @@ app.use('/api/holidays', holidayRoutes);
 
 
 app.use('/api/devices', deviceRoutes);
+app.use('/api/biometrics', biometricRoutes);
 app.use('/api/admin/leave-policies',
 leavePolicyRoutes
 );

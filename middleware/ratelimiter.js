@@ -1,3 +1,4 @@
+//middleware/ratelimiter.js
 const rateLimit = require('express-rate-limit');
 
 // ✅ حط دا على /api/auth/login و /api/auth/forgot-password
@@ -20,4 +21,16 @@ exports.apiLimiter = rateLimit({
   message: {
     message: 'Too many requests'
   }
+});
+
+
+
+exports.biometricLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    max: 15,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+        message: 'Too many biometric attempts. Please try again in one minute.'
+    }
 });

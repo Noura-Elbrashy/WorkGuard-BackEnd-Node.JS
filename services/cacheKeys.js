@@ -125,11 +125,26 @@ function docsSSO(token) {
   return `docs:sso:${token}`;
 }
 
+function webauthnRegistrationChallenge(tenantId, deviceId) {
+  return `webauthn:registration:${tenantId}:${deviceId}`;
+}
+
+function webauthnAuthenticationChallenge(tenantId, deviceId) {
+  return `webauthn:authentication:${tenantId}:${deviceId}`;
+}
+
+function webauthnAuthenticationSession(tenantId, userId) {
+  return `webauthn:session:${tenantId}:${userId}`;
+}
+
 module.exports = {
   attSummary,
   attSummaryPattern,
   attByUser,
   attByUserPattern,
   attDayDetails,
-  docsSSO
+  docsSSO,
+  webauthnRegistrationChallenge,
+webauthnAuthenticationChallenge,
+webauthnAuthenticationSession
 };
