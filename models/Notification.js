@@ -41,6 +41,8 @@ const notificationSchema = new Schema(
         "Feedback",
         "Holiday",
         "RemotePermission",
+        "Device",
+
         
         "Attendance",
         "Employee",

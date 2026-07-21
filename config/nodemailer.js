@@ -49,13 +49,28 @@ const TenantSettings = require('../models/TenantSettings');
 // Default transporter — من الـ .env
 // ─────────────────────────────────────────────────────────────
 const defaultTransporter = nodemailer.createTransport({
-  service: 'gmail',
+  host: "smtp.gmail.com",
+  port: 465,
+  secure: true,
   auth: {
     user: process.env.EMAIL_USER,
     pass: process.env.EMAIL_PASS,
   },
 });
-
+// const defaultTransporter = nodemailer.createTransport({
+//   service: 'gmail',
+//   auth: {
+//     user: process.env.EMAIL_USER,
+//     pass: process.env.EMAIL_PASS,
+//   },
+// });
+defaultTransporter.verify((error) => {
+  if (error) {
+    console.error("SMTP Verify Error:", error);
+  } else {
+    console.log("✅ SMTP Server is ready");
+  }
+});
 // ─────────────────────────────────────────────────────────────
 // getTransporter — internal helper
 // ─────────────────────────────────────────────────────────────
@@ -101,17 +116,26 @@ async function getTransporter(tenantId) {
 const sendAlert = async (to, subject, body, isHtml = false, tenantId = null) => {
   try {
     const { transporter, fromEmail, fromName } = await getTransporter(tenantId);
+console.log(process.env.EMAIL_USER);
+console.log(process.env.EMAIL_PASS?.length);
+    // await transporter.sendMail({
+    //   from: `"${fromName}" <${fromEmail}>`,
+    //   to:   Array.isArray(to) ? to.join(', ') : to,
+    //   subject,
+    //   [isHtml ? 'html' : 'text']: body,
+    // });
+const info = await transporter.sendMail({
+  from: `"${fromName}" <${fromEmail}>`,
+  to: Array.isArray(to) ? to.join(", ") : to,
+  subject,
+  [isHtml ? "html" : "text"]: body,
+});
 
-    await transporter.sendMail({
-      from: `"${fromName}" <${fromEmail}>`,
-      to:   Array.isArray(to) ? to.join(', ') : to,
-      subject,
-      [isHtml ? 'html' : 'text']: body,
-    });
-
+console.log(info);
     // console.log(`✅ Email sent to ${to}`);
   } catch (err) {
-    console.error('❌ Error sending email:', err.message);
+   console.error("❌ Error sending email:");
+console.error(err);
     throw new Error('Failed to send email');
   }
 };
