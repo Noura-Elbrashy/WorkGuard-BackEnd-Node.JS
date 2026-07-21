@@ -200,6 +200,9 @@ const { corsOriginValidator } = require("./config/cors");
 
 //------------------------------------
 const app = express();
+// ✅ مهم مع Railway / Render / Nginx
+app.set('trust proxy', 1);
+
 const httpServer = http.createServer(app);
 // app.use(helmet());
 app.use(

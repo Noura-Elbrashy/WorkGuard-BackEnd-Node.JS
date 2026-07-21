@@ -245,7 +245,8 @@ async clearAuthenticationSession(tenantId, userId) {
     const options = await generateRegistrationOptions({
       rpName: this.rpName,
       rpID: this.rpID,
-      userID: device.deviceId,
+    //   userID: device.deviceId,
+    userID: Buffer.from(device.deviceId),
       userName: device.deviceId,
       userDisplayName: device.deviceId,
       timeout: this.challengeTimeoutMs,
