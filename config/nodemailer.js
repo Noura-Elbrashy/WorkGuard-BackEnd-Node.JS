@@ -91,18 +91,14 @@
 //    فبيحصل ETIMEDOUT مهما كانت إعدادات nodemailer. الـ HTTP API بيشتغل على
 //    بورت 443 (HTTPS) اللي مش متقفل أبدًا.
 
-const SibApiV3Sdk    = require('@getbrevo/brevo');
-const nodemailer     = require('nodemailer'); // لسه مستخدمينه لو التينانت مستخدم SMTP خاص بيه (Gmail مثلاً)
-const TenantSettings = require('../models/TenantSettings');
+const { BrevoClient } = require('@getbrevo/brevo'); // v6.x SDK
+const nodemailer       = require('nodemailer'); // لسه مستخدمينه لو التينانت مستخدم SMTP خاص بيه (Gmail مثلاً)
+const TenantSettings   = require('../models/TenantSettings');
 
 // ─────────────────────────────────────────────────────────────
 // Brevo API client — للإيميلات اللي بتتبعت من حساب الشركة الافتراضي (.env)
 // ─────────────────────────────────────────────────────────────
-const brevoApi = new SibApiV3Sdk.TransactionalEmailsApi();
-brevoApi.setApiKey(
-  SibApiV3Sdk.TransactionalEmailsApiApiKeys.apiKey,
-  process.env.BREVO_API_KEY
-);
+const brevo = new BrevoClient({ apiKey: process.env.BREVO_API_KEY });
 
 // ─────────────────────────────────────────────────────────────
 // getSenderInfo — بيرجع بيانات المرسل (from email / from name) + tenant transporter لو موجود
@@ -178,18 +174,12 @@ const sendAlert = async (to, subject, body, isHtml = false, tenantId = null) => 
       });
     } else {
       // الإيميل الافتراضي → ابعت عن طريق Brevo HTTP API
-      const sendSmtpEmail = new SibApiV3Sdk.SendSmtpEmail();
-      sendSmtpEmail.subject = subject;
-      sendSmtpEmail.sender  = { name: senderInfo.fromName, email: senderInfo.fromEmail };
-      sendSmtpEmail.to      = toList.map(email => ({ email }));
-
-      if (isHtml) {
-        sendSmtpEmail.htmlContent = body;
-      } else {
-        sendSmtpEmail.textContent = body;
-      }
-
-      await brevoApi.sendTransacEmail(sendSmtpEmail);
+      await brevo.transactionalEmails.sendTransacEmail({
+        subject,
+        sender: { name: senderInfo.fromName, email: senderInfo.fromEmail },
+        to: toList.map(email => ({ email })),
+        ...(isHtml ? { htmlContent: body } : { textContent: body }),
+      });
     }
 
     // console.log(`✅ Email sent to ${to}`);
