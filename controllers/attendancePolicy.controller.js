@@ -1794,21 +1794,16 @@ exports.getActivationHistory = async (req, res) => {
    RESOLVE POLICY
    ============================================================ */
 
-
 exports.resolvePolicy = async (req, res) => {
   try {
-    const { userId, branchId, role } = req.query;
+    const { userId, branchId, role, salary, workingDaysCount, workingHoursPerDay } = req.query;
 
     let tz = req.tenantTimezone || 'UTC';
 
-    // 🟢 priority: branch
     if (branchId) {
       const branch = await Branch.findById(branchId).select('timezone').lean();
       if (branch?.timezone) tz = branch.timezone;
-    }
-
-    // 🟡 fallback: user
-    else if (userId) {
+    } else if (userId) {
       const user = await User.findById(userId).select('workTimezone').lean();
       if (user?.workTimezone) tz = user.workTimezone;
     }
@@ -1822,11 +1817,44 @@ exports.resolvePolicy = async (req, res) => {
       timezone: tz
     });
 
+    // ─────────────────────────────────────────
+    // 🧮 Preview Calculations — نفس معادلة calcPayrollForUser بالظبط
+    // ─────────────────────────────────────────
+    let preview = null;
+
+    const salaryNum = Number(salary);
+    const daysNum   = Number(workingDaysCount);
+    const hoursNum  = Number(workingHoursPerDay);
+
+    if (salaryNum > 0 && daysNum > 0 && hoursNum > 0) {
+      const dailySalary  = salaryNum / daysNum;
+      const hourlySalary = dailySalary / hoursNum;
+
+      // ✅ نفس المعادلة الحرفية اللي في calcPayrollForUser:
+      // late = (totalLateMinutes / 60) * hourlySalary * rates.latePerMinute
+      const lateOneHour  = (60 / 60) * hourlySalary * (policy.rates?.latePerMinute       || 0);
+      const earlyOneHour = (60 / 60) * hourlySalary * (policy.rates?.earlyLeavePerMinute || 0);
+
+      const absenceOneDay =
+        policy.absence?.deductSalary && !policy.absence?.paid
+          ? dailySalary * (policy.absence?.dayRate ?? 1)
+          : 0;
+
+      preview = {
+        dailySalary:  Number(dailySalary.toFixed(2)),
+        hourlySalary: Number(hourlySalary.toFixed(2)),
+        examples: {
+          lateOneHour:   Number(lateOneHour.toFixed(2)),
+          earlyOneHour:  Number(earlyOneHour.toFixed(2)),
+          absenceOneDay: Number(absenceOneDay.toFixed(2)),
+        },
+      };
+    }
+
     res.json({
       data: policy,
-      meta: {
-        timezone: tz
-      }
+      preview,          // 👈 جديد — الأرقام الجاهزة للعرض
+      meta: { timezone: tz },
     });
 
   } catch (err) {
@@ -1835,14 +1863,26 @@ exports.resolvePolicy = async (req, res) => {
   }
 };
 
-
 // exports.resolvePolicy = async (req, res) => {
 //   try {
 //     const { userId, branchId, role } = req.query;
 
-//     const tz = req.tenantTimezone;
-    
+//     let tz = req.tenantTimezone || 'UTC';
+
+//     // 🟢 priority: branch
+//     if (branchId) {
+//       const branch = await Branch.findById(branchId).select('timezone').lean();
+//       if (branch?.timezone) tz = branch.timezone;
+//     }
+
+//     // 🟡 fallback: user
+//     else if (userId) {
+//       const user = await User.findById(userId).select('workTimezone').lean();
+//       if (user?.workTimezone) tz = user.workTimezone;
+//     }
+
 //     const policy = await getEffectiveAttendancePolicy({
+//       tenantId: req.tenantId,
 //       userId:   userId   || null,
 //       role:     role     || null,
 //       branchId: branchId || null,
@@ -1850,10 +1890,16 @@ exports.resolvePolicy = async (req, res) => {
 //       timezone: tz
 //     });
 
-//     res.json({ data: policy });
+//     res.json({
+//       data: policy,
+//       meta: {
+//         timezone: tz
+//       }
+//     });
 
 //   } catch (err) {
 //     console.error('RESOLVE POLICY ERROR:', err);
 //     res.status(500).json({ message: 'Failed to resolve policy' });
 //   }
 // };
+
