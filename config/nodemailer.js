@@ -82,41 +82,38 @@
 // module.exports = { sendAlert };
 
 
-
-
+//==============================================2 brevo
 // config/nodemailer.js
-// ✅ sendAlert نفس الاسم — بس دلوقتي بتدعم إيميل كل شركة
+// ✅ sendAlert نفس الاسم ونفس الـ signature — مفيش تغيير في أي فايل تاني
 // ✅ لو tenantId مش موجود → fallback للـ .env تلقائياً
-// ✅ مفيش أي تغيير في باقي الفايلات
-// ✅ family: 4 مضافة عشان تجبر الاتصال يبقى IPv4 (بيحل مشكلة ETIMEDOUT على Railway/بيئات IPv6)
+// ✅ اتغيرت آلية الإرسال من SMTP (nodemailer) لـ Brevo HTTP API
+//    السبب: Railway بيعمل block لبورتات SMTP الصادرة (25/465/587) بشكل افتراضي
+//    فبيحصل ETIMEDOUT مهما كانت إعدادات nodemailer. الـ HTTP API بيشتغل على
+//    بورت 443 (HTTPS) اللي مش متقفل أبدًا.
 
-const nodemailer     = require('nodemailer');
+const SibApiV3Sdk    = require('@getbrevo/brevo');
+const nodemailer     = require('nodemailer'); // لسه مستخدمينه لو التينانت مستخدم SMTP خاص بيه (Gmail مثلاً)
 const TenantSettings = require('../models/TenantSettings');
 
 // ─────────────────────────────────────────────────────────────
-// Default transporter — من الـ .env
+// Brevo API client — للإيميلات اللي بتتبعت من حساب الشركة الافتراضي (.env)
 // ─────────────────────────────────────────────────────────────
-const defaultTransporter = nodemailer.createTransport({
-  host: "smtp-relay.brevo.com",
-  port: 587,
-  secure: false,
-  auth: {
-    user: process.env.EMAIL_USER,
-    pass: process.env.EMAIL_PASS,
-  },
-  family: 4,               // يجبر الاتصال يبقى IPv4 بدل ما يحاول IPv6 ويعمل timeout
-  connectionTimeout: 10000, // 10 ثواني بدل الانتظار الطويل الافتراضي
-});
+const brevoApi = new SibApiV3Sdk.TransactionalEmailsApi();
+brevoApi.setApiKey(
+  SibApiV3Sdk.TransactionalEmailsApiApiKeys.apiKey,
+  process.env.BREVO_API_KEY
+);
 
 // ─────────────────────────────────────────────────────────────
-// getTransporter — internal helper
+// getSenderInfo — بيرجع بيانات المرسل (from email / from name) + tenant transporter لو موجود
+// لسه بيدعم إن كل tenant يبقى ليه SMTP خاص بيه (زي الأول تمامًا)
 // ─────────────────────────────────────────────────────────────
-async function getTransporter(tenantId) {
+async function getSenderInfo(tenantId) {
   if (!tenantId)
     return {
-      transporter: defaultTransporter,
+      useTenantSmtp: false,
       fromEmail: process.env.EMAIL_FROM || process.env.EMAIL_USER,
-      fromName: 'WorkGuard'
+      fromName: 'WorkGuard',
     };
 
   try {
@@ -127,6 +124,7 @@ async function getTransporter(tenantId) {
 
       if (pass) {
         return {
+          useTenantSmtp: true,
           transporter: nodemailer.createTransport({
             host:   settingsDoc.email.smtpHost || 'smtp.gmail.com',
             port:   settingsDoc.email.smtpPort || 587,
@@ -145,14 +143,14 @@ async function getTransporter(tenantId) {
   }
 
   return {
-    transporter: defaultTransporter,
+    useTenantSmtp: false,
     fromEmail: process.env.EMAIL_FROM || process.env.EMAIL_USER,
-    fromName: 'WorkGuard'
+    fromName: 'WorkGuard',
   };
 }
 
 // ─────────────────────────────────────────────────────────────
-// sendAlert — نفس الاسم الأصلي، بس اتعدلت عشان تدعم tenantId
+// sendAlert — نفس الاسم الأصلي، نفس الـ signature بالظبط
 //
 // الاستخدام القديم (شغال زي ما هو):
 //   await sendAlert(to, subject, body)
@@ -160,22 +158,44 @@ async function getTransporter(tenantId) {
 //
 // الاستخدام الجديد (إيميل الشركة):
 //   await sendAlert(to, subject, body, true, tenantId)
+//
+// ملحوظة: لو الـ tenant مستخدم SMTP خاص بيه هيتبعت عن طريق nodemailer زي الأول،
+// أما الإيميل الافتراضي (من .env) هيتبعت عن طريق Brevo API (بورت 443) عشان
+// يتفادى مشكلة الـ SMTP port blocking على Railway.
 // ─────────────────────────────────────────────────────────────
 const sendAlert = async (to, subject, body, isHtml = false, tenantId = null) => {
   try {
-    const { transporter, fromEmail, fromName } = await getTransporter(tenantId);
+    const senderInfo = await getSenderInfo(tenantId);
+    const toList = Array.isArray(to) ? to : [to];
 
-    await transporter.sendMail({
-      from: `"${fromName}" <${fromEmail}>`,
-      to:   Array.isArray(to) ? to.join(', ') : to,
-      subject,
-      [isHtml ? 'html' : 'text']: body,
-    });
+    if (senderInfo.useTenantSmtp) {
+      // tenant عنده SMTP خاص بيه → استخدم nodemailer زي الأول
+      await senderInfo.transporter.sendMail({
+        from: `"${senderInfo.fromName}" <${senderInfo.fromEmail}>`,
+        to:   toList.join(', '),
+        subject,
+        [isHtml ? 'html' : 'text']: body,
+      });
+    } else {
+      // الإيميل الافتراضي → ابعت عن طريق Brevo HTTP API
+      const sendSmtpEmail = new SibApiV3Sdk.SendSmtpEmail();
+      sendSmtpEmail.subject = subject;
+      sendSmtpEmail.sender  = { name: senderInfo.fromName, email: senderInfo.fromEmail };
+      sendSmtpEmail.to      = toList.map(email => ({ email }));
+
+      if (isHtml) {
+        sendSmtpEmail.htmlContent = body;
+      } else {
+        sendSmtpEmail.textContent = body;
+      }
+
+      await brevoApi.sendTransacEmail(sendSmtpEmail);
+    }
 
     // console.log(`✅ Email sent to ${to}`);
   } catch (err) {
     console.error("❌ Error sending email:");
-    console.error(err);
+    console.error(err.response?.body || err.message || err);
     throw new Error('Failed to send email');
   }
 };

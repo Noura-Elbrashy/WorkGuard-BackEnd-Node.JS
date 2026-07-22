@@ -13,6 +13,7 @@
   "description": "Policy-driven workforce management system backend",
   "dependencies": {
     "@exortek/express-mongo-sanitize": "^1.1.1",
+    "@getbrevo/brevo": "^6.0.2",
     "@simplewebauthn/server": "^13.3.2",
     "@sparticuz/chromium": "^147.0.0",
     "agenda": "^5.0.0",
