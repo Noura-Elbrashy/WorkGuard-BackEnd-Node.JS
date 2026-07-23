@@ -113,4 +113,45 @@ REMOTE_PERMISSION_REVOKED: (p) => {
         : `تم إلغاء إذن العمل عن بُعد الخاص بك بتاريخ ${p.date}${scopeSuffix}.${reasonSuffix}${tzSuffix}`,
   };
 },
+
+
+
+
+  // Device
+  DEVICE_PENDING_APPROVAL: (p) => {
+    const lines = [
+      'قام أحد الموظفين بمحاولة الوصول إلى النظام باستخدام جهاز جديد.',
+      '',
+      `الموظف: ${p.employeeName}`,
+    ];
+    if (p.branchName) lines.push(`الفرع: ${p.branchName}`);
+    lines.push(
+      `الجهاز: ${p.deviceName}`,
+      '',
+      'يرجى مراجعة الجهاز ثم اعتماده أو حذفه للحفاظ على أمان الحساب.'
+    );
+    return { title: 'مطلوب اعتماد جهاز جديد', message: lines.join('\n') };
+  },
+
+  DEVICE_APPROVED: (p) => ({
+    title: 'تم اعتماد الجهاز',
+    message: [
+      'تم اعتماد جهازك الجديد.',
+      '',
+      `الجهاز: ${p.deviceName}`,
+      '',
+      'يمكنك الآن استخدام هذا الجهاز للوصول إلى نظام الحضور والانصراف.',
+    ].join('\n'),
+  }),
+
+  DEVICE_DISABLED: (p) => ({
+    title: 'تم تعطيل الجهاز',
+    message: [
+      'تم تعطيل أحد أجهزتك المعتمدة بواسطة المسؤول.',
+      '',
+      `الجهاز: ${p.deviceName}`,
+      '',
+      'لم يعد بإمكانك استخدام هذا الجهاز للوصول إلى نظام الحضور والانصراف.',
+    ].join('\n'),
+  }),
 };

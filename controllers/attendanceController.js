@@ -6853,7 +6853,7 @@ const verifyAndRegisterDevice = async (user, deviceInfo,branch, req) => {
         status:   'pending',
       }).catch(() => {});
 
-        DeviceNotificationService.sendPendingApproval({
+      await   DeviceNotificationService.sendPendingApproval({
     tenantId: user.tenantId,
     employee: user,
     branchName: branch?.name,
@@ -6861,7 +6861,7 @@ const verifyAndRegisterDevice = async (user, deviceInfo,branch, req) => {
     deviceName: platform,
 
     deviceId,
-
+ 
     registeredAt: device.registeredAt,
   });
     }
@@ -6893,6 +6893,12 @@ const verifyAndRegisterDevice = async (user, deviceInfo,branch, req) => {
 
   device.lastUsed          = new Date();
   device.deviceFingerprint = browserFingerprint || device.deviceFingerprint;
+
+
+// تحديث بيانات الجهاز لو تغير المتصفح أو نظام التشغيل
+device.userAgent = userAgent;
+device.platform = platform;
+
   await device.save().catch(() => {});
 
   return {

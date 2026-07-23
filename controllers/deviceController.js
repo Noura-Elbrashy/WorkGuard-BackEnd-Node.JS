@@ -990,6 +990,9 @@ const User           = require('../models/User');
 const Device         = require('../models/Device');
 const scopeGuard     = require('../security/scopeGuard');
 
+const DeviceNotificationService = require('../services/notifications/locales/deviceNotification.service')
+
+
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
 
 
@@ -1105,6 +1108,15 @@ if (conflict) {
     device.approvedAt = new Date();
     await device.save();
 
+
+    //notification
+   await  DeviceNotificationService.sendApproved({
+  tenantId: req.tenantId,
+  employee: { _id: userId },
+  deviceName: device.platform,
+   mongoDeviceId: device._id, 
+});
+
     res.json({
       message: 'Device approved successfully',
       device:  { deviceId: device.deviceId, approved: device.approved, isActive: device.isActive },
@@ -1180,6 +1192,15 @@ if (device.isActive === isActive) {
 }
     device.isActive = Boolean(isActive);
     await device.save();
+
+//notification
+    if (!isActive) {
+  await  DeviceNotificationService.sendDisabled({
+    tenantId: req.tenantId,
+    employee: { _id: userId },
+    deviceName: device.platform,
+  });
+}
 
     res.json({ message: 'Device status updated', device });
 

@@ -117,4 +117,46 @@ REMOTE_PERMISSION_REVOKED: (p) => {
         : `Your remote work permission on ${p.date}${scopeSuffix} has been revoked.${reasonSuffix}${tzSuffix}`,
   };
 },
+
+
+
+  // Device
+  DEVICE_PENDING_APPROVAL: (p) => {
+    const lines = [
+      'An employee has attempted to access the system from a new device.',
+      '',
+      `Employee: ${p.employeeName}`,
+    ];
+    if (p.branchName) lines.push(`Branch: ${p.branchName}`);
+    lines.push(
+      `Device: ${p.deviceName}`,
+      '',
+      'Review the device and either approve it or remove it to maintain account security.'
+    );
+    return { title: 'New Device Approval Required', message: lines.join('\n') };
+  },
+
+  DEVICE_APPROVED: (p) => ({
+    title: 'Device Approved',
+    message: [
+      'Your new device has been approved.',
+      '',
+      `Device: ${p.deviceName}`,
+      '',
+      'You can now use this device to access the attendance system.',
+    ].join('\n'),
+  }),
+
+  DEVICE_DISABLED: (p) => ({
+    title: 'Device Disabled',
+    message: [
+      'One of your approved devices has been disabled by an administrator.',
+      '',
+      `Device: ${p.deviceName}`,
+      '',
+      'You can no longer use this device to access the attendance system.',
+    ].join('\n'),
+  }),
+
+
 };
