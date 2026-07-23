@@ -236,6 +236,11 @@ biometricsRegisteredAt: Date,
 biometricsLastVerifiedAt: Date,
 
 
+language: {
+  type: String,
+  enum: ['en', 'ar'],
+  default: 'en',
+},
   // إحصائيات المستخدم
   stats: {
     totalCheckIns: {

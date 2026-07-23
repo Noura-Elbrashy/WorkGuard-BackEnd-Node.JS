@@ -79,7 +79,8 @@ const {
    approveUserDevice,
   getUserDevices,
   searchUsers,
-  getProfile
+  getProfile,
+  updateLanguage          
 } = require('../controllers/userController');
 
 const { protect, adminOnly } = require('../middleware/auth');
@@ -101,6 +102,8 @@ const { checkEmployeeLimit, checkAdminLimit } = require('../middleware/Platform/
 // router.post('/register-device', protect,registerDevice);
 
 router.get("/profile", protect, getProfile);
+
+router.patch('/me/language', protect, updateLanguage);
 /* =====================
    Static/specific routes FIRST
 ===================== */

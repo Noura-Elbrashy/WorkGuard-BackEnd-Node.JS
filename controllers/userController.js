@@ -5526,13 +5526,13 @@ else if (user.branches?.[0]?.timezone) {
       employmentStatus,
       employmentStartDate:user.employmentStartDate,
       workingDaysNames:   user.workingDaysNames,
-      workTimezone,
+      
       timezoneSource,
       workTimezone,
       isNightShift:       user.isNightShift || false,
       workStartTime:      user.workStartTime,
       workEndTime:        user.workEndTime,
-      workingHoursPerDay: user.workingHoursPerDay,
+      
       workingHoursPerDay: user.workingHoursPerDay || 8,
       requiredWorkingDays:user.requiredWorkingDays || 5,
       branches:           user.branches,
@@ -5544,6 +5544,10 @@ else if (user.branches?.[0]?.timezone) {
 employmentHistory:
   user.employmentHistory || [],
 
+ securitySettings:        user.securitySettings,
+  biometricsLastVerifiedAt: user.biometricsLastVerifiedAt,
+  biometricsRegisteredAt:  user.biometricsRegisteredAt,
+  biometricsEnabled:       user.biometricsEnabled,
 
       feedback,
     });
@@ -5551,5 +5555,27 @@ employmentHistory:
   } catch (err) {
     console.error('Profile error:', err);
     res.status(500).json({ message: 'Failed to fetch profile' });
+  }
+};
+
+
+
+//updateLanguage
+exports.updateLanguage = async (req, res) => {
+  try {
+    const { language } = req.body;
+    if (!['en', 'ar'].includes(language)) {
+      return res.status(400).json({ message: 'Invalid language' });
+    }
+
+    await User.findOneAndUpdate(
+      { _id: req.user._id, tenantId: req.tenantId },
+      { $set: { language } }
+    );
+
+    res.json({ message: 'Language updated', language });
+  } catch (err) {
+    console.error('updateLanguage error:', err);
+    res.status(500).json({ message: 'Failed to update language' });
   }
 };
