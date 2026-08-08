@@ -455,11 +455,10 @@ function dispatchActivationEmail({
 const activationUrl =
 `${process.env.FRONTEND_URL}/platform/activate/${adminUser.activationToken}`;
       
-// const workspaceUrl =
-// `http://${subdomain}.${process.env.FRONTEND_BASE_DOMAIN}`;
+const workspaceUrl = buildFrontendUrl(tenant);
 
-const workspaceUrl =
-`https://${subdomain}.${process.env.WORKGUARD_DOMAIN}`;
+// const workspaceUrl =
+// `https://${subdomain}.${process.env.WORKGUARD_DOMAIN}`;
 
       await sendAlert(
         adminUser.email,
@@ -632,214 +631,7 @@ const workspaceUrl =
     }
   });
 }
-// function dispatchActivationEmail({
-//   tenant,
-//   adminUser,
-//   plan,
-//   subscription,
-//   subdomain,
-// }) {
-//   setImmediate(async () => {
-//     try {
-//       const activationUrl =
-//         `http://localhost:5173/platform/activate/${adminUser.activationToken}`;
 
-//       const workspaceUrl =
-//         `http://${subdomain}.localhost:5173`;
-
-//       await sendAlert(
-//         adminUser.email,
-//         `Welcome to WorkGuard • Activate Your Account`,
-//         `
-// <div style="background:#f4f7fb;padding:40px 0;font-family:Arial,Helvetica,sans-serif">
-
-//   <div style="max-width:650px;margin:auto;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e5e7eb">
-
-//     <div style="background:#2563eb;padding:28px;text-align:center">
-
-//       <h1 style="margin:0;color:#ffffff;font-size:28px">
-//         WorkGuard
-//       </h1>
-
-//       <p style="margin:10px 0 0;color:#dbeafe;font-size:15px">
-//         Workforce Management Platform
-//       </p>
-
-//     </div>
-
-//     <div style="padding:35px">
-
-//       <h2 style="margin-top:0;color:#111827">
-//         Welcome, ${adminUser.name} 👋
-//       </h2>
-
-//       <p style="font-size:15px;color:#374151;line-height:1.7">
-
-//         Your company workspace has been successfully created on
-//         <strong>WorkGuard</strong>.
-
-//         <br><br>
-
-//         You have been assigned as the
-//         <strong>Company Administrator</strong>.
-
-//         Please activate your account to set your password and access your dashboard.
-
-//       </p>
-
-//       <table
-//         width="100%"
-//         cellpadding="10"
-//         style="
-//           margin:30px 0;
-//           border:1px solid #e5e7eb;
-//           border-radius:8px;
-//           background:#f9fafb;
-//           font-size:14px;
-//         ">
-
-//         <tr>
-//           <td width="180"><strong>Company</strong></td>
-//           <td>${tenant.companyName}</td>
-//         </tr>
-
-//         <tr>
-//           <td><strong>Administrator</strong></td>
-//           <td>${adminUser.name}</td>
-//         </tr>
-
-//         <tr>
-//           <td><strong>Email</strong></td>
-//           <td>${adminUser.email}</td>
-//         </tr>
-
-//         <tr>
-//           <td><strong>Subdomain</strong></td>
-//           <td>${subdomain}</td>
-//         </tr>
-
-//         <tr>
-//           <td><strong>Workspace URL</strong></td>
-//           <td>${workspaceUrl}</td>
-//         </tr>
-
-//         <tr>
-//           <td><strong>Plan</strong></td>
-//           <td>${plan.name}</td>
-//         </tr>
-
-//         <tr>
-//           <td><strong>Subscription</strong></td>
-//           <td>${plan.durationDays} Days</td>
-//         </tr>
-
-//         <tr>
-//           <td><strong>Price</strong></td>
-//           <td>${subscription.price.toLocaleString()} ${subscription.currency}</td>
-//         </tr>
-
-//         <tr>
-//           <td><strong>Valid Until</strong></td>
-//           <td>${new Date(subscription.endDate).toLocaleDateString("en-GB")}</td>
-//         </tr>
-
-//       </table>
-
-//       <div style="text-align:center;margin:35px 0">
-
-//         <a
-//           href="${activationUrl}"
-//           style="
-//             display:inline-block;
-//             background:#2563eb;
-//             color:white;
-//             text-decoration:none;
-//             padding:15px 34px;
-//             border-radius:8px;
-//             font-size:16px;
-//             font-weight:bold;
-//           ">
-//           Activate Account
-//         </a>
-
-//       </div>
-
-//       <p style="font-size:14px;color:#4b5563">
-
-//         This activation link will expire in
-//         <strong>7 days</strong>.
-
-//       </p>
-
-//       <p style="font-size:14px;color:#4b5563">
-
-//         If the button doesn't work, copy and paste this link into your browser:
-
-//       </p>
-
-//       <p style="word-break:break-all;color:#2563eb;font-size:13px">
-
-//         ${activationUrl}
-
-//       </p>
-
-//       <hr style="margin:35px 0;border:none;border-top:1px solid #e5e7eb">
-
-//       <h3 style="margin-top:0;color:#111827">
-//         After activation you'll be able to
-//       </h3>
-
-//       <ul style="line-height:2;color:#374151">
-
-//         <li>Access your company dashboard</li>
-
-//         <li>Manage employees and administrators</li>
-
-//         <li>Create branches and departments</li>
-
-//         <li>Configure attendance policies</li>
-
-//         <li>View reports and analytics</li>
-
-//       </ul>
-
-//     </div>
-
-//     <div
-//       style="
-//         background:#f9fafb;
-//         border-top:1px solid #e5e7eb;
-//         padding:20px;
-//         text-align:center;
-//         color:#6b7280;
-//         font-size:13px;
-//       ">
-
-//       Need help?
-
-//       <br>
-
-//       support.workguard@gmail.com
-
-//       <br><br>
-
-//       © ${new Date().getFullYear()} WorkGuard
-
-//     </div>
-
-//   </div>
-
-// </div>
-// `,
-//         true,
-//         tenant._id,
-//       );
-
-//     } catch (e) {
-//       console.error('[dispatchActivationEmail]', e.message);
-//     }
-//   });
-// }
 
 function signTenantToken(user) {
   return jwt.sign(
@@ -859,50 +651,6 @@ function signTenantToken(user) {
    GET /platform/tenants/stats
 ═══════════════════════════ */
 
-// exports.getTenantStats = async (req, res) => {
-//   try {
-//     const [facetArr, planCount, recent] = await Promise.all([
-//       Tenant.aggregate([
-//         {
-//           $facet: {
-//             byStatus: [{ $group: { _id: '$status', count: { $sum: 1 } } }],
-//             byPlan:   [{ $group: { _id: '$subscriptionPlan', count: { $sum: 1 } } }],
-//             total:    [{ $count: 'n' }],
-//           },
-//         },
-//       ]),
-//       SubscriptionPlan.countDocuments({ isActive: true }),
-//       Tenant.find()
-//         .sort({ createdAt: -1 })
-//         .limit(5)
-//         .lean(),
-//     ]);
-
-//     const facet = facetArr[0] || {};
-
-//     const statusMap = Object.fromEntries(
-//       (facet.byStatus || []).map(s => [s._id, s.count])
-//     );
-
-//     const planMap = Object.fromEntries(
-//       (facet.byPlan || []).map(p => [p._id, p.count])
-//     );
-
-//     return res.json({
-//       total:     facet.total?.[0]?.n || 0,
-//       active:    statusMap.active    || 0,
-//       suspended: statusMap.suspended || 0,
-//       inactive:  statusMap.inactive  || 0,
-//       plans:     planCount,
-//       byPlan:    planMap,
-//       recent:    recent || [],
-//     });
-
-//   } catch (err) {
-//     console.error('[getTenantStats]', err);
-//     return res.status(500).json({ message: 'Failed to fetch stats' });
-//   }
-// };
 
 exports.getTenantStats = async (req, res) => {
   try {
@@ -1150,17 +898,6 @@ exports.listTenants = async (req, res) => {
    GET TENANT
    GET /platform/tenants/:id
 ═══════════════════════════ */
-// exports.getTenant = async (req, res) => {
-//   try {
-//     // ✅ 4 queries in parallel
-//     const [tenant, adminCount, employeeCount, subHistory] = await Promise.all([
-//       Tenant.findById(req.params.id).populate('currentSubscription').lean(),
-//       User.countDocuments({ tenantId: req.params.id, role: 'admin' }),
-//       User.countDocuments({ tenantId: req.params.id }),
-//       TenantSubscription.find({ tenantId: req.params.id }).sort({ createdAt: -1 }).limit(10).lean(),
-//     ]);
-
-//     if (!tenant) return res.status(404).json({ message: 'Company not found' });
 exports.getTenant = async (req, res) => {
   try {
     // ✅ استخدام UsageService بدل الحساب المباشر — نفس مصدر الحقيقة
@@ -1367,9 +1104,10 @@ exports.createTenant = async (req, res) => {
           id: tenant._id,
           name: tenant.companyName,
           subdomain,
-           loginUrl: 
+//            loginUrl: 
            
-`https://${subdomain}.${process.env.WORKGUARD_DOMAIN}`
+// `https://${subdomain}.${process.env.WORKGUARD_DOMAIN}`
+loginUrl: buildFrontendUrl(tenant)
           //  `http://${subdomain}.${process.env.FRONTEND_BASE_DOMAIN}`
            ,
         },
@@ -1532,14 +1270,27 @@ exports.activateAccount = async (req, res) => {
     // ✅ generate tenant token
     const tenantToken = signTenantToken(user);
 
-    const tenant = await Tenant.findById(user.tenantId).select('subdomain');
+    // const tenant = await Tenant.findById(user.tenantId).select('subdomain');
+
+    const tenant = await Tenant.findById(user.tenantId)
+  .select('subdomain');
+
+if (!tenant) {
+  return res.status(404).json({
+    message: 'Company not found'
+  });
+}
 
     return res.json({
       success: true,
       message: 'Account activated successfully',
       token: tenantToken,
-       redirectUrl:
-        `http://${tenant.subdomain}.${process.env.FRONTEND_BASE_DOMAIN}/activate-success?token=${tenantToken}`
+      //  redirectUrl:
+      //   `http://${tenant.subdomain}.${process.env.FRONTEND_BASE_DOMAIN}/activate-success?token=${tenantToken}`
+
+redirectUrl:
+  `${buildFrontendUrl(tenant, '/activate-success')}?token=${tenantToken}`
+
       // redirectUrl:
       //   `http://${tenant.subdomain}.localhost:5173/activate-success?token=${tenantToken}`
     });
