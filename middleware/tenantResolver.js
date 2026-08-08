@@ -78,24 +78,35 @@ module.exports = async (req, res, next) => {
       return next();
     }
 
+
+    const reserved = [
+    "api",
+    "platform",
+    "www"
+];
+
+if (reserved.includes(subdomain)) {
+    return next();
+}
+
     const tenant = await Tenant.findOne({ subdomain });
 
     // console.log("TENANT FOUND:", tenant);
 
     // مؤقت للدومين 
-if (!tenant) {
-  if (process.env.USE_DEFAULT_TENANT === 'true') {
-    return next();
-  }
+// if (!tenant) {
+//   if (process.env.USE_DEFAULT_TENANT === 'true') {
+//     return next();
+//   }
 
-  return res.status(404).json({
-    message: 'Company not found'
-  });
-}
+//   return res.status(404).json({
+//     message: 'Company not found'
+//   });
+// }
 // دا الصح الاصلي -->
-    // if (!tenant) {
-    //   return res.status(404).json({ message: 'Company not found' });
-    // }
+    if (!tenant) {
+      return res.status(404).json({ message: 'Company not found' });
+    }
 
     req.tenantId = tenant._id;
 

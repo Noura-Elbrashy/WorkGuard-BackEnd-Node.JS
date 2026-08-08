@@ -454,10 +454,12 @@ function dispatchActivationEmail({
       //   `http://localhost:5173/platform/activate/${adminUser.activationToken}`;
 const activationUrl =
 `${process.env.FRONTEND_URL}/platform/activate/${adminUser.activationToken}`;
-      // const workspaceUrl =
-      //   `http://${subdomain}.localhost:5173`;
+      
+// const workspaceUrl =
+// `http://${subdomain}.${process.env.FRONTEND_BASE_DOMAIN}`;
+
 const workspaceUrl =
-`http://${subdomain}.${process.env.FRONTEND_BASE_DOMAIN}`;
+`https://${subdomain}.${process.env.WORKGUARD_DOMAIN}`;
 
       await sendAlert(
         adminUser.email,
@@ -1365,7 +1367,11 @@ exports.createTenant = async (req, res) => {
           id: tenant._id,
           name: tenant.companyName,
           subdomain,
-           loginUrl: `http://${subdomain}.${process.env.FRONTEND_BASE_DOMAIN}`,
+           loginUrl: 
+           
+`https://${subdomain}.${process.env.WORKGUARD_DOMAIN}`
+          //  `http://${subdomain}.${process.env.FRONTEND_BASE_DOMAIN}`
+           ,
         },
 
         //   loginUrl: `http://${subdomain}.localhost:5173`,

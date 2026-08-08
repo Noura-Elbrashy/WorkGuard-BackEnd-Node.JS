@@ -125,7 +125,7 @@
 const express = require("express");
 const mongoose = require("mongoose");
 // مؤقت 
-const defaultTenantResolver = require('./middleware/defaultTenantResolver');
+// const defaultTenantResolver = require('./middleware/defaultTenantResolver');
 
 
 const tenantGuard = require('./middleware/tenantGuard');
@@ -306,7 +306,7 @@ app.use('/api', apiLimiter);
 ===================== */
 app.use(tenantResolver);
 // مؤقت لللدومين 
-app.use(defaultTenantResolver);
+// app.use(defaultTenantResolver);
 
 // app.use('/api', protect, checkTenantActive);
 
