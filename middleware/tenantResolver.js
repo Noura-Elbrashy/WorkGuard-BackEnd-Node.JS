@@ -79,7 +79,6 @@
 //   }
 // };
 
-
 // middleware/tenantResolver.js
 
 const Tenant = require('../models/Tenant');
@@ -106,8 +105,8 @@ module.exports = async (req, res, next) => {
     // LOCAL DEVELOPMENT
     // =========================
     //
-    // company.localhost:5173
-    // api-company.localhost:5000
+    // company.localhost:5173  (frontend)
+    // company.localhost:5000  (backend — نفس الـ hostname، بورت مختلف بس)
     //
 
     if (
@@ -119,21 +118,12 @@ module.exports = async (req, res, next) => {
       if (parts.length >= 2) {
         const subdomain = parts[0];
 
-        if (
-          subdomain === 'localhost' ||
-          subdomain === 'api'
-        ) {
+        if (subdomain === 'localhost') {
           return next();
         }
 
-        // api-company.localhost
-        const tenantSubdomain =
-          subdomain.startsWith('api-')
-            ? subdomain.slice(4)
-            : subdomain;
-
         const tenant = await Tenant.findOne({
-          subdomain: tenantSubdomain
+          subdomain
         });
 
         if (!tenant) {
@@ -153,6 +143,15 @@ module.exports = async (req, res, next) => {
     // =========================
     // PRODUCTION
     // =========================
+    //
+    // كل الشركات بتستخدم نفس الـ API domain:
+    //
+    //   https://api.mokamu.com
+    //
+    // مفيش api-workguard-<tenant> منفصل لكل شركة — الـ tenant
+    // بيتحدد من هيدر X-Tenant-Host اللي الفرونت بيبعته
+    // (وهو نفس window.location.hostname بتاعه).
+    //
 
     const rootDomain =
       process.env.WORKGUARD_ROOT_DOMAIN || 'mokamu.com';
@@ -160,91 +159,77 @@ module.exports = async (req, res, next) => {
     const systemSlug =
       process.env.WORKGUARD_SLUG || 'workguard';
 
-    const expectedSuffix = `.${rootDomain}`;
+    const apiHost =
+      process.env.WORKGUARD_API_HOST || `api.${rootDomain}`;
 
-    if (!hostname.endsWith(expectedSuffix)) {
+    // أي hostname تاني غير api.mokamu.com يوصل للباك مباشرة
+    // ده وضع غير متوقع في الـ architecture الحالي.
+    if (hostname !== apiHost) {
       return res.status(404).json({
         message: 'Invalid application domain'
       });
     }
 
-    // Remove .mokamu.com
-    //
-    // workguard-company
-    // api-workguard-company
-    const subdomainPart = hostname.slice(
+    const tenantHost = req.headers['x-tenant-host'];
+
+    if (!tenantHost) {
+      return res.status(400).json({
+        message: 'X-Tenant-Host header missing'
+      });
+    }
+
+    const expectedSuffix = `.${rootDomain}`;
+
+    if (!tenantHost.endsWith(expectedSuffix)) {
+      return res.status(404).json({
+        message: 'Invalid tenant host'
+      });
+    }
+
+    // workguard-company  (from workguard-company.mokamu.com)
+    const subdomainPart = tenantHost.slice(
       0,
       -expectedSuffix.length
     );
 
-    // Root domain
-    if (!subdomainPart) {
-      return next();
-    }
-
     // =========================
-    // PLATFORM HOSTS
+    // PLATFORM FRONTEND
     // =========================
-
-    const platformFrontendHost = systemSlug;
-
-    const platformApiHost = `api-${systemSlug}`;
+    //
+    // workguard.mokamu.com بيبعت طلبات لـ /api/* برضه أحيانًا
+    // (مثلاً لو فيه صفحات عامة). لا تحتاج tenant.
+    //
 
     if (
-      subdomainPart === platformFrontendHost ||
-      subdomainPart === platformApiHost ||
+      subdomainPart === systemSlug ||
       subdomainPart === 'www'
     ) {
       return next();
     }
 
     // =========================
-    // TENANT HOSTS
+    // TENANT FRONTEND
     // =========================
-
-    const frontendPrefix = `${systemSlug}-`;
-    const apiPrefix = `api-${systemSlug}-`;
-
-    let tenantSubdomain = null;
-
-    // --------------------------------
-    // Tenant Frontend
     //
     // workguard-company.mokamu.com
-    // --------------------------------
-
-    if (subdomainPart.startsWith(frontendPrefix)) {
-      tenantSubdomain =
-        subdomainPart.slice(frontendPrefix.length);
-    }
-
-    // --------------------------------
-    // Tenant API
     //
-    // api-workguard-company.mokamu.com
-    // --------------------------------
 
-    else if (subdomainPart.startsWith(apiPrefix)) {
-      tenantSubdomain =
-        subdomainPart.slice(apiPrefix.length);
-    }
+    const frontendPrefix = `${systemSlug}-`;
 
-    // Not a recognized WorkGuard hostname
-    else {
+    if (!subdomainPart.startsWith(frontendPrefix)) {
       return res.status(404).json({
-        message: 'Invalid application hostname'
+        message: 'Invalid tenant host'
       });
     }
+
+    const tenantSubdomain =
+      subdomainPart.slice(frontendPrefix.length);
 
     if (!tenantSubdomain) {
       return res.status(404).json({
         message: 'Company subdomain missing'
       });
     }
-
-    // =========================
-    // FIND TENANT
-    // =========================
 
     const tenant = await Tenant.findOne({
       subdomain: tenantSubdomain

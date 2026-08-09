@@ -38,7 +38,6 @@
 
 // Single source of truth for CORS origin validation.
 // Used by BOTH Express and Socket.IO.
-
 const ALLOWED_ORIGINS = [
   'http://localhost:5173',
   'http://localhost:5174',
@@ -62,36 +61,59 @@ function isOriginAllowed(origin) {
   // Postman, curl, server-to-server, etc.
   if (!origin) return true;
 
-  // Local development
-  if (
-    origin === 'http://localhost:5173' ||
-    origin === 'http://localhost:5174'
-  ) {
-    return true;
-  }
-
-  // Existing Vercel environments
-  if (origin.endsWith('.vercel.app')) {
-    return true;
-  }
-
-  // Explicitly allowed origins
-  if (ALLOWED_ORIGINS.includes(origin)) {
-    return true;
-  }
-
-  // Production tenant frontend:
-  //
-  // workguard-company.mokamu.com
-  //
   try {
     const url = new URL(origin);
+    const { protocol, hostname } = url;
 
-    if (url.protocol !== 'https:') {
-      return false;
+    // =========================================
+    // LOCAL DEVELOPMENT
+    // =========================================
+    //
+    // localhost:5173
+    // company.localhost:5173
+    //
+    if (
+      protocol === 'http:' &&
+      hostname.endsWith('.localhost')
+    ) {
+      return true;
     }
 
-    const hostname = url.hostname;
+    // localhost بدون tenant
+    if (
+      protocol === 'http:' &&
+      (hostname === 'localhost' ||
+       hostname === '127.0.0.1')
+    ) {
+      return true;
+    }
+
+    // =========================================
+    // Existing Vercel environments
+    // =========================================
+
+    if (hostname.endsWith('.vercel.app')) {
+      return true;
+    }
+
+    // =========================================
+    // Explicitly allowed origins
+    // =========================================
+
+    if (ALLOWED_ORIGINS.includes(origin)) {
+      return true;
+    }
+
+    // =========================================
+    // PRODUCTION TENANT FRONTENDS
+    // =========================================
+    //
+    // workguard-company.mokamu.com
+    //
+
+    if (protocol !== 'https:') {
+      return false;
+    }
 
     const expectedSuffix = `.${ROOT_DOMAIN}`;
 
@@ -106,6 +128,7 @@ function isOriginAllowed(origin) {
 
     // Must be:
     // workguard-company
+
     const expectedPrefix = `${SYSTEM_SLUG}-`;
 
     if (!subdomainPart.startsWith(expectedPrefix)) {
@@ -116,6 +139,7 @@ function isOriginAllowed(origin) {
       subdomainPart.slice(expectedPrefix.length);
 
     return Boolean(tenantSubdomain);
+
   } catch {
     return false;
   }
