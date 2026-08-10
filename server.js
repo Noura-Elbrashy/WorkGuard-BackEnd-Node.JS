@@ -263,7 +263,7 @@ initSockets(io);
 app.use(cors({
     origin:corsOriginValidator,
     methods:["GET","POST","PUT","DELETE","PATCH","OPTIONS"],
-    allowedHeaders:["Content-Type","Authorization"],
+    allowedHeaders:["Content-Type","Authorization","X-Tenant-Host"],
     credentials:true
 }))
 ;
