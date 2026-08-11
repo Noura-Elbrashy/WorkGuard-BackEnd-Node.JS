@@ -110,7 +110,13 @@ const queryEnd = new Date(queryStart.getTime() + 24 * 60 * 60 * 1000);
 // }
 
 
+// function isValidTimezone(tz) {
+//   try { Intl.DateTimeFormat(undefined, { timeZone: tz }); return true; }
+//   catch { return false; }
+// }
+
 function isValidTimezone(tz) {
+  if (!tz || typeof tz !== 'string') return false;   // ✅ رفض undefined/null/'' فورًا
   try { Intl.DateTimeFormat(undefined, { timeZone: tz }); return true; }
   catch { return false; }
 }

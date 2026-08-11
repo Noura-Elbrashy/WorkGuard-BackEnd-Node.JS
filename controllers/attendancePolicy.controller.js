@@ -872,6 +872,7 @@ const scopeGuard       = require('../security/scopeGuard');
 const buildPolicyScopeFilter = require('../security/policyScopeFilter');
 const canManagePolicy  = require('../security/policyGuard');
 const { getEffectiveAttendancePolicy, clearPolicyCache } = require('../helpers/getEffectiveAttendancePolicy');
+const calcExpectedWorkingDays = require('../helpers/calcExpectedWorkingDays');
 const { normalizeDay, resolveTimezone,getDayBoundaries ,resolvePolicyTimezone } = require('../helpers/normalizeDay');
 
 // ─────────────────────────────────────────────────────────────
@@ -1793,10 +1794,15 @@ exports.getActivationHistory = async (req, res) => {
 /* ============================================================
    RESOLVE POLICY
    ============================================================ */
-
 exports.resolvePolicy = async (req, res) => {
   try {
-    const { userId, branchId, role, salary, workingDaysCount, workingHoursPerDay } = req.query;
+    const {
+      userId, branchId, role, salary,
+      workingDaysNames,     // 👈 جديد — بديل workingDaysCount
+      workingDaysCount,     // ⚠️ سيبناه للـ backward compatibility بس
+      workingHoursPerDay,
+      year, month,          // 👈 جديد
+    } = req.query;
 
     let tz = req.tenantTimezone || 'UTC';
 
@@ -1823,8 +1829,29 @@ exports.resolvePolicy = async (req, res) => {
     let preview = null;
 
     const salaryNum = Number(salary);
-    const daysNum   = Number(workingDaysCount);
     const hoursNum  = Number(workingHoursPerDay);
+
+    // ✅ الشهر/السنة المستهدفين — افتراضيًا الشهر الحالي لو الفرونت مبعتهمش
+    const now       = new Date();
+    const yearNum   = Number(year)  || now.getFullYear();
+    const monthNum  = Number(month) || (now.getMonth() + 1);
+
+    // ✅ تطبيع workingDaysNames — ممكن تيجي array أو comma-separated string
+    const workingDaysNamesArr = Array.isArray(workingDaysNames)
+      ? workingDaysNames
+      : (workingDaysNames ? String(workingDaysNames).split(',').map(s => s.trim()).filter(Boolean) : []);
+
+    // ✅ نفس منطق calcPayrollForUser بالظبط — مصدر حقيقة واحد
+    let daysNum;
+    if (workingDaysNamesArr.length) {
+      daysNum = calcExpectedWorkingDays(workingDaysNamesArr, yearNum, monthNum, tz)
+        || workingDaysNamesArr.length; // fallback لو الشهر مالوش أي يوم مطابق (حالة نادرة)
+    } else if (workingDaysCount) {
+      // ⚠️ Legacy fallback — لحد ما كل نسخ الفرونت تتحدث
+      daysNum = Number(workingDaysCount);
+    } else {
+      daysNum = 0;
+    }
 
     if (salaryNum > 0 && daysNum > 0 && hoursNum > 0) {
       const dailySalary  = salaryNum / daysNum;
@@ -1843,6 +1870,8 @@ exports.resolvePolicy = async (req, res) => {
       preview = {
         dailySalary:  Number(dailySalary.toFixed(2)),
         hourlySalary: Number(hourlySalary.toFixed(2)),
+        expectedWorkingDays: daysNum,   // 👈 جديد — الفرونت أصلاً بيتوقعه (شوفي AddEmployee.jsx)
+        period: { year: yearNum, month: monthNum },  // 👈 جديد — عشان الفرونت يقدر يوري "لشهر كذا"
         examples: {
           lateOneHour:   Number(lateOneHour.toFixed(2)),
           earlyOneHour:  Number(earlyOneHour.toFixed(2)),
@@ -1853,7 +1882,7 @@ exports.resolvePolicy = async (req, res) => {
 
     res.json({
       data: policy,
-      preview,          // 👈 جديد — الأرقام الجاهزة للعرض
+      preview,
       meta: { timezone: tz },
     });
 
@@ -1865,18 +1894,14 @@ exports.resolvePolicy = async (req, res) => {
 
 // exports.resolvePolicy = async (req, res) => {
 //   try {
-//     const { userId, branchId, role } = req.query;
+//     const { userId, branchId, role, salary, workingDaysCount, workingHoursPerDay } = req.query;
 
 //     let tz = req.tenantTimezone || 'UTC';
 
-//     // 🟢 priority: branch
 //     if (branchId) {
 //       const branch = await Branch.findById(branchId).select('timezone').lean();
 //       if (branch?.timezone) tz = branch.timezone;
-//     }
-
-//     // 🟡 fallback: user
-//     else if (userId) {
+//     } else if (userId) {
 //       const user = await User.findById(userId).select('workTimezone').lean();
 //       if (user?.workTimezone) tz = user.workTimezone;
 //     }
@@ -1890,11 +1915,44 @@ exports.resolvePolicy = async (req, res) => {
 //       timezone: tz
 //     });
 
+//     // ─────────────────────────────────────────
+//     // 🧮 Preview Calculations — نفس معادلة calcPayrollForUser بالظبط
+//     // ─────────────────────────────────────────
+//     let preview = null;
+
+//     const salaryNum = Number(salary);
+//     const daysNum   = Number(workingDaysCount);
+//     const hoursNum  = Number(workingHoursPerDay);
+
+//     if (salaryNum > 0 && daysNum > 0 && hoursNum > 0) {
+//       const dailySalary  = salaryNum / daysNum;
+//       const hourlySalary = dailySalary / hoursNum;
+
+//       // ✅ نفس المعادلة الحرفية اللي في calcPayrollForUser:
+//       // late = (totalLateMinutes / 60) * hourlySalary * rates.latePerMinute
+//       const lateOneHour  = (60 / 60) * hourlySalary * (policy.rates?.latePerMinute       || 0);
+//       const earlyOneHour = (60 / 60) * hourlySalary * (policy.rates?.earlyLeavePerMinute || 0);
+
+//       const absenceOneDay =
+//         policy.absence?.deductSalary && !policy.absence?.paid
+//           ? dailySalary * (policy.absence?.dayRate ?? 1)
+//           : 0;
+
+//       preview = {
+//         dailySalary:  Number(dailySalary.toFixed(2)),
+//         hourlySalary: Number(hourlySalary.toFixed(2)),
+//         examples: {
+//           lateOneHour:   Number(lateOneHour.toFixed(2)),
+//           earlyOneHour:  Number(earlyOneHour.toFixed(2)),
+//           absenceOneDay: Number(absenceOneDay.toFixed(2)),
+//         },
+//       };
+//     }
+
 //     res.json({
 //       data: policy,
-//       meta: {
-//         timezone: tz
-//       }
+//       preview,          // 👈 جديد — الأرقام الجاهزة للعرض
+//       meta: { timezone: tz },
 //     });
 
 //   } catch (err) {
@@ -1902,4 +1960,5 @@ exports.resolvePolicy = async (req, res) => {
 //     res.status(500).json({ message: 'Failed to resolve policy' });
 //   }
 // };
+
 

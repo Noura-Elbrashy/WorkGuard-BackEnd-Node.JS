@@ -755,7 +755,7 @@ module.exports = {
   // DB-aware
   buildSubscriptionSnapshot,
   createSubscriptionFromPlan,
-  // getCurrentSubscription,
+   getCurrentSubscription,
   validateResourceLimit,
   calculateRenewalCost,
   renewSubscription,

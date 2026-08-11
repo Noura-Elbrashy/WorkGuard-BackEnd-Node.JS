@@ -1425,6 +1425,9 @@ const getEffectiveBonusPolicy   = require('../helpers/overtimeBonus/getEffective
 const getEffectiveOvertimePolicy = require('../helpers/overtimeBonus/getEffectiveOvertimePolicy');
 
 const { normalizeDay, resolveTimezone ,getDayBoundaries} = require('./normalizeDay');
+
+const calcExpectedWorkingDays = require('./calcExpectedWorkingDays');
+
 const Branch = require('../models/Branch');
 const Tenant = require('../models/Tenant');
 /* ============================================================
@@ -1502,12 +1505,21 @@ const effectiveDeptId = isMultiDepartmentUser
 
 
 
+// const tenant = await Tenant.findById(tenantId).select('timezone').lean();
+// const tenantTZ = resolveTimezone(null, tenant);
+
+
+// const tz = user.workTimezone || tenantTZ;
+
 const tenant = await Tenant.findById(tenantId).select('timezone').lean();
-const tenantTZ = resolveTimezone(null, tenant);
 
+// ✅ لو الموظف في فرع واحد بس، نجيب توقيته ونراعيه — نفس منطق resolveTimezone الموحّد
+const isSingleBranchUser = Array.isArray(user.branches) && user.branches.length === 1;
+const userBranchDoc = isSingleBranchUser
+  ? await Branch.findById(user.branches[0]).select('timezone').lean()
+  : null;
 
-const tz = user.workTimezone || tenantTZ;
-
+const tz = user.workTimezone || resolveTimezone(userBranchDoc, tenant);
 
 // if (!tz) {
 //   console.warn('⚠️ timezone not provided, resolving from DB');
@@ -1624,32 +1636,9 @@ branchId: policyBranchId,
   /* =========================
      📊 Expected Working Days
   ========================= */
-  let expectedWorkingDays = 0;
-  if (Array.isArray(user.workingDaysNames) && user.workingDaysNames.length) {
-    for (let d = 1; d <= daysInMonth; d++) {
-
-
-//       const tempDate = normalizeDay(new Date(year, month - 1, d), tz);
-
-// const dayName = tempDate.toLocaleString('en-US', {
-//   weekday: 'long',
-//   timeZone: 'UTC'
-// });
-
-// ✅ أبسط وأصح — Date.UTC مباشرة
-const dayName = normalizeDay(new Date(year, month - 1, d), tz)
-  .toLocaleString('en-US', { weekday: 'long', timeZone: tz });
-
-  
-
-      // const dayName = new Date(year, month - 1, d).toLocaleString('en-US', { weekday: 'long' });
-
-
-
-      if (user.workingDaysNames.includes(dayName)) expectedWorkingDays++;
-    }
-  }
+  let expectedWorkingDays = calcExpectedWorkingDays(user.workingDaysNames, year, month, tz);
   if (!expectedWorkingDays) expectedWorkingDays = Number(user.requiredWorkingDays) || 22;
+
 
   /* =========================
      ⏱️ Working Hours

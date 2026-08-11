@@ -8056,7 +8056,9 @@ const Leave                  = require('../models/leave.model');
 const PayrollRun             = require('../models/PayrollRun');
 const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
 const OvertimeEntry          = require('../models/OvertimeEntry');
-const { normalizeDay, getDayBoundaries, getTimezoneOffsetMinutes } = require('./normalizeDay');
+const { normalizeDay, getDayBoundaries, getTimezoneOffsetMinutes ,resolveTimezone} = require('./normalizeDay');
+const calcExpectedWorkingDays = require('./calcExpectedWorkingDays');
+
 const isHoliday              = require('../helpers/isHoliday');
 const getEffectiveOvertimePolicy = require('../helpers/overtimeBonus/getEffectiveOvertimePolicy');
 const calcOvertimeAmount     = require('../helpers/overtimeBonus/calcOvertimeAmount');
@@ -8132,9 +8134,11 @@ if (effectiveBranchId && !mongoose.Types.ObjectId.isValid(effectiveBranchId)) {
   // console.log(`[recalculateDayForUser] effectiveTZ: ${effectiveTZ}, isMultiBranch: ${isMultiBranch}`);
 
   // ── 4. Day boundaries ─────────────────────────────────────
-const shiftTZ = user.workTimezone || tenantTZ;
-const calcTZ = shiftTZ;
+// const shiftTZ = user.workTimezone || tenantTZ;
 
+// ✅ نفس منطق resolveTimezone الموحّد — لو الموظف في فرع واحد، الأولوية لتوقيت الفرع، بعدين التانينت
+const shiftTZ = user.workTimezone || resolveTimezone(effectiveBranchDoc, tenantDoc);
+const calcTZ = shiftTZ;
 
   const { summaryDate: dayStart, queryStart, queryEnd } 
    = getDayBoundaries(inputDate, shiftTZ);
@@ -8750,42 +8754,53 @@ for (const g of gaps) {
   // const expectedDays = Number(user.requiredWorkingDays || 22);
 
 
+// const workingDaysNames =
+//   Array.isArray(user.workingDaysNames)
+//     ? user.workingDaysNames
+//     : [];
+
+// let expectedDays = 0;
+
+// const currentYear =
+//   dayStart.getUTCFullYear();
+
+// const currentMonth =
+//   dayStart.getUTCMonth();
+
+// const daysInMonth = new Date(
+//   currentYear,
+//   currentMonth + 1,
+//   0
+// ).getDate();
+
+// for (let d = 1; d <= daysInMonth; d++) {
+
+//   const dayName =
+//     normalizeDay(
+//       new Date(currentYear, currentMonth, d),
+//       shiftTZ
+//     ).toLocaleString('en-US', {
+//       weekday: 'long',
+//       timeZone: shiftTZ
+//     });
+
+//   if (
+//     workingDaysNames.includes(dayName)
+//   ) {
+//     expectedDays++;
+//   }
+// }
+
 const workingDaysNames =
   Array.isArray(user.workingDaysNames)
     ? user.workingDaysNames
     : [];
 
-let expectedDays = 0;
+const currentYear  = dayStart.getUTCFullYear();
+const currentMonth = dayStart.getUTCMonth();
 
-const currentYear =
-  dayStart.getUTCFullYear();
+const expectedDays = calcExpectedWorkingDays(workingDaysNames, currentYear, currentMonth + 1, shiftTZ);
 
-const currentMonth =
-  dayStart.getUTCMonth();
-
-const daysInMonth = new Date(
-  currentYear,
-  currentMonth + 1,
-  0
-).getDate();
-
-for (let d = 1; d <= daysInMonth; d++) {
-
-  const dayName =
-    normalizeDay(
-      new Date(currentYear, currentMonth, d),
-      shiftTZ
-    ).toLocaleString('en-US', {
-      weekday: 'long',
-      timeZone: shiftTZ
-    });
-
-  if (
-    workingDaysNames.includes(dayName)
-  ) {
-    expectedDays++;
-  }
-}
 
   const workingHoursPerDay = (() => {
     if (user.workStartTime && user.workEndTime) {

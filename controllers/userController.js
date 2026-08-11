@@ -3969,8 +3969,17 @@ exports.getUserById = async (req, res) => {
     if (!(await scopeGuard.canAccessUser(req.user, user._id)))
       return res.sendStatus(404);
 
-    res.json({ user });
+    // res.json({ user });
+  // ✅ نفس منطق shiftTZ في recalculateDayForUser — مصدر حقيقة واحد
+    // لو الموظف multi-branch، نفس الـ fallback لتوقيت التانينت (effectiveBranchDoc = null)
+    const isMultiBranch = Array.isArray(user.branches) && user.branches.length > 1;
+    const effectiveBranch = isMultiBranch ? null : (user.branches?.[0] || null);
 
+    const tenant = await Tenant.findById(req.tenantId).select('timezone').lean();
+    const effectiveWorkTimezone = user.workTimezone || resolveTimezone(effectiveBranch, tenant);
+
+    res.json({ user: { ...user, effectiveWorkTimezone } });
+    
   } catch (err) {
     console.error('getUserById error:', err);
     res.sendStatus(500);
@@ -5497,21 +5506,34 @@ exports.getProfile = async (req, res) => {
 
 
       
-      // تحديد الـ Timezone المستخدم للشيفت (الأولوية الصحيحة)
-    const workTimezone = user.workTimezone || 
-                        (user.branches && user.branches[0]?.timezone) || 
-                        req.tenant?.timezone || 
-                        'UTC';
+//       // تحديد الـ Timezone المستخدم للشيفت (الأولوية الصحيحة)
+//     const workTimezone = user.workTimezone || 
+//                         (user.branches && user.branches[0]?.timezone) || 
+//                         req.tenant?.timezone || 
+//                         'UTC';
 
-                        let timezoneSource = 'tenant';
+//                         let timezoneSource = 'tenant';
 
+// if (user.workTimezone) {
+//   timezoneSource = 'user';
+// }
+// else if (user.branches?.[0]?.timezone) {
+//   timezoneSource = 'branch';
+// }
+
+// ✅ نفس منطق shiftTZ في recalculateDayForUser — مصدر حقيقة واحد
+const isMultiBranch = Array.isArray(user.branches) && user.branches.length > 1;
+const effectiveBranch = isMultiBranch ? null : (user.branches?.[0] || null);
+
+const tenant = await Tenant.findById(req.tenantId).select('timezone').lean();
+const workTimezone = user.workTimezone || resolveTimezone(effectiveBranch, tenant);
+
+let timezoneSource = 'tenant';
 if (user.workTimezone) {
   timezoneSource = 'user';
-}
-else if (user.branches?.[0]?.timezone) {
+} else if (isValidTimezone(effectiveBranch?.timezone)) {
   timezoneSource = 'branch';
 }
-
 
     res.json({
       _id:                user._id,
