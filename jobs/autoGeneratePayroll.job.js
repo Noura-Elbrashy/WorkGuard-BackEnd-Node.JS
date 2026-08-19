@@ -561,6 +561,7 @@ const mongoose = require('mongoose');
 const User = require('../models/User');
 const PayrollRun = require('../models/PayrollRun');
 const { resolveTimezone } = require('../helpers/normalizeDay');
+const { workforceFilter } = require('../helpers/workforce');
 const Tenant = require('../models/Tenant');
 const Branch = require('../models/Branch');
 const Log = require('../models/Log');
@@ -616,6 +617,7 @@ module.exports = async function autoGeneratePayrollJob(job) {
   const users = await User.find({
     isActive: true,
     currentEmploymentStatus: 'active',
+    ...workforceFilter(),
   })
     .select('_id tenantId name email phone role salary workStartTime workEndTime workingDaysNames workingHoursPerDay requiredWorkingDays isNightShift employmentStartDate employmentHistory branches departments adminScope')
     .populate('branches', 'name')
@@ -713,7 +715,30 @@ module.exports = async function autoGeneratePayrollJob(job) {
               adminScope: user.adminScope,
             };
 
-            await PayrollRun.create(
+            // await PayrollRun.create(
+            //   [{
+            //     tenantId,
+            //     user: userId,
+            //     period: { year, month },
+            //     baseSalary: payroll.baseSalary,
+            //     dailySalary: payroll.dailySalary,
+            //     hourlySalary: payroll.hourlySalary,
+            //     expectedWorkingDays: payroll.expectedWorkingDays,
+            //     actualWorkingDays: payroll.actualWorkingDays,
+            //     deductions: payroll.deductions,
+            //     overtime: payroll.overtime,
+            //     bonus: payroll.bonus,
+            //     netSalary: payroll.netSalary,
+            //     details: payroll.details,
+            //     policyTimeline: payroll.audit?.policies || [],
+            //     audit: { source: payroll.audit?.source },
+            //     employeeSnapshot,
+            //     generatedAt: now,
+            //     generatedFrom: 'system',
+            //   }],
+            //   { session }
+            // );
+await PayrollRun.create(
               [{
                 tenantId,
                 user: userId,
@@ -727,6 +752,9 @@ module.exports = async function autoGeneratePayrollJob(job) {
                 overtime: payroll.overtime,
                 bonus: payroll.bonus,
                 netSalary: payroll.netSalary,
+                // ✅ نفس الأساس المستخدم في generatePayroll/bulkGeneratePayroll — مرجع تدقيقي ثابت
+                netSalaryBeforeAdjustment: payroll.netSalary,
+                manualAdjustment: { amount: 0, reason: null, appliedBy: null, appliedAt: null },
                 details: payroll.details,
                 policyTimeline: payroll.audit?.policies || [],
                 audit: { source: payroll.audit?.source },
@@ -736,7 +764,7 @@ module.exports = async function autoGeneratePayrollJob(job) {
               }],
               { session }
             );
-
+            
             await session.commitTransaction();
             results.generated++;
 

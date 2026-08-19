@@ -8045,6 +8045,8 @@
  * -The overtime time zone depends on the scope according to the time zone policy and is calculated per record for each attendance record for the entire day.
  * 
  *  -In the case of an employee attending more than one branch on the same day, the overtime for the branch scope and department scope is ignored. */
+
+//recalculateDayForUser.js
 const mongoose               = require('mongoose');
 const Attendance             = require('../models/Attendance');
 const User                   = require('../models/User');
@@ -8063,6 +8065,7 @@ const isHoliday              = require('../helpers/isHoliday');
 const getEffectiveOvertimePolicy = require('../helpers/overtimeBonus/getEffectiveOvertimePolicy');
 const calcOvertimeAmount     = require('../helpers/overtimeBonus/calcOvertimeAmount');
 const isNightTime            = require('../helpers/overtimeBonus/isNightTime');
+const { getEmploymentPeriods, isInsideEmployment: checkInsideEmployment } = require('./employmentPeriods');
 
 const GLOBAL_TRANSIT_DEFAULT = Number(process.env.TRANSIT_PAID_THRESHOLD_MINUTES || 60);
 
@@ -8075,14 +8078,17 @@ async function isPayrollLocked(userId, date, tenantId) {
   return !!run;
 }
 
-function getEmploymentPeriods(user) {
-  if (Array.isArray(user.employmentHistory) && user.employmentHistory.length) {
-    return user.employmentHistory
-      .filter(h => h.startDate)
-      .map(h => ({ start: new Date(h.startDate), end: h.endDate ? new Date(h.endDate) : null, status: h.status }));
-  }
-  return [{ start: new Date(user.createdAt), end: user.employmentEndedAt ? new Date(user.employmentEndedAt) : null, status: 'active' }];
-}
+// function getEmploymentPeriods(user) {
+//   if (Array.isArray(user.employmentHistory) && user.employmentHistory.length) {
+//     return user.employmentHistory
+//       .filter(h => h.startDate)
+//       .map(h => ({ start: new Date(h.startDate), end: h.endDate ? new Date(h.endDate) : null, status: h.status ,
+//            startTimezoneSnapshot: h.startTimezoneSnapshot || null,   
+//         endTimezoneSnapshot:   h.endTimezoneSnapshot   || null,  
+//       }));
+//   }
+//   return [{ start: new Date(user.createdAt), end: user.employmentEndedAt ? new Date(user.employmentEndedAt) : null, status: 'active', startTimezoneSnapshot: null, endTimezoneSnapshot: null  }];
+// }
 
 module.exports = async function recalculateDayForUser(userId, tenantId, inputDate, tzFromCheck = null, session = null) {
   if (!userId || !tenantId || !inputDate)
@@ -8106,6 +8112,11 @@ console.log("🔥 RECALC STARTED", {
   // ── 2. User ────────────────────────────────────────────────
   const user = await User.findOne({ _id: userId, ...tenantFilter }).lean().session(session);
   if (!user) { console.warn(`[recalculateDayForUser] User not found: ${userId}`); return null; }
+
+//workforce Participation
+  if (user.workforceParticipation === 'VIEW_CONTROL') {
+  return { skipped: true, reason: 'view_control_user' };
+}
 
   // ── 3. Branch resolution ───────────────────────────────────
   
@@ -8185,14 +8196,37 @@ const leaveDay = normalizeDay(inputDate, effectiveTZ);
   if (existingSummary?.adminOverride?.applied && existingSummary.adminOverride.decision === 'keep_leave')
     return existingSummary;
 
+  // ✅ Historical Import lock — سجل مستورد ومعتمد، ممنوع أي إعادة حساب عليه نهائيًا
+  if (existingSummary?.historicalImport?.isHistoricalImport) {
+    return existingSummary;
+  }
   // ── 8. Employment periods ──────────────────────────────────
+  // const employmentPeriods  = getEmploymentPeriods(user);
+  // const dayTs              = dayStart.getTime();
+  // const isInsideEmployment = employmentPeriods.some(p => {
+  //   const startTs = new Date(p.start).setHours(0, 0, 0, 0);
+  //   const endTs   = p.end ? new Date(p.end).setHours(0, 0, 0, 0) : Infinity;
+  //   return p.status === 'active' && dayTs >= startTs && dayTs <= endTs;
+  // });
+
   const employmentPeriods  = getEmploymentPeriods(user);
   const dayTs              = dayStart.getTime();
-  const isInsideEmployment = employmentPeriods.some(p => {
-    const startTs = new Date(p.start).setHours(0, 0, 0, 0);
-    const endTs   = p.end ? new Date(p.end).setHours(0, 0, 0, 0) : Infinity;
-    return p.status === 'active' && dayTs >= startTs && dayTs <= endTs;
-  });
+
+  // ✅ نفس المنطق بالظبط المستخدم في calcPayrollForUser — مصدر حقيقة واحد
+  const isInsideEmployment = checkInsideEmployment(employmentPeriods, dayStart, normalizeDay, shiftTZ);
+
+//   const isInsideEmployment = employmentPeriods.some(p => {
+//   // ✅ نستخدم snapshot منفصلة لكل طرف — الـ start ممكن يكون اتسجل بتايم زون مختلف عن الـ end
+//   // (لو الموظف اتنقل فرع/تايم زون خلال فترة التوظيف)
+//   const startDay = normalizeDay(p.start, p.startTimezoneSnapshot || shiftTZ);
+//   const endDay   = p.end ? normalizeDay(p.end, p.endTimezoneSnapshot || shiftTZ) : null;
+//   if (!startDay) return false;
+//   const startTs = startDay.getTime();
+//   const endTs   = endDay ? endDay.getTime() : Infinity;
+//   return p.status === 'active' && dayTs >= startTs && dayTs <= endTs;
+// });
+  
+
 
   // ── 9. Working day check ───────────────────────────────────
   const weekdayName        = new Intl.DateTimeFormat('en-US', { weekday: 'long',

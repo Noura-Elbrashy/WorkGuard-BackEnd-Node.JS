@@ -524,6 +524,9 @@ const Department = require('../../../models/Department');
 const Tenant                 = require('../../../models/Tenant');
 const PayrollRun             = require('../../../models/PayrollRun');
 const DailyAttendanceSummary = require('../../../models/DailyAttendanceSummary');
+
+const { workforceFilter } = require('../../workforce');
+
 const scopeGuard             = require('../../../security/scopeGuard');
 const normaliseDays = require('../shared/normaliseDays');
 
@@ -644,22 +647,35 @@ function accumulateTotals(
       This ensures terminated employees appear in periods
       they actually worked, but not in others.
 ────────────────────────────────────────────────────────── */
+// function buildUserFilter(branchId, departmentId, tenantId) {
+//   const filter = {};
+//   if (tenantId) filter.tenantId = tenantId;
+
+//   // Include ALL employment statuses — period filtering done in JS
+//   // This is intentional: a resigned employee in Jan should appear in Jan report
+//   // filter.currentEmploymentStatus = {
+//   //   $in: ['active', 'resigned', 'terminated', 'suspended'],
+//   // };
+
+//   if (branchId     && branchId     !== 'all')
+//     filter.branches    = new mongoose.Types.ObjectId(String(branchId));
+//   if (departmentId && departmentId !== 'all')
+//     filter.departments = new mongoose.Types.ObjectId(String(departmentId));
+
+//   return filter;
+// }
+
+
 function buildUserFilter(branchId, departmentId, tenantId) {
   const filter = {};
   if (tenantId) filter.tenantId = tenantId;
-
-  // Include ALL employment statuses — period filtering done in JS
-  // This is intentional: a resigned employee in Jan should appear in Jan report
-  // filter.currentEmploymentStatus = {
-  //   $in: ['active', 'resigned', 'terminated', 'suspended'],
-  // };
 
   if (branchId     && branchId     !== 'all')
     filter.branches    = new mongoose.Types.ObjectId(String(branchId));
   if (departmentId && departmentId !== 'all')
     filter.departments = new mongoose.Types.ObjectId(String(departmentId));
 
-  return filter;
+  return { ...filter, ...workforceFilter() };
 }
 
 /* ──────────────────────────────────────────────────────────
@@ -761,6 +777,25 @@ const days =
 /* ──────────────────────────────────────────────────────────
    NORMALISE PayrollRun → consistent report shape
 ────────────────────────────────────────────────────────── */
+// function normaliseStoredPayroll(run) {
+//   if (!run) return null;
+//   return {
+//     id:                  String(run._id),
+//     status:              run.status              || 'draft',
+//     baseSalary:          run.baseSalary          ?? 0,
+//     dailySalary:         run.dailySalary         ?? 0,
+//     hourlySalary:        run.hourlySalary        ?? 0,
+//     netSalary:           run.netSalary           ?? 0,
+//     expectedWorkingDays: run.expectedWorkingDays ?? 0,
+//     actualWorkingDays:   run.actualWorkingDays   ?? 0,
+//     deductions: {
+//       absence:    run.deductions?.absence    ?? 0,
+//       late:       run.deductions?.late       ?? 0,
+//       earlyLeave: run.deductions?.earlyLeave ?? 0,
+//       transit:    run.deductions?.transit    ?? 0,
+//         gap:        run.deductions?.gap        ?? 0,
+//       total:      run.deductions?.total      ?? 0,
+//     },
 function normaliseStoredPayroll(run) {
   if (!run) return null;
   return {
@@ -770,6 +805,11 @@ function normaliseStoredPayroll(run) {
     dailySalary:         run.dailySalary         ?? 0,
     hourlySalary:        run.hourlySalary        ?? 0,
     netSalary:           run.netSalary           ?? 0,
+    // ✅ للـ audit trail — الرقم الخام قبل أي تعديل يدوي
+    netSalaryBeforeAdjustment: run.netSalaryBeforeAdjustment ?? run.netSalary ?? 0,
+    manualAdjustment: run.manualAdjustment?.amount
+      ? { amount: run.manualAdjustment.amount, reason: run.manualAdjustment.reason || null }
+      : null,
     expectedWorkingDays: run.expectedWorkingDays ?? 0,
     actualWorkingDays:   run.actualWorkingDays   ?? 0,
     deductions: {
@@ -778,6 +818,8 @@ function normaliseStoredPayroll(run) {
       earlyLeave: run.deductions?.earlyLeave ?? 0,
       transit:    run.deductions?.transit    ?? 0,
         gap:        run.deductions?.gap        ?? 0,
+      notEmployed: run.deductions?.notEmployed ?? 0,
+      historical: run.deductions?.historical ?? 0,
       total:      run.deductions?.total      ?? 0,
     },
     overtime: {
@@ -808,6 +850,9 @@ function emptyCompanyTotals() {
     absenceDeduction: 0, lateDeduction: 0, earlyDeduction: 0,
     transitDeduction: 0,
     gapDeduction: 0,
+    notEmployedDeduction: 0,
+    historicalDeduction: 0,
+    manualAdjustmentTotal: 0,
 
 totalGapMinutes: 0,
 totalGapDeductionMinutes: 0,
@@ -842,6 +887,16 @@ function accumulateIntoTotals(totals, payroll, attStats) {
     // ✅ Break deductions
 totals.gapDeduction +=
   payroll.deductions.gap || 0;
+
+    // ✅ خصم أيام ما قبل بدء التوظيف الفعلي
+totals.notEmployedDeduction +=
+  payroll.deductions.notEmployed || 0;
+
+  totals.historicalDeduction += payroll.deductions.historical || 0;
+
+    // ✅ صافي التعديلات اليدوية على مستوى الشركة — للشفافية والمراجعة
+totals.manualAdjustmentTotal +=
+  payroll.manualAdjustment?.amount || 0;
 
     totals.overtimeTotal       += payroll.overtime?.total ?? 0;
     totals.bonusTotal          += payroll.bonus?.total    ?? 0;
@@ -1225,6 +1280,7 @@ workTimezone:
       // These are the correct field names from your User model:
       employmentStartDate: user.employmentStartDate || null,
       employmentEndedAt:   user.employmentEndedAt   || null,
+      originalEmploymentStartDate: user.originalEmploymentStartDate || null,
       payroll,
       payrollStatus,
       metrics: attStats,
@@ -1404,17 +1460,19 @@ const tz = reportContext.timezone;
 
             employmentStartDate: emp.employmentStartDate,
             employmentEndedAt:   emp.employmentEndedAt,
+            originalEmploymentStartDate: emp.originalEmploymentStartDate,
             payrollStatus:    emp.payrollStatus,
             activeMonths:     0,
             metrics: emptyAttendanceStats(),
-            payroll: {
+          payroll: {
               baseSalary:   0, netSalary:   0,
               dailySalary:  0, hourlySalary: 0,
-              deductions:   { absence: 0, late: 0, earlyLeave: 0, transit: 0,gap: 0, total: 0 },
+              deductions:   { absence: 0, late: 0, earlyLeave: 0, transit: 0, gap: 0, notEmployed: 0, historical: 0, total: 0 },
               overtime:     { total: 0 },
               bonus:        { total: 0 },
               expectedWorkingDays: 0,
               actualWorkingDays:   0,
+              manualAdjustmentTotal: 0,
             },
             
           });
@@ -1442,10 +1500,14 @@ const tz = reportContext.timezone;
           ep.deductions.late       += mp.deductions.late       ?? 0;
           ep.deductions.earlyLeave += mp.deductions.earlyLeave ?? 0;
           ep.deductions.transit    += mp.deductions.transit    ?? 0;
-          ep.deductions.gap +=
+         ep.deductions.gap +=
   mp.deductions.gap ?? 0;
 
+          ep.deductions.notEmployed +=
+  mp.deductions.notEmployed ?? 0;
+ep.deductions.historical += mp.deductions.historical ?? 0;
           ep.deductions.total      += mp.deductions.total      ?? 0;
+          ep.manualAdjustmentTotal += mp.manualAdjustment?.amount ?? 0;
           ep.overtime.total        += mp.overtime?.total       ?? 0;
           ep.bonus.total           += mp.bonus?.total          ?? 0;
           ep.expectedWorkingDays   += mp.expectedWorkingDays   ?? 0;

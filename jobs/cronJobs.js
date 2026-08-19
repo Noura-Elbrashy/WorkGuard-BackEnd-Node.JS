@@ -7,6 +7,8 @@ const ensureDailyAttendanceSummaryJob = require('./ensureDailyAttendanceSummary.
 const yearlyLeaveYearReset            = require('./yearlyLeaveYearReset.job');
 const autoGeneratePayrollJob          = require('./autoGeneratePayroll.job');
 const archiveExpiredHolidaysJob       = require('./archiveExpiredHolidays.job');
+const processActivationEmailQueue = require('./processActivationEmailQueue.job');
+const retryBulkImportBilling = require('./retryBulkImportBilling.job');
 
 const User       = require('../models/User');
 const Attendance = require('../models/Attendance');
@@ -80,8 +82,22 @@ async function startCron() {
   );
 
 
-   
+   // ✅ processActivationEmailQueue: كل دقيقتين — يبعت الإيميلات المؤجلة من Bulk Import
+  tasks.push(
+    cron.schedule('*/2 * * * *', () => {
+      runJob('processActivationEmailQueue', processActivationEmailQueue);
+    }, { timezone: 'UTC' })
+  );
  
+
+  // ✅ retryBulkImportBilling: كل 15 دقيقة — يحاول يحصّل overage charges
+  // فشلت وقت الـ bulk import نفسه (لحد 5 محاولات، بعدها failed دايمة للمراجعة اليدوية)
+  tasks.push(
+    cron.schedule('*/15 * * * *', () => {
+      runJob('retryBulkImportBilling', retryBulkImportBilling);
+    }, { timezone: 'UTC' })
+  );
+
   // ✅ subscriptionLifecycle: كل يوم 12:05 صبح UTC
 
    // بيعمل 3 حاجات بالتتابع: تذكيرات 7/3/1 يوم، تحويل الاشتراكات المنتهية

@@ -1444,6 +1444,7 @@ const tenant = await Tenant.findById(user.tenantId)
         userId:     user._id,
         tenantId:   user.tenantId,
         role:       user.role,
+        workforceParticipation: user.workforceParticipation || 'INCLUDED', 
         adminScope: user.adminScope || { type: 'GLOBAL', branches: [] },
       },
       process.env.JWT_SECRET,
@@ -1457,7 +1458,7 @@ const tenant = await Tenant.findById(user.tenantId)
       message: 'Login successful',
       token,
        tenantTimezone: tenant?.timezone || "UTC",
-      user: { id: user._id, name: user.name, email: user.email, role: user.role, adminScope: user.adminScope || null },
+      user: { id: user._id, name: user.name, email: user.email, role: user.role, adminScope: user.adminScope || null, workforceParticipation: user.workforceParticipation || 'INCLUDED' },
     });
 
   } catch (err) {

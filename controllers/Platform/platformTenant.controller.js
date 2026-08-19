@@ -639,7 +639,8 @@ function signTenantToken(user) {
       userId: user._id,
       tenantId: user.tenantId,
       role: user.role,
-      type: 'tenant', // 🔥 أهم حاجة
+      workforceParticipation: user.workforceParticipation || 'INCLUDED', 
+      type: 'tenant', 
     },
     process.env.JWT_SECRET,
     { expiresIn: '1d' }
@@ -1042,6 +1043,7 @@ exports.createTenant = async (req, res) => {
           email,
           role: 'admin',
           adminScope: { type: 'GLOBAL', branches: [] },
+          workforceParticipation: 'VIEW_CONTROL',
           isActive: false,
           activationToken,
           activationTokenExpires: now.getTime() + 7 * MS_PER_DAY,
@@ -1049,7 +1051,7 @@ exports.createTenant = async (req, res) => {
           workEndTime: '17:00',
           workingDaysNames: ['Sunday','Monday','Tuesday','Wednesday','Thursday'],
           employmentStartDate: now,
-          employmentHistory: [{ startDate: now, status: 'active' }],
+          employmentHistory: [{ startDate: now, status: 'active', startTimezoneSnapshot: tz }],
           currentEmploymentStatus: 'active',
           leaveYear: now.getFullYear(),
         }], { session }),

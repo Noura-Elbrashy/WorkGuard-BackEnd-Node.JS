@@ -413,6 +413,7 @@ const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
 const recalculateDayForUser  = require('./recalculateDayForUser');
 const { normalizeDay, getDayBoundaries } = require('./normalizeDay');
 
+const { workforceFilter } = require('./workforce');
 /* ============================================================
    📌 CONSTANTS
 ============================================================ */
@@ -893,10 +894,15 @@ async function recalculateMonthForAllUsers(year, month, opts = {}) {
     !Number.isInteger(month) || month < 1    || month > 12
   ) throw new Error('recalculateMonthForAllUsers: invalid year or month');
 
-  const userQuery = { isActive: true, currentEmploymentStatus: 'active' };
+const userQuery = { isActive: true, currentEmploymentStatus: 'active', ...workforceFilter() };
+
+
+  // const userQuery = { isActive: true, currentEmploymentStatus: 'active' };
   if (tenantId) userQuery.tenantId = tenantId;
 
   const users = await User.find(userQuery).select('_id').lean();
+
+
   if (!users.length) return { year, month, mode, totalUsers: 0, results: [], errors: [] };
 
   // console.log(

@@ -55,6 +55,7 @@ function buildOvertimeSheet(
     { width: 14 }, // Amount
     { width: 12 }, // Source
     { width: 10 }, // Status
+    { width: 18 }, // Timezone
     { width: 55 }, // Notes
   ];
 
@@ -88,6 +89,7 @@ function buildOvertimeSheet(
     'Amount',
     'Source',
     'Status',
+    'Timezone',
     'Notes',
   ]);
 
@@ -109,11 +111,18 @@ function buildOvertimeSheet(
 
     overtimeOnly.forEach(
       (item, index) => {
+
+        const itemTZ =
+  item.timezoneSnapshot?.timezone ||
+  item.policySnapshot?.timezone ||
+  TZ;
+
+
         totalAmount +=
           item.amount || 0;
 
         const row = ws.addRow([
-          fmtDate(item.date, TZ),
+          fmtDate(item.date, itemTZ),
 
           item.policySnapshot?.name ||
             item.policyName ||
@@ -142,6 +151,8 @@ function buildOvertimeSheet(
           item.source || '',
 
           item.status || '',
+
+          itemTZ,
 
           item.notes || '',
         ]);
@@ -244,39 +255,61 @@ function buildOvertimeSheet(
       10,
       BLUE
     );
+ws.getColumn(1).width = 14;
+ws.getColumn(2).width = 24;
+ws.getColumn(3).width = 30;
+ws.getColumn(4).width = 14;
+ws.getColumn(5).width = 12;
+ws.getColumn(6).width = 18;
+ws.getColumn(7).width = 45;
+    // ws.getColumn(1).width = 14;
+    // ws.getColumn(2).width = 18;
+    // ws.getColumn(3).width = 30;
+    // ws.getColumn(4).width = 14;
+    // ws.getColumn(5).width = 12;
+    // ws.getColumn(6).width = 45;
 
-    ws.getColumn(1).width = 14;
-    ws.getColumn(2).width = 18;
-    ws.getColumn(3).width = 30;
-    ws.getColumn(4).width = 14;
-    ws.getColumn(5).width = 12;
-    ws.getColumn(6).width = 45;
-
-    headerRow(ws, [
-      'Date',
-      'Type',
-      'Policy',
-      'Amount',
-      'Status',
-      'Notes',
-    ]);
+   headerRow(ws, [
+  'Date',
+  'Type',
+  'Policy',
+  'Amount',
+  'Status',
+  'Timezone',
+  'Notes',
+]);
 
     payrollRun.bonus.breakdown.forEach(
       (bonus, index) => {
+        const bonusTZ =
+      bonus.policySnapshot?.timezone ||
+      TZ;
+      
+const bonusPolicy =
+  bonus.type === 'EXCEPTIONAL'
+    ? 'Manual'
+    : (
+        bonus.policyName ||
+        bonus.policySnapshot?.name ||
+        'Bonus Policy'
+      );
+
         const row = ws.addRow([
           fmtDate(
             bonus.date,
-            TZ
+             bonusTZ
           ),
 
           bonus.type ||
             'Bonus',
 
-          bonus.policyName ||
-            bonus
-              .policySnapshot
-              ?.name ||
-            'Bonus Policy',
+            bonusPolicy,
+
+          // bonus.policyName ||
+          //   bonus
+          //     .policySnapshot
+          //     ?.name ||
+          //   'Bonus Policy',
 
           fmtNum(
             bonus.amount
@@ -284,7 +317,7 @@ function buildOvertimeSheet(
 
           bonus.status ||
             'approved',
-
+         bonusTZ,
           bonus.notes || '',
         ]);
 

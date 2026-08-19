@@ -183,6 +183,7 @@ const overtimePolicy = require('./routes/overtimeBonus/overtimePolicy.routes');
 const overtimeEntryRoutes = require('./routes/overtimeBonus/overtimeEntry.routes');
 const bonusPolicyRoutes = require('./routes/overtimeBonus/bonusPolicy.routes');
 const companyReportRoutes = require('./routes/companyReportRoutes');
+const bulkImportRoutes = require('./routes/bulkImport.routes');
 
 const tenantEmailRoutes = require('./routes/tenantEmail.routes')
 
@@ -264,6 +265,7 @@ app.use(cors({
     origin:corsOriginValidator,
     methods:["GET","POST","PUT","DELETE","PATCH","OPTIONS"],
     allowedHeaders:["Content-Type","Authorization","X-Tenant-Host"],
+    exposedHeaders:["Content-Disposition"],
     credentials:true
 }))
 ;
@@ -334,6 +336,8 @@ app.use('/api/notifications', notificationRoutes);
 
 app.use('/api/subscription-status', subscriptionStatusRoutes);
 app.use('/api/users', userRoutes);
+app.use('/api/users', bulkImportRoutes);
+
 app.use('/api/feedbacks', feedbackRoutes);
 
 app.use("/api/attendance", attendanceRoutes);
@@ -358,6 +362,7 @@ app.use('/api/overtime-policies', overtimePolicy);
 app.use('/api/overtime-entries', overtimeEntryRoutes);
 app.use('/api/bonus-policies', bonusPolicyRoutes);
 app.use('/api/reports', companyReportRoutes);
+
 // app.use('/api/settings-email', tenantEmailRoutes);
 app.use('/api/tenant-email', tenantEmailRoutes);
 

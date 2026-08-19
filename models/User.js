@@ -39,6 +39,14 @@ const userSchema = new mongoose.Schema({
     enum: ['staff', 'admin'],
     default: 'staff',
   },
+
+  workforceParticipation: {
+  type: String,
+  enum: ['INCLUDED', 'VIEW_CONTROL'],
+  default: 'INCLUDED',
+  index: true,
+},
+
   adminScope: {
   type: {
     type: String,
@@ -70,8 +78,16 @@ employmentHistory: [
       type: Date,
       required: true
     },
+    startTimezoneSnapshot: {   
+      type: String,
+      default: null
+    },
     endDate: {
       type: Date,
+      default: null
+    },
+     endTimezoneSnapshot: {     
+      type: String,
       default: null
     },
     status: {
@@ -87,6 +103,7 @@ employmentHistory: [
   ref: 'User',
   default: null,
 },
+
   },
   
 ]
@@ -100,6 +117,19 @@ currentEmploymentStatus: {
 employmentStartDate: {
   type: Date,
   default: null
+},
+
+// ✅ Migration support — تاريخ التوظيف الحقيقي (HR) لو مختلف عن employmentStartDate
+// لو null → النظام يعتبره مساوي لـ employmentStartDate تلقائيًا (موظف عادي، مفيش فترة PRE_WORKGUARD)
+originalEmploymentStartDate: {
+  type: Date,
+  default: null,
+},
+
+// ✅ Audit فقط — تاريخ تحويل الموظف من VIEW_CONTROL لـ INCLUDED (لو حصل)
+workforceIncludedAt: {
+  type: Date,
+  default: null,
 },
 
 employmentEndedAt: Date,

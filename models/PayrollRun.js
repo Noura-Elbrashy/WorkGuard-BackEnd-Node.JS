@@ -54,16 +54,39 @@ employeeSnapshot: {
      Deductions Snapshot
   ========================= */
   deductions: {
-    absence: Number,
-    late: Number,
-    earlyLeave: Number,
-    transit: Number,
-    gap: Number,
-    total: Number
+    absence:     Number,
+    late:        Number,
+    earlyLeave:  Number,
+    transit:     Number,
+    gap:         Number,
+    notEmployed: Number,
+    historical:  Number,
+    total:       Number,
   },
 
   netSalary: Number,
+// ✅ الرقم الأصلي كما حسبه النظام آليًا — مرجع تدقيقي ثابت، لا يتغيّر بعد أول حساب
+  netSalaryBeforeAdjustment: {
+    type: Number,
+    default: null
+  },
 
+  // ✅ تعديل يدوي اختياري — الأدمن ممنوع يعدّل netSalary مباشرة، بس عن طريق ده،
+  // فيفضل موثّق ومبرَّر ومربوط بمين عمله وإمتى
+  manualAdjustment: {
+    amount:    { type: Number, default: 0 },   // + أو -
+    reason:    { type: String, default: null, trim: true },
+    appliedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    appliedAt: { type: Date, default: null }
+  },
+
+  // ✅ يميّز الـ run المستورد تاريخيًا عن اللي WorkGuard حسبه بنفسه — للـ audit والفلترة
+  dataSource: {
+    type: String,
+    enum: ['system', 'historical_import'],
+    default: 'system',
+  },
+  historicalImportBatchId: { type: mongoose.Schema.Types.ObjectId, default: null },
   /* =========================
      Policy Snapshot
      (VERY IMPORTANT)

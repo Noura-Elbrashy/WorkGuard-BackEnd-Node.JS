@@ -38,6 +38,7 @@
 "holidayAutomationNote2": "Archived holidays are excluded from active attendance, overtime, and payroll calculations but remain available in historical records and logs."
 */
 
+//archiveExpiredHolidays.job.js
 const { normalizeDay } = require('../helpers/normalizeDay');
 const Holiday = require('../models/Holiday');
 const holidaysCache = require('../helpers/holidaysCache');

@@ -253,6 +253,28 @@ year: {
   type: Number,
   index: true
 },
+// ✅ Historical Import support — سجل مستورد ومش لازم يتلمس أبدًا من أي recalculation
+ // ✅ Historical Import — الأيام المستوردة من نظام سابق قبل بداية WorkGuard
+  // المبالغ هنا محسوبة ومعتمدة مسبقًا (من النظام القديم أو الأدمن) — ممنوع WorkGuard يعيد حسابها
+  // بسياساته الحالية، لأن ده هيزوّر التاريخ (سياسات 2026 على حضور 2022 مثلًا)
+  historicalImport: {
+    isHistoricalImport: { type: Boolean, default: false },
+    batchId:    { type: mongoose.Schema.Types.ObjectId, default: null },
+    importedAt: { type: Date, default: null },
+    importedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    // المبالغ النهائية الجاهزة — مش دقائق تُحسب لاحقًا
+    deductions: {
+      late:       { type: Number, default: 0 },
+      earlyLeave: { type: Number, default: 0 },
+      transit:    { type: Number, default: 0 },
+      absence:    { type: Number, default: 0 },
+      gap:        { type: Number, default: 0 },
+      total:      { type: Number, default: 0 },
+    },
+    overtimeAmount: { type: Number, default: 0 },
+    bonusAmount:    { type: Number, default: 0 },
+    notes: { type: String, default: null },
+  },
 adminOverride: {
   applied: { type: Boolean, default: false },
   decision: {

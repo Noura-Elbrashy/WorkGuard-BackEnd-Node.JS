@@ -159,6 +159,8 @@ const LOG_ACTIONS = [
 'bulkGeneratePayroll',
 'bulkApprovePayroll',
 
+'bulkImportEmployees',
+
 ];
 
 const logSchema = new mongoose.Schema({

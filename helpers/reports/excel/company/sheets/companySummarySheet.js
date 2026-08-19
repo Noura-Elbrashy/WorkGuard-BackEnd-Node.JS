@@ -441,7 +441,7 @@ ws.views = [
     ['↳ Early Leave Ded.',  fmtNum(t.earlyDeduction   ?? 0), '',                ''],
     ['↳ Transit Ded.',      fmtNum(t.transitDeduction ?? 0), '',                ''],
     ['↳ Break Ded.',        fmtNum(t.gapDeduction     ?? 0), '',                ''],
-
+    ['↳ Not Employed Ded.', fmtNum(t.notEmployedDeduction ?? 0), '',            ''],
 
   ];
 
@@ -456,11 +456,26 @@ ws.views = [
     }
   });
 
+
+  if ((t.manualAdjustmentTotal ?? 0) !== 0) {
+    const adjNum = ws.rowCount + 1;
+    ws.mergeCells(adjNum, 1, adjNum, COL);
+    const adjCell = ws.getCell(adjNum, 1);
+    adjCell.value = `✏️ Net manual adjustments applied across all employees this period: ${fmtNum(t.manualAdjustmentTotal)}. Individual amounts/reasons are shown per employee in the payroll run details.`;
+    adjCell.font  = { italic: true, size: 8.5, color: { argb: 'FF7C3AED' }, name: 'Arial' };
+    adjCell.fill  = fill('F3E8FF');
+    adjCell.border = hairBorder();
+    adjCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1, wrapText: true };
+    ws.getRow(adjNum).height = 22;
+  }
+
   ws.addRow([]);
 
   /* ══════════════════════════════════
      ATTENDANCE TOTALS
   ══════════════════════════════════ */
+
+ 
   sectionRow(ws, '📅 Attendance Totals (Across All Employees)', COL, NAVY);
 
   // Info note

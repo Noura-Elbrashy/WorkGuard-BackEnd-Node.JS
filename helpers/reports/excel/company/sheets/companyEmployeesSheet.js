@@ -944,6 +944,36 @@ const {
 //   return 'Full Period';
 // }
 
+/* ─────────────────────────────────────────────
+   هل حدث "الانضمام" ده فعليًا بداية تتبع WorkGuard
+   لموظف قديم (migration)، مش موظف جديد فعلًا؟
+───────────────────────────────────────────── */
+function isWorkGuardTrackingStartEvent(emp, joinEntry) {
+  if (!emp.originalEmploymentStartDate || !joinEntry?.startDate) return false;
+  const entryTs   = new Date(joinEntry.startDate).getTime();
+  const empStartTs = emp.employmentStartDate ? new Date(emp.employmentStartDate).getTime() : null;
+  const origTs     = new Date(emp.originalEmploymentStartDate).getTime();
+  // ✅ لازم يكون ده أول سجل توظيف فعلي (يطابق employmentStartDate)،
+  // ومفيش فايدة من التمييز إلا لو فيه فجوة حقيقية بين التاريخين
+  return empStartTs === entryTs && origTs < empStartTs;
+}
+
+// function getPeriodActivity(emp, report) {
+//   const period = report.period || {};
+
+//   const reportStart = period.month
+//     ? new Date(Date.UTC(period.year, period.month - 1, 1))
+//     : new Date(Date.UTC(period.year, 0, 1));
+
+//   const reportEnd = period.month
+//     ? new Date(Date.UTC(period.year, period.month, 0, 23, 59, 59))
+//     : new Date(Date.UTC(period.year, 11, 31, 23, 59, 59));
+
+//   const history = emp.employmentHistory || [];
+
+//   const isYearReport = !period.month;
+//   const tz = report.meta?.timezone;
+
 
 function getPeriodActivity(emp, report) {
   const period = report.period || {};
@@ -959,97 +989,208 @@ function getPeriodActivity(emp, report) {
   const history = emp.employmentHistory || [];
 
   const isYearReport = !period.month;
-  const tz = report.meta?.timezone;
+  // ✅ fallback بس — كل تاريخ فعلي هيستخدم الـ snapshot الخاص بيه لو موجود،
+  // مش تايم زون التقرير. ده بيحافظ على "18 أغسطس" ثابتة بصريًا في كل تقرير
+  const reportTz = report.meta?.timezone;
 
   if (!history.length) {
-    return isYearReport
-      ? 'Full Year'
-      : 'Full Period';
+    return isYearReport ? 'Full Year' : 'Full Period';
   }
 
   const changes = history.filter(h => {
     if (!h.startDate) return false;
-
     const date = new Date(h.startDate);
-
-    return (
-      date >= reportStart &&
-      date <= reportEnd
-    );
+    return date >= reportStart && date <= reportEnd;
   });
 
-  const joinEvents = changes.filter(h =>
-    ['active'].includes(h.status)
-  );
+  const joinEvents  = changes.filter(h => ['active'].includes(h.status));
+  const leaveEvents = changes.filter(h => ['terminated', 'resigned'].includes(h.status));
 
-  const leaveEvents = changes.filter(h =>
-    ['terminated', 'resigned'].includes(h.status)
-  );
-
-  const joinCount = joinEvents.length;
+  const joinCount  = joinEvents.length;
   const leaveCount = leaveEvents.length;
 
-  // No changes during period
   if (joinCount === 0 && leaveCount === 0) {
-    return isYearReport
-      ? 'Full Year'
-      : 'Full Period';
+    return isYearReport ? 'Full Year' : 'Full Period';
   }
 
-  // Rejoined and currently active
-  if (
-    joinCount >= 2 &&
-    leaveCount >= 1 &&
-    emp.currentEmploymentStatus === 'active'
-  ) {
-    return isYearReport
-      ? 'Rejoined During Year'
-      : 'Rejoined';
+  if (joinCount >= 2 && leaveCount >= 1 && emp.currentEmploymentStatus === 'active') {
+    return isYearReport ? 'Rejoined During Year' : 'Rejoined';
   }
 
-  // Too many status changes
   if (joinCount + leaveCount >= 3) {
     return 'Multiple Changes';
   }
 
-  const firstJoin = joinEvents
-    .sort((a, b) => new Date(a.startDate) - new Date(b.startDate))[0];
+  const firstJoin  = joinEvents.sort((a, b) => new Date(a.startDate) - new Date(b.startDate))[0];
+  const firstLeave = leaveEvents.sort((a, b) => new Date(a.startDate) - new Date(b.startDate))[0];
 
-  const firstLeave = leaveEvents
-    .sort((a, b) => new Date(a.startDate) - new Date(b.startDate))[0];
+  // // ✅ التمييز الجديد — لو الحدث ده فعليًا بداية تتبع WorkGuard لموظف قديم
+  // const isMigration = firstJoin && isWorkGuardTrackingStartEvent(emp, firstJoin);
+  // const joinLabel    = isMigration ? 'WorkGuard Started' : 'Joined';
+  // const joinNote     = isMigration
+  //   ? ` (hired ${fmtDate(emp.originalEmploymentStartDate, tz)})`
+  //   : '';
 
-  // Joined & Left
+  // if (joinCount >= 1 && leaveCount >= 1) {
+  //   if (isYearReport) {
+  //     return isMigration ? 'WorkGuard Started & Left During Year' : 'Joined & Left During Year';
+  //   }
+  //   return `${joinLabel} ${fmtDate(firstJoin.startDate, tz)}${joinNote}\nLeft ${fmtDate(firstLeave.startDate, tz)}`;
+  // }
+
+  // if (joinCount >= 1) {
+  //   if (isYearReport) {
+  //     return isMigration ? 'WorkGuard Started During Year' : 'Joined During Year';
+  //   }
+  //   return `${joinLabel}\n${fmtDate(firstJoin.startDate, tz)}${joinNote}`;
+  // }
+
+  // if (leaveCount >= 1) {
+  //   if (isYearReport) return 'Left During Year';
+  //   return `Left\n${fmtDate(firstLeave.startDate, tz)}`;
+  // }
+
+// ✅ كل تاريخ بالـ snapshot الخاص بسجله — مش تايم زون التقرير
+  const firstJoinTz  = firstJoin?.startTimezoneSnapshot  || emp.workTimezone || reportTz;
+  const firstLeaveTz = firstLeave?.startTimezoneSnapshot || emp.workTimezone || reportTz;
+  const hireTz        = emp.employmentHistory?.[0]?.startTimezoneSnapshot || emp.workTimezone || reportTz;
+
+  // ✅ التمييز الجديد — لو الحدث ده فعليًا بداية تتبع WorkGuard لموظف قديم
+  const isMigration = firstJoin && isWorkGuardTrackingStartEvent(emp, firstJoin);
+  const joinLabel    = isMigration ? 'WorkGuard Started' : 'Joined';
+  const joinNote     = isMigration
+    ? ` (hired ${fmtDate(emp.originalEmploymentStartDate, hireTz)})`
+    : '';
+
   if (joinCount >= 1 && leaveCount >= 1) {
     if (isYearReport) {
-      return 'Joined & Left During Year';
+      return isMigration ? 'WorkGuard Started & Left During Year' : 'Joined & Left During Year';
     }
-
-    return `Joined ${fmtDate(firstJoin.startDate, tz)}
-Left ${fmtDate(firstLeave.startDate, tz)}`;
+    // return `${joinLabel} ${fmtDate(firstJoin.startDate, firstJoinTz)}${joinNote}\nLeft ${fmtDate(firstLeave.startDate, firstLeaveTz)}`;
+    return `${joinLabel} ${fmtDate(firstJoin.startDate, firstJoinTz)} (${firstJoinTz})${joinNote}\nLeft ${fmtDate(firstLeave.startDate, firstLeaveTz)} (${firstLeaveTz})`;
   }
 
-  // Joined only
   if (joinCount >= 1) {
     if (isYearReport) {
-      return 'Joined During Year';
+      return isMigration ? 'WorkGuard Started During Year' : 'Joined During Year';
     }
-
-    return `Joined\n${fmtDate(firstJoin.startDate, tz)}`;
+    // return `${joinLabel}\n${fmtDate(firstJoin.startDate, firstJoinTz)}${joinNote}`;
+    return `${joinLabel}\n${fmtDate(firstJoin.startDate, firstJoinTz)} (${firstJoinTz})${joinNote}`;
   }
 
-  // Left only
   if (leaveCount >= 1) {
-    if (isYearReport) {
-      return 'Left During Year';
-    }
-
-    return `Left\n${fmtDate(firstLeave.startDate, tz)}`;
+    if (isYearReport) return 'Left During Year';
+return `Left\n${fmtDate(firstLeave.startDate, firstLeaveTz)} (${firstLeaveTz})`;
+    // return `Left\n${fmtDate(firstLeave.startDate, firstLeaveTz)}`;
   }
 
-  return isYearReport
-    ? 'Full Year'
-    : 'Full Period';
+  return isYearReport ? 'Full Year' : 'Full Period';
 }
+// function getPeriodActivity(emp, report) {
+//   const period = report.period || {};
+
+//   const reportStart = period.month
+//     ? new Date(Date.UTC(period.year, period.month - 1, 1))
+//     : new Date(Date.UTC(period.year, 0, 1));
+
+//   const reportEnd = period.month
+//     ? new Date(Date.UTC(period.year, period.month, 0, 23, 59, 59))
+//     : new Date(Date.UTC(period.year, 11, 31, 23, 59, 59));
+
+//   const history = emp.employmentHistory || [];
+
+//   const isYearReport = !period.month;
+//   const tz = report.meta?.timezone;
+
+//   if (!history.length) {
+//     return isYearReport
+//       ? 'Full Year'
+//       : 'Full Period';
+//   }
+
+//   const changes = history.filter(h => {
+//     if (!h.startDate) return false;
+
+//     const date = new Date(h.startDate);
+
+//     return (
+//       date >= reportStart &&
+//       date <= reportEnd
+//     );
+//   });
+
+//   const joinEvents = changes.filter(h =>
+//     ['active'].includes(h.status)
+//   );
+
+//   const leaveEvents = changes.filter(h =>
+//     ['terminated', 'resigned'].includes(h.status)
+//   );
+
+//   const joinCount = joinEvents.length;
+//   const leaveCount = leaveEvents.length;
+
+//   // No changes during period
+//   if (joinCount === 0 && leaveCount === 0) {
+//     return isYearReport
+//       ? 'Full Year'
+//       : 'Full Period';
+//   }
+
+//   // Rejoined and currently active
+//   if (
+//     joinCount >= 2 &&
+//     leaveCount >= 1 &&
+//     emp.currentEmploymentStatus === 'active'
+//   ) {
+//     return isYearReport
+//       ? 'Rejoined During Year'
+//       : 'Rejoined';
+//   }
+
+//   // Too many status changes
+//   if (joinCount + leaveCount >= 3) {
+//     return 'Multiple Changes';
+//   }
+
+//   const firstJoin = joinEvents
+//     .sort((a, b) => new Date(a.startDate) - new Date(b.startDate))[0];
+
+//   const firstLeave = leaveEvents
+//     .sort((a, b) => new Date(a.startDate) - new Date(b.startDate))[0];
+
+//   // Joined & Left
+//   if (joinCount >= 1 && leaveCount >= 1) {
+//     if (isYearReport) {
+//       return 'Joined & Left During Year';
+//     }
+
+//     return `Joined ${fmtDate(firstJoin.startDate, tz)}
+// Left ${fmtDate(firstLeave.startDate, tz)}`;
+//   }
+
+//   // Joined only
+//   if (joinCount >= 1) {
+//     if (isYearReport) {
+//       return 'Joined During Year';
+//     }
+
+//     return `Joined\n${fmtDate(firstJoin.startDate, tz)}`;
+//   }
+
+//   // Left only
+//   if (leaveCount >= 1) {
+//     if (isYearReport) {
+//       return 'Left During Year';
+//     }
+
+//     return `Left\n${fmtDate(firstLeave.startDate, tz)}`;
+//   }
+
+//   return isYearReport
+//     ? 'Full Year'
+//     : 'Full Period';
+// }
 /* ─────────────────────────────────────────────
    ATTENDANCE ISSUES TEXT
    Returns multi-line string or '—'
@@ -1073,6 +1214,7 @@ function buildDeductionsText(ded) {
   if ((ded.earlyLeave ?? 0) > 0) lines.push(`Early: ${fmtNum(ded.earlyLeave)}`);
   if ((ded.transit    ?? 0) > 0) lines.push(`Transit: ${fmtNum(ded.transit)}`);
   if ((ded.gap        ?? 0) > 0) lines.push(`Break: ${fmtNum(ded.gap)}`);
+  if ((ded.notEmployed ?? 0) > 0) lines.push(`Not Employed: ${fmtNum(ded.notEmployed)}`);
   return lines.length ? lines.join('\n') : '—';
 }
 
@@ -1103,7 +1245,7 @@ const HEADERS = [
   'Total\nDed.', 'Overtime', 'Bonus', 'Net\nSalary',
   'Payroll\nStatus',
   // info
-  'Holiday\nDays', 'Remote\nDays', 'Onsite\nDays',
+  'Holiday\nDays', 'Remote\nDays', 'Onsite\nDays', 'Original\nHire\nDate',
 ];
 
 const COL_WIDTHS = [
@@ -1137,6 +1279,7 @@ const COL_WIDTHS = [
   11, // 25 Holiday Days
   11, // 26 Remote Days
   11, // 27 Onsite Days
+  16, // 28 Original Hire Date
 ];
 
 const COL = HEADERS.length; // 27
@@ -1147,7 +1290,9 @@ const CURRENCY_COLS = [18, 20, 21, 22, 23];
 /* ─────────────────────────────────────────────
    BUILD DATA ROW
 ───────────────────────────────────────────── */
+
 function buildDataRow(ws, emp, idx, report) {
+  const TZ = report.meta?.timezone || 'UTC';
   const met = emp.metrics    || {};
   const pay = emp.payroll    || {};
   const ded = pay.deductions || {};
@@ -1190,6 +1335,27 @@ function buildDataRow(ws, emp, idx, report) {
     met.holidayDays           ?? 0,   // 25
     met.remoteWorkDays        ?? 0,   // 26
     met.onsiteWorkDays        ?? 0,   // 27
+    // emp.originalEmploymentStartDate
+    //   ? fmtDate(emp.originalEmploymentStartDate, emp.employmentHistory?.[0]?.startTimezoneSnapshot || TZ)
+    //   : '—',                           // 28
+
+   // ✅ الـ snapshot الثابت وقت التسجيل — لا التقرير ولا الموظف الحالي بيغيّروا
+    // التاريخ ده لاحقًا، عشان يفضل مطابق تمامًا لما دخله HR فعليًا
+    // emp.originalEmploymentStartDate
+    //   ? fmtDate(emp.originalEmploymentStartDate, emp.employmentHistory?.[0]?.startTimezoneSnapshot || emp.workTimezone || TZ)
+    //   : '—',                           // 28
+emp.originalEmploymentStartDate
+  ? `${fmtDate(
+      emp.originalEmploymentStartDate,
+      emp.employmentHistory?.[0]?.startTimezoneSnapshot ||
+        emp.workTimezone ||
+        TZ
+    )} (${
+      emp.employmentHistory?.[0]?.startTimezoneSnapshot ||
+      emp.workTimezone ||
+      TZ
+    })`
+  : '—',
   ]);
 
   // Base height — taller rows for multi-line cells
@@ -1276,12 +1442,14 @@ function buildTotalsRow(ws, employees) {
   const tEarly    = dedSum('earlyLeave');
   const tTransit  = dedSum('transit');
   const tGap      = dedSum('gap');
+  const tNotEmployed = dedSum('notEmployed');
   const dedLines  = [];
   if (tAbsence > 0) dedLines.push(`Absence: ${fmtNum(tAbsence)}`);
   if (tLate    > 0) dedLines.push(`Late: ${fmtNum(tLate)}`);
   if (tEarly   > 0) dedLines.push(`Early: ${fmtNum(tEarly)}`);
   if (tTransit > 0) dedLines.push(`Transit: ${fmtNum(tTransit)}`);
   if (tGap     > 0) dedLines.push(`Break: ${fmtNum(tGap)}`);
+  if (tNotEmployed > 0) dedLines.push(`Not Employed: ${fmtNum(tNotEmployed)}`);
   const totalDedText = dedLines.length ? dedLines.join('\n') : '—';
 
   ws.addRow([]);
@@ -1307,6 +1475,7 @@ function buildTotalsRow(ws, employees) {
     fmtNum(sum('holidayDays'),           0),  // 25
     fmtNum(sum('remoteWorkDays'),        0),  // 26
     fmtNum(sum('onsiteWorkDays'),        0),  // 27
+    '',                                        // 28 — Original Hire Date (فارغة في صف الإجمالي)
   ]);
 
   const issLines = totalIssues === '—' ? 1 : totalIssues.split('\n').length;
@@ -1491,7 +1660,12 @@ module.exports = function buildCompanyEmployeesSheet(wb, report) {
   const legNum = ws.rowCount + 1;
   ws.mergeCells(legNum, 1, legNum, COL);
   const legCell     = ws.getCell(legNum, 1);
-  legCell.value     = 'Purple = Multi-Branch (counted ONCE)  |  Grey italic = Resigned / Terminated  |  Amber = Suspended  |  Orange = ≥3 absent days  |  Yellow = Late >2h or break deduction exists';
+  // legCell.value     = 'Purple = Multi-Branch (counted ONCE)  |  Grey italic = Resigned / Terminated  |  Amber = Suspended  |  Orange = ≥3 absent days  |  Yellow = Late >2h or break deduction exists';
+
+legCell.value     = 'Purple = Multi-Branch (counted ONCE)  |  Grey italic = Resigned / Terminated  |  Amber = Suspended  |  Orange = ≥3 absent days  |  Yellow = Late >2h or break deduction exists\n' +
+    'ℹ️ Employment/hire dates always reflect the calendar date as originally recorded (in the employee\'s timezone at that time) — they do not shift based on the report\'s timezone.';
+  legCell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: true };
+  
   legCell.font      = { italic: true, size: 8.5, color: { argb: 'FF555555' }, name: 'Arial' };
   ws.getRow(legNum).height = 16;
 

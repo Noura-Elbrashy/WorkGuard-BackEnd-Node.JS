@@ -3528,7 +3528,7 @@ const { buildUserScope, buildPermissionReadScope }         = require('../securit
 const { sendAlert }                                        = require('../config/nodemailer');
 const { normalizeDay, resolveTimezone } = require('../helpers/normalizeDay'); 
 
-
+const { workforceFilter } = require('../helpers/workforce');
 const Tenant = require('../models/Tenant');
 const {buildFrontendUrl}=require('../helpers/urlBuilder');
 const getScopeTimezone = require('../helpers/getScopeTimezone');
@@ -3625,7 +3625,7 @@ const scope =
     const user = await User.findOne({
       _id:      userId,
       tenantId: req.tenantId,
-    }).select('name email employmentHistory branches');
+    }).select('name email employmentHistory branches workforceParticipation');
 
     if (!user) return res.status(404).json({ message: 'Employee not found' });
 
@@ -3634,6 +3634,11 @@ const scope =
     if (employmentStatus !== 'active') {
       return res.status(403).json({ message: 'Cannot grant permission to an inactive employee', employmentStatus });
     }
+
+
+    if (user.workforceParticipation === 'VIEW_CONTROL') {
+  return res.status(400).json({ message: 'This user does not participate in attendance tracking and cannot receive remote work permissions' });
+}
 
     if (branchId) {
       // ✅ tenantId في الـ Branch.findOne
@@ -3825,30 +3830,39 @@ const tz = resolveTimezone(branchDoc, tenant);
     let users = [];
 let branch = null;
 
-    if (Array.isArray(userIds) && userIds.length > 0) {
-      users = await User.find({
-        _id: { $in: userIds },
-        currentEmploymentStatus: 'active',
-        ...scopeQuery,
-        tenantId: req.tenantId,
-      }).select('name email branches workTimezone').lean();
+   if (Array.isArray(userIds) && userIds.length > 0) {
+  users = await User.find({
+    _id: { $in: userIds },
+    currentEmploymentStatus: 'active',
+    ...scopeQuery,
+    tenantId: req.tenantId,
+  }).select('name email branches workTimezone workforceParticipation').lean();
 
-      if (users.length === 0)
-        return res.status(404).json({ message: 'No active employees found' });
-      if (users.length < userIds.length)
-        return res.status(400).json({ message: 'Some employees were not found or are inactive' });
 
-    } else if (branchId) {
+     if (users.length === 0)
+    return res.status(404).json({ message: 'No active employees found' });
+  if (users.length < userIds.length)
+    return res.status(400).json({ message: 'Some employees were not found or are inactive' });
+
+  const viewControlUsers = users.filter(u => u.workforceParticipation === 'VIEW_CONTROL');
+  if (viewControlUsers.length > 0) {
+    return res.status(400).json({
+      message: 'Some selected employees do not participate in attendance tracking and cannot receive remote work permissions',
+      userIds: viewControlUsers.map(u => String(u._id)),
+    });
+  }
+} else if (branchId) {
        branch = await Branch.findOne({ _id: branchId, tenantId: req.tenantId })
         .select('name').lean();
       if (!branch) return res.status(404).json({ message: 'Branch not found' });
 
-      users = await User.find({
-        currentEmploymentStatus: 'active',
-        branches: branchId,
-        ...scopeQuery,
-        tenantId: req.tenantId,
-      }).select('name email branches workTimezone').lean();
+     users = await User.find({
+  currentEmploymentStatus: 'active',
+  branches: branchId,
+  ...scopeQuery,
+  ...workforceFilter(),
+  tenantId: req.tenantId,
+}).select('name email branches workTimezone').lean();
 
       if (users.length === 0)
         return res.status(404).json({ message: `No active employees found in branch ${branch.name}` });

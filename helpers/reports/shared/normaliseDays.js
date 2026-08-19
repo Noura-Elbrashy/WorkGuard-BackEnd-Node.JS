@@ -43,7 +43,11 @@ const weekday = WEEKDAYS[dateObj.getUTCDay()];
       firstCheckInTime: d.firstCheckInTime || null, lastCheckOutTime: d.lastCheckOutTime || null,
         firstCheckInTimezone: d.firstCheckInTimezone || null,  // ✅ جديد
       lastCheckOutTimezone: d.lastCheckOutTimezone || null,
-      totalLateMinutes: d.totalLateMinutes || 0, totalEarlyLeaveMinutes: d.totalEarlyLeaveMinutes || 0,
+      totalLateMinutes: d.totalLateMinutes || 0, 
+      deductions: {
+  notEmployed: d.deductions?.notEmployed || 0,
+},
+      totalEarlyLeaveMinutes: d.totalEarlyLeaveMinutes || 0,
       totalTransitDeductionMinutes: d.totalTransitDeductionMinutes || 0,
       totalGapDeductionMinutes:
   (d.gaps || []).reduce(

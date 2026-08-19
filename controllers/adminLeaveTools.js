@@ -329,10 +329,14 @@ exports.rebuildYearForUser = async (req, res) => {
 const user = await User.findOne({
   _id: userId,
   tenantId: req.tenantId
-}).select('role branches').lean();
+}).select('role branches workforceParticipation').lean();
 
 if (!user) {
   return res.status(404).json({ message: 'User not found' });
+}
+
+if (user.workforceParticipation === 'VIEW_CONTROL') {
+  return res.status(400).json({ message: 'This user does not participate in leave tracking' });
 }
 
 //     const branch = user?.branches?.[0]

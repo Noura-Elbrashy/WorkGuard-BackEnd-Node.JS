@@ -113,6 +113,12 @@ function periodLabel(reportData) {
   return `${months[period.month]} ${period.year}`;
 }
 
+
+// function fmtMoney(value) {
+//   if (value == null || Number.isNaN(Number(value))) return '0.00';
+//   return Number(value).toFixed(2);
+// }
+
 module.exports = {
   fmtNum,
   fmtMin,
@@ -121,4 +127,5 @@ module.exports = {
   fmtDateTime,
   fmtPolicyRate,
   periodLabel,
+  // fmtMoney,
 };

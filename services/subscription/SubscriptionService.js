@@ -743,6 +743,82 @@ if (adminUser) {
   }
 }
 
+
+
+/**
+ * Validates a bulk import resource and returns ONLY the
+ * incremental overage caused by this import.
+ *
+ * Important:
+ * validateResourceLimit() returns projected overage:
+ *
+ *   projectedUsage - limit
+ *
+ * For Bulk Import we need:
+ *
+ *   projectedOverage - existingOverage
+ *
+ * so existing overage is never charged again.
+ */
+async function validateBulkImportResourceLimit(
+  tenantId,
+  resource,
+  lookingToAdd = 0,
+) {
+  const decision = await validateResourceLimit(
+    tenantId,
+    resource,
+    null,
+    lookingToAdd,
+  );
+
+  if (!decision.allowed || !decision.overage) {
+    return decision;
+  }
+
+  const currentUsage = Number(decision.usageCount || 0);
+  const limit = Number(decision.limit);
+
+  // الـ overage الموجود قبل الـ bulk import
+  const existingOverage = Math.max(
+    0,
+    currentUsage - limit,
+  );
+
+  // الـ overage بعد إضافة الملف
+  const projectedOverage = Math.max(
+    0,
+    Number(decision.extraUnits || 0),
+  );
+
+  // الزيادة الجديدة التي سببها الـ bulk import فقط
+  const incrementalOverage = Math.max(
+    0,
+    projectedOverage - existingOverage,
+  );
+
+  const additionalCost =
+    incrementalOverage * Number(decision.unitPrice || 0);
+
+  return {
+    ...decision,
+
+    // مهم جدًا
+    extraUnits: incrementalOverage,
+
+    // لازم تتحدث هي كمان
+    additionalCost,
+
+    // نخلي الرسالة متوافقة مع الرقم الجديد
+    message:
+      `This item will exceed your current plan's limits. ` +
+      `Additional monthly cost: ${additionalCost}`,
+
+    projectedExtraUnits: projectedOverage,
+    existingOverage,
+  };
+}
+
 module.exports = {
   RESOURCE_LIMIT_FIELD,
   RESOURCES,
@@ -757,6 +833,7 @@ module.exports = {
   createSubscriptionFromPlan,
    getCurrentSubscription,
   validateResourceLimit,
+  validateBulkImportResourceLimit,
   calculateRenewalCost,
   renewSubscription,
 };

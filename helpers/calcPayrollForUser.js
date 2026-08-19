@@ -1425,6 +1425,7 @@ const getEffectiveBonusPolicy   = require('../helpers/overtimeBonus/getEffective
 const getEffectiveOvertimePolicy = require('../helpers/overtimeBonus/getEffectiveOvertimePolicy');
 
 const { normalizeDay, resolveTimezone ,getDayBoundaries} = require('./normalizeDay');
+const { getEmploymentPeriods, isInsideEmployment } = require('./employmentPeriods');
 
 const calcExpectedWorkingDays = require('./calcExpectedWorkingDays');
 
@@ -1471,6 +1472,8 @@ async function calcPayrollForUser(userId, tenantId, year, month,timezone = null)
   if (!user) throw new Error('User not found');
 
 
+// ✅ فترات التوظيف — نفس المصدر المستخدم في recalculateDayForUser
+  const employmentPeriods = getEmploymentPeriods(user);
 
 // define effectiveDeptId based on whether user has multiple departments
 const isMultiDepartmentUser = 
@@ -1544,7 +1547,16 @@ const tz = user.workTimezone || resolveTimezone(userBranchDoc, tenant);
 
 
 
+// ✅ Migration support — نطاق PRE_WORKGUARD محدود بدقة:
+// من originalEmploymentStartDate وحتى أول تاريخ بدأ فيه WorkGuard يتابع الموظف فعليًا.
+// أي فجوة "not employed" بعد كده (استقالة/رجوع لاحقة أثناء استخدام WorkGuard) تفضل NOT_EMPLOYED عادي وتتخصم.
+const originalStartRaw = user.originalEmploymentStartDate || user.employmentStartDate || null;
+const originalStart = originalStartRaw ? normalizeDay(new Date(originalStartRaw), tz) : null;
 
+const firstTrackedStartRaw = employmentPeriods.length
+  ? new Date(Math.min(...employmentPeriods.map(p => p.start.getTime())))
+  : null;
+const firstTrackedStart = firstTrackedStartRaw ? normalizeDay(firstTrackedStartRaw, tz) : null;
 
   /* =========================
      📆 Period
@@ -1715,6 +1727,10 @@ if (summaries.length !== summaryMap.size) {
   let absenceDeduction = 0, lateDeduction = 0, earlyDeduction = 0, transitDeduction = 0;
   let lateDeductionDays = 0, totalLateMinutes = 0;
    let gapDeduction = 0;
+   let notEmployedDeduction = 0;
+   let historicalDeduction = 0;
+   let historicalOvertimeAmount = 0;
+   let historicalBonusAmount = 0;
 
   const dailyBreakdown  = [];
   const policyTimelineMap = new Map();
@@ -1803,6 +1819,90 @@ const currentDate = normalizeDay(
     //currentDate.getTime();
     const summary     = summaryMap.get(dayTs);
 
+
+    // ✅ فحص فترة التوظيف — أولوية على أي حاجة تانية
+    const employedToday = isInsideEmployment(employmentPeriods, currentDate, normalizeDay, tz);
+
+    if (!employedToday) {
+      const isHolidayDay   = holidaysMap.has(dayTs);
+      const weekdayName    = currentDate.toLocaleString('en-US', { weekday: 'long', timeZone: tz });
+      const hasWorkingList = Array.isArray(user.workingDaysNames) && user.workingDaysNames.length > 0;
+      const isDayOff       = hasWorkingList && !user.workingDaysNames.includes(weekdayName);
+
+    if (isHolidayDay || isDayOff) {
+        // يوم إجازة/عطلة أصلاً — مفيش خصم حتى لو كان قبل/بعد فترة التوظيف
+        dailyBreakdown.push({
+          date: currentDate, decisionType: 'NON_WORKING_DAY',
+          nonWorkingReason: isHolidayDay ? 'HOLIDAY' : 'WEEKLY_OFF',
+          deductions: { late: 0, earlyLeave: 0, transit: 0, absence: 0, notEmployed: 0 }, total: 0,
+        });
+        continue;
+      }
+
+     // ✅ Historical Import — أولوية مطلقة قبل PRE_WORKGUARD نفسه.
+      // الشركة استوردت حضور حقيقي لليوم ده قبل بداية WorkGuard → نستخدم المبالغ المعتمدة زي ما هي
+      if (summary?.historicalImport?.isHistoricalImport) {
+        const hd = summary.historicalImport.deductions || {};
+        const historicalTotal = Number(hd.total || 0);
+
+        historicalDeduction += historicalTotal;
+historicalOvertimeAmount += Number(summary.historicalImport.overtimeAmount || 0);
+        historicalBonusAmount    += Number(summary.historicalImport.bonusAmount || 0);
+        // ✅ نفس منطق العدّادات المستخدمة للأيام العادية — عشان attendance bonus/reports تفضل متسقة
+        if (summary.decisionType === 'WORKING_DAY') actualWorkingDays++;
+        if (summary.decisionType === 'ABSENT_NO_PERMISSION') absences++;
+        if (summary.decisionType === 'LEAVE_PAID') paidLeaveDays++;
+        if (summary.decisionType === 'LEAVE_UNPAID') approvedUnpaidDays++;
+        if ((hd.late || 0) > 0) lateDeductionDays++;
+        totalLateMinutes += summary.totalLateMinutes || 0;
+
+        dailyBreakdown.push({
+          date: currentDate,
+          decisionType: summary.decisionType || 'WORKING_DAY',
+          deductions: {
+            late: hd.late || 0,
+            earlyLeave: hd.earlyLeave || 0,
+            transit: hd.transit || 0,
+            absence: hd.absence || 0,
+            gap: hd.gap || 0,
+            notEmployed: 0,
+          },
+          overtime: { total: Number(summary.historicalImport.overtimeAmount || 0), entries: [] },
+          bonus:    { total: Number(summary.historicalImport.bonusAmount || 0), entries: [] },
+          total: historicalTotal,
+          isHistoricalImport: true,
+        });
+        continue;
+      }
+
+      // ✅ PRE_WORKGUARD — الموظف كان موظف فعليًا (Original Employment) لكن WorkGuard لسه ما كانش بيتابعه في اليوم ده،
+      // ومفيش داتا تاريخية مستوردة تغطي اليوم ده (لو الشركة اختارت Basic onboarding من غير migration)
+      const isPreWorkGuard =
+        originalStart && firstTrackedStart &&
+        currentDate.getTime() >= originalStart.getTime() &&
+        currentDate.getTime() <  firstTrackedStart.getTime();
+
+      if (isPreWorkGuard) {
+        dailyBreakdown.push({
+          date: currentDate, decisionType: 'PRE_WORKGUARD',
+          deductions: { late: 0, earlyLeave: 0, transit: 0, absence: 0, notEmployed: 0 }, total: 0,
+        });
+        continue;
+      }
+
+      // ✅ يوم عمل فعلي حسب جدول الموظف، لكنه لسه ملحقش يتوظف أو خرج بالفعل (لا الشركة ولا WorkGuard)
+      // ⚠️ نجمّع القيمة الخام (dailySalary غير مقرّبة) لتفادي تراكم فروق التقريب
+      // على مستوى الشهر كامل — نفس نمط absence بالظبط. التقريب بس وقت العرض.
+      notEmployedDeduction += dailySalary;
+      const notEmployedDisplay = Number(dailySalary.toFixed(2));
+      dailyBreakdown.push({
+        date: currentDate, decisionType: 'NOT_EMPLOYED',
+        deductions: { late: 0, earlyLeave: 0, transit: 0, absence: 0, notEmployed: notEmployedDisplay },
+        total: notEmployedDisplay,
+      });
+      continue;
+    }
+
     // No summary + holiday
     if (!summary && holidaysMap.has(dayTs)) {
       const holiday = holidaysMap.get(dayTs);
@@ -1818,6 +1918,15 @@ const currentDate = normalizeDay(
 
     const snap     = summary.attendancePolicySnapshot;
     const decision = resolveDecision(summary);
+
+    // ✅ NO_DATA صريح — منعًا لسقوطه في قسم Working Day الافتراضي بدون خصم
+    if (decision === 'NO_DATA') {
+      dailyBreakdown.push({
+        date: currentDate, decisionType: 'NO_DATA',
+        deductions: { late: 0, earlyLeave: 0, transit: 0, absence: 0, notEmployed: 0 }, total: 0,
+      });
+      continue;
+    }
 
     // Policy timeline
     if (snap?.policyId && snap?.version != null) {
@@ -2054,7 +2163,10 @@ row.hasBonus = dayBonus.length > 0;
      🧮 Total Deductions
   ========================= */
   const totalDeductions = absenceDeduction + lateDeduction + earlyDeduction + transitDeduction +
-  gapDeduction;
+  gapDeduction + notEmployedDeduction + historicalDeduction;
+
+// const totalDeductions = absenceDeduction + lateDeduction + earlyDeduction + transitDeduction +
+//   gapDeduction + notEmployedDeduction;
 
   /* =========================
      ⏱️ OVERTIME
@@ -2174,6 +2286,17 @@ if (entry.policySnapshot) {
     entry.policySnapshot || null
     });
     
+  }
+
+  // ✅ إضافة أي Overtime مستورد تاريخيًا (أيام قبل WorkGuard) لإجمالي الشهر
+  if (historicalOvertimeAmount > 0) {
+    totalOvertimeAmount += historicalOvertimeAmount;
+    overtimeBreakdown.push({
+      date: null, type: 'HISTORICAL_IMPORT', minutes: null, multiplier: null, rateType: null,
+      amount: Number(historicalOvertimeAmount.toFixed(2)), source: 'historical_import',
+      notes: 'Aggregated overtime from imported historical attendance (pre-WorkGuard days)',
+      policySnapshot: null,
+    });
   }
 
   /* =========================
@@ -2466,17 +2589,39 @@ policySnapshot: {
 policySnapshot: {
   name: 'Exceptional Bonus',
   type: 'manual',
-  capturedAt: new Date(),
+  timezone:
+      e.timezoneSnapshot?.timezone ||
+      null,
+
+    timezoneSource:
+      e.timezoneSnapshot?.source ||
+      null,
+
+    capturedAt:
+      e.timezoneSnapshot?.capturedAt ||
+      null,
+  // capturedAt: new Date(),
 },
   date:
     e.date,
 });
   }
 
+
+  // ✅ إضافة أي Bonus مستورد تاريخيًا (أيام قبل WorkGuard) لإجمالي الشهر
+  if (historicalBonusAmount > 0) {
+    totalBonusAmount += historicalBonusAmount;
+    bonusBreakdown.push({
+      type: 'HISTORICAL_IMPORT', policyName: 'Historical Import',
+      amount: Number(historicalBonusAmount.toFixed(2)),
+      notes: 'Aggregated bonus from imported historical attendance (pre-WorkGuard days)',
+      status: 'approved', policySnapshot: null, date: null,
+    });
+  }
   /* =========================
      🧮 Net Salary
   ========================= */
-  const netSalary = Math.max(0, baseSalary - totalDeductions + totalOvertimeAmount + totalBonusAmount);
+  const netSalary = baseSalary - totalDeductions + totalOvertimeAmount + totalBonusAmount;
 
   /* =========================
      📤 Result
@@ -2489,13 +2634,16 @@ policySnapshot: {
     hourlySalary: Number(hourlySalary.toFixed(2)),
     expectedWorkingDays,
     actualWorkingDays,
-    deductions: {
-      absence:   Number(absenceDeduction.toFixed(2)),
-      late:      Number(lateDeduction.toFixed(2)),
-      earlyLeave:Number(earlyDeduction.toFixed(2)),
-      transit:   Number(transitDeduction.toFixed(2)),
-      gap:       Number(gapDeduction.toFixed(2)),
-      total:     Number(totalDeductions.toFixed(2)),
+  deductions: {
+      absence:     Number(absenceDeduction.toFixed(2)),
+      late:        Number(lateDeduction.toFixed(2)),
+      earlyLeave:  Number(earlyDeduction.toFixed(2)),
+      transit:     Number(transitDeduction.toFixed(2)),
+      gap:         Number(gapDeduction.toFixed(2)),
+      notEmployed: Number(notEmployedDeduction.toFixed(2)),
+      historical:  Number(historicalDeduction.toFixed(2)),
+
+      total:       Number(totalDeductions.toFixed(2)),
     },
     // overtime: {
     //   total:         Number(totalOvertimeAmount.toFixed(2)),

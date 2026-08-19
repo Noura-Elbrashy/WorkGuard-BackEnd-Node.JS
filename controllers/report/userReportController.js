@@ -208,6 +208,7 @@ async function getUserMonthReport(req, res) {
       includeLeaves:          includeLeaves          !== 'false',
       includeOvertime:        includeOvertime        !== 'false',
       includeLeaveBalance:    includeLeaveBalance    !== 'false',
+      allowInactiveEmployee: true,
     });
   } catch (err) {
     const status = err.statusCode || 500;
@@ -221,9 +222,15 @@ async function getUserMonthReport(req, res) {
   }
 
   if (fmt === 'json') return res.json({ success: true, data: report });
+const employeeName = (report.userBasic?.name || 'employee')
+  .trim()
+  .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_')
+  .replace(/\s+/g, '_');
 
-  const uName   = (report.userBasic?.name || 'employee').replace(/[^a-zA-Z0-9]/g, '_');
-  const base    = `employee_report_${uName}_${y}_${String(m).padStart(2, '0')}`;
+const base =
+  `${employeeName}_${y}-${String(m).padStart(2, '0')}`;
+  // const uName   = (report.userBasic?.name || 'employee').replace(/[^a-zA-Z0-9]/g, '_');
+  // const base    = `employee_report_${uName}_${y}_${String(m).padStart(2, '0')}`;
   const ext     = fmt === 'pdf' ? 'pdf' : 'xlsx';
 
   

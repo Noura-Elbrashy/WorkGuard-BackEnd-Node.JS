@@ -217,6 +217,7 @@ perfectAttendanceDays: 0,
 
 daysWithIncompleteRecords: 0,
 daysWithInvalidRecords: 0,
+totalNotEmployedDeduction: 0,
   };
 }
 
@@ -262,7 +263,9 @@ if (typeof day.totalGapDeductionMinutes === 'number')
     stats.totalLateDepartureMinutes += day.lateDepartureMinutes;
   if ((day.totalGapMinutes || 0) > 0)
   stats.daysWithBreakViolations++;
-
+if (typeof day.deductions?.notEmployed === 'number') {
+  stats.totalNotEmployedDeduction += day.deductions.notEmployed;
+}
 const hasViolations =
   (day.totalLateMinutes || 0) > 0 ||
   (day.totalEarlyLeaveMinutes || 0) > 0 ||
@@ -328,116 +331,6 @@ if (perfect)
    2. Fallback → employmentStartDate / employmentEndedAt flat fields  
    3. No date data at all → include (safe default)
 ────────────────────────────────────────────────────────── */
-// function wasEmployedDuringPeriod(user, year, month) {
-//   const periodStart = month
-//     ? new Date(Date.UTC(year, month - 1, 1))
-//     : new Date(Date.UTC(year, 0, 1));
-
-//   const periodEnd = month
-//     ? new Date(Date.UTC(year, month, 1))     // exclusive
-//     : new Date(Date.UTC(year + 1, 0, 1));    // exclusive
-
-//   /* ── Strategy 1: employmentHistory ── */
-//   const history = user.employmentHistory;
-//   if (Array.isArray(history) && history.length > 0) {
-//     return history.some(entry => {
-//       if (!entry.startDate) return false;
-//       const entryStart = new Date(entry.startDate);
-//       const entryEnd   = entry.endDate ? new Date(entry.endDate) : null;
-//       if (entryStart >= periodEnd)          return false; // started after period
-//       if (entryEnd && entryEnd <= periodStart) return false; // ended before period
-//       return true;
-//     });
-//   }
-
-//   /* ── Strategy 2: flat fields ── */
-//   if (user.employmentStartDate) {
-//     const started = new Date(user.employmentStartDate);
-//     if (started >= periodEnd) return false;
-//   }
-//   if (user.employmentEndedAt) {
-//     const ended = new Date(user.employmentEndedAt);
-//     if (ended <= periodStart) return false;
-//   }
-
-//   return true;
-// }
-// function wasEmployedDuringPeriod(user, year, month) {
-//   const periodStart = month
-//     ? new Date(Date.UTC(year, month - 1, 1))
-//     : new Date(Date.UTC(year, 0, 1));
- 
-//   const periodEnd = month
-//     ? new Date(Date.UTC(year, month, 1))       // exclusive
-//     : new Date(Date.UTC(year + 1, 0, 1));      // exclusive
- 
-//   /* ── Strategy 1: employmentHistory (most accurate) ── */
-//   const history = user.employmentHistory;
-//   if (Array.isArray(history) && history.length > 0) {
-//     return history.some(entry => {
-//       if (!entry.startDate) return false;
- 
-//       const entryStart = new Date(entry.startDate);
-//       const entryEnd   = entry.endDate ? new Date(entry.endDate) : null;
- 
-//       // Entry started after the period ended → skip
-//       if (entryStart >= periodEnd) return false;
- 
-//       // Entry ended before the period started → skip
-//       if (entryEnd && entryEnd <= periodStart) return false;
- 
-//       return true;
-//     });
-//   }
- 
-//   /* ── Strategy 2: flat fields ── */
-//   // ⚠️ CRITICAL FIX: if NO date info at all → EXCLUDE (was: include)
-//   // Rationale: an employee with zero date data is likely a bad record
-//   // and should not pollute reports. It's safer to exclude and investigate.
-//   const hasAnyDateInfo =
-//     user.employmentStartDate ||
-//     user.employmentEndedAt   ||
-//     user.currentEmploymentStatus;
- 
-//   if (!hasAnyDateInfo) {
-//     // No data at all — exclude from report to avoid noise
-//     if (process.env.NODE_ENV !== 'production') {
-//       console.warn(
-//         `[wasEmployedDuringPeriod] No date info for user ${user._id} (${user.name}) — excluding from report`
-//       );
-//     }
-//     return false;
-//   }
- 
-//   // Check start date
-//   if (user.employmentStartDate) {
-//     const started = new Date(user.employmentStartDate);
-//     if (isNaN(started.getTime())) {
-//       // Invalid date — log and exclude
-//       console.warn(`[wasEmployedDuringPeriod] Invalid employmentStartDate for ${user.name}`);
-//       return false;
-//     }
-//     // Started after the period → not yet employed
-//     if (started >= periodEnd) return false;
-//   }
- 
-//   // Check end date
-//   if (user.employmentEndedAt) {
-//     const ended = new Date(user.employmentEndedAt);
-//     if (!isNaN(ended.getTime())) {
-//       // Ended before the period started → no longer employed
-//       if (ended <= periodStart) return false;
-//     }
-//   }
- 
-//   // ── Strategy 3: status-based inference ──
-//   // If no end date but status is terminated/resigned,
-//   // we can't know WHEN they left — include conservatively
-//   // (payroll data will be empty if they had none that month)
-//   return true;
-// }
-
-
 
 function wasEmployedDuringPeriod(
   user,
@@ -578,13 +471,55 @@ function resolveTimezone(
 /* ──────────────────────────────────────────────────────────
    normalisePayroll — PayrollRun → consistent shape
 ────────────────────────────────────────────────────────── */
+// function normalisePayroll(rawResult, year, month) {
+//   if (!rawResult) {
+//     return {
+//       baseSalary: 0, netSalary: 0,
+//       deductions: { absence: 0, late: 0, earlyLeave: 0, transit: 0, total: 0 },
+//       overtime: { total: 0 }, bonus: { total: 0 },
+//       expectedWorkingDays: 0, actualWorkingDays: 0, unpaidDays: 0,
+//       year, month,
+//     };
+//   }
+//   const d = rawResult.deductions || {};
+//   return {
+//     baseSalary: rawResult.baseSalary ?? 0,
+//     netSalary:  rawResult.netSalary  ?? 0,
+//     deductions: {
+//       absence:    d.absence    ?? d.absenceDeduction  ?? 0,
+//       late:       d.late       ?? d.lateDeduction      ?? 0,
+//       earlyLeave: d.earlyLeave ?? d.earlyDeduction     ?? 0,
+//       transit:    d.transit    ?? d.transitDeduction   ?? 0,
+//       gap:
+//   d.gap ??
+//   d.gapDeduction ??
+//   0,
+//       total: d.total ?? (
+//         (d.absence ?? 0) +
+// (d.late ?? 0) +
+// (d.earlyLeave ?? 0) +
+// (d.transit ?? 0) +
+// (d.gap ?? 0)
+//       ),
+//     },
+//     overtime:            rawResult.overtime || { total: 0 },
+//     bonus:               rawResult.bonus    || { total: 0 },
+//     expectedWorkingDays: rawResult.expectedWorkingDays ?? 0,
+//     actualWorkingDays:   rawResult.actualWorkingDays   ?? 0,
+//     unpaidDays:          rawResult.unpaidDays          ?? 0,
+//     year, month,
+//   };
+// }
+
+
 function normalisePayroll(rawResult, year, month) {
   if (!rawResult) {
     return {
       baseSalary: 0, netSalary: 0,
-      deductions: { absence: 0, late: 0, earlyLeave: 0, transit: 0, total: 0 },
+      deductions: { absence: 0, late: 0, earlyLeave: 0, transit: 0, gap: 0, notEmployed: 0, total: 0 },
       overtime: { total: 0 }, bonus: { total: 0 },
       expectedWorkingDays: 0, actualWorkingDays: 0, unpaidDays: 0,
+      manualAdjustment: null, netSalaryBeforeAdjustment: 0,
       year, month,
     };
   }
@@ -592,6 +527,15 @@ function normalisePayroll(rawResult, year, month) {
   return {
     baseSalary: rawResult.baseSalary ?? 0,
     netSalary:  rawResult.netSalary  ?? 0,
+    // ✅ الرقم الأصلي قبل أي تعديل يدوي — مرجع تدقيقي
+    netSalaryBeforeAdjustment: rawResult.netSalaryBeforeAdjustment ?? rawResult.netSalary ?? 0,
+    manualAdjustment: rawResult.manualAdjustment?.amount
+      ? {
+          amount: rawResult.manualAdjustment.amount,
+          reason: rawResult.manualAdjustment.reason || null,
+          appliedAt: rawResult.manualAdjustment.appliedAt || null,
+        }
+      : null,
     deductions: {
       absence:    d.absence    ?? d.absenceDeduction  ?? 0,
       late:       d.late       ?? d.lateDeduction      ?? 0,
@@ -601,12 +545,19 @@ function normalisePayroll(rawResult, year, month) {
   d.gap ??
   d.gapDeduction ??
   0,
+      // ✅ خصم أيام ما قبل بدء التوظيف الفعلي
+      notEmployed:
+  d.notEmployed ??
+  d.notEmployedDeduction ??
+  0,
+  historical: d.historical ?? 0,
       total: d.total ?? (
         (d.absence ?? 0) +
 (d.late ?? 0) +
 (d.earlyLeave ?? 0) +
 (d.transit ?? 0) +
-(d.gap ?? 0)
+(d.gap ?? 0) +
+(d.notEmployed ?? 0)
       ),
     },
     overtime:            rawResult.overtime || { total: 0 },
@@ -617,7 +568,6 @@ function normalisePayroll(rawResult, year, month) {
     year, month,
   };
 }
-
 /* ──────────────────────────────────────────────────────────
    roundObject — recursive, 2 decimal places
 ────────────────────────────────────────────────────────── */

@@ -7288,6 +7288,8 @@ const Device = require('../models/Device');
 const calcPayrollForUser      = require('../helpers/calcPayrollForUser');
 const { recalculateMonthForUser } = require('../helpers/recalculateMonthForUser');
 const recalculateDayForUser   = require('../helpers/recalculateDayForUser');
+const { workforceFilter } = require('../helpers/workforce');
+
 const getWeekRange            = require('../helpers/getWeekRange');
 const { normalizeDay, resolveTimezone, getDayBoundaries } = require('../helpers/normalizeDay');
 const { buildDateRange } = require('../helpers/buildDateRange');
@@ -7700,382 +7702,97 @@ totalGapMinutes:
   }
 };
 
-// exports.getAttendanceDayDetails = async (req, res) => {
-//   try {
-//     const { userId, date } = req.query;
-//     if (!userId || !date) return res.status(400).json({ message: 'userId and date are required' });
-//     if (!isValidId(userId)) return res.sendStatus(400);
-
-//     const isAdmin = req.user?.role === 'admin';
-//     const isOwner = String(req.user._id) === String(userId);
-//     if (!isAdmin && !isOwner) return res.status(403).json({ message: 'Not allowed' });
-//     if (isAdmin && !await scopeGuard.canAccessUser(req.user, userId))
-//       return res.status(403).json({ message: 'User outside your scope' });
-
-//     const cacheKey = cacheKeys.attDayDetails(userId, date, req.tenantId);
-//     const cached   = await cache.get(cacheKey);
-//     if (cached) { 
-//       console.log('[Cache] HIT day-details:', cacheKey); 
-//       return res.json(cached); 
-//     }
-
-//     const user = await User.findOne({ _id: userId, tenantId: req.tenantId })
-//       .select('name email branches role').lean();
-
-//     if (!user) return res.status(404).json({ message: 'User not found' });
-
-//     // ─── تحديد الـ timezone بشكل آمن وقوي ───
-//     // let tz = req.tenant?.timezone 
-//     //       || req.tenantTimezone 
-//     //       || 'Africa/Cairo';
-
-//     let tz = req.tenant?.timezone 
-//       || req.tenantTimezone 
-//       || 'UTC';
-      
-//     // أولوية 1: أحدث branch في السجلات
-//     const sampleRecords = await Attendance.find({
-//       tenantId: req.tenantId,
-//       user: userId,
-//       checkInTime: { $exists: true }
-//     }).populate('branch', 'timezone').sort({ checkInTime: -1 }).limit(3).lean();
-
-//     if (sampleRecords.length && sampleRecords[0].branch?.timezone) {
-//       tz = sampleRecords[0].branch.timezone;
-//     } 
-//     // أولوية 2: أول branch عند المستخدم
-//     else if (user.branches?.length) {
-//       const branchDoc = await Branch.findById(user.branches[0]).select('timezone').lean();
-//       if (branchDoc?.timezone) tz = branchDoc.timezone;
-//     }
-
-//     console.log(`[getAttendanceDayDetails] Using TZ: ${tz} for user ${userId}, date ${date}`);
-
-//     // حساب الحدود بالتايم زون الصحيح
-//     const { summaryDate, queryStart, queryEnd } = getDayBoundaries(date, tz);
-//     const dayStart = summaryDate;
-
-//     // جلب الـ Summary + Records
-//     const [existingSummary, rawRecords] = await Promise.all([
-//       DailyAttendanceSummary.findOne({ 
-//         tenantId: req.tenantId, 
-//         user: userId, 
-//         date: dayStart 
-//       }).lean(),
-
-//       Attendance.find({
-//         tenantId: req.tenantId,
-//         user:     userId,
-//         $or: [
-//           { checkInTime: { $gte: queryStart, $lt: queryEnd } },
-//           { 
-//             checkInTime: { $exists: false }, 
-//             createdAt: { $gte: dayStart, $lte: queryEnd } 
-//           },
-//         ],
-//       }).populate('branch', 'name timezone')
-//         .select('branch checkInTime checkOutTime lateMinutes earlyLeaveMinutes invalidated invalidatedBy invalidatedReason notes workMode transitFromBranch transitGapMinutes transitDeductionMinutes createdByAdmin')
-//         .sort({ checkInTime: 1 }).lean(),
-//     ]);
-
-//     // إعادة حساب اليوم لو مفيش summary
-//     const summary = existingSummary || await recalculateDayForUser(userId, req.tenantId, dayStart, tz);
-
-//     const responseData = {
-//       user: { _id: user._id, name: user.name, email: user.email },
-//       date,
-      
-//       // ✅ التصليح المهم
-//       effectiveTimezone: tz,
-
-//       dayStatus:        summary?.dayStatus        || 'working',
-//       decisionType:     summary?.decisionType     || 'NO_DATA',
-//       nonWorkingReason: summary?.nonWorkingReason || null,
-//       workMode:         summary?.workMode         || 'ONSITE',
-//       invalidated:      summary?.allInvalid       || false,
-//       hasConflict:      summary?.hasConflict      || false,
-//       payrollLocked:    summary?.payrollLocked    || false,
-//       branch:           summary?.branch           || null,
-//       branchesVisited:  summary?.branchesVisited  || [],
-//       firstCheckInTime: summary?.firstCheckInTime || null,
-//       lastCheckOutTime: summary?.lastCheckOutTime || null,
-//       attendanceCount:  summary?.attendanceCount  || 0,
-//       totalLateMinutes:             summary?.totalLateMinutes             || 0,
-//       totalEarlyLeaveMinutes:       summary?.totalEarlyLeaveMinutes       || 0,
-//       earlyArrivalMinutes:          summary?.earlyArrivalMinutes          || 0,
-//       lateDepartureMinutes:         summary?.lateDepartureMinutes         || 0,
-//       totalTransitDeductionMinutes: summary?.totalTransitDeductionMinutes || 0,
-
-//       transits: (summary?.transits || []).map(tr => ({
-//         fromBranchName:   tr.fromBranchName,   
-//         toBranchName:     tr.toBranchName,
-//         gapMinutes:       tr.gapMinutes,        
-//         threshold:        tr.threshold || 0,
-//         deductionMinutes: tr.deductionMinutes || 0, 
-//         paid:             tr.paid ?? true,
-//         affectsPayroll:   tr.affectsPayroll ?? true,
-//       })),
-
-//       adminOverride:   summary?.adminOverride   || null,
-//       adminNotes:      summary?.adminNotes      || [],
-//       absenceSnapshot: summary?.absenceSnapshot || null,
-
-//       records: rawRecords.map(rec => ({
-//         _id: rec._id,
-//         branch: rec.branch ? { 
-//           _id: rec.branch._id, 
-//           name: rec.branch.name,
-//           timezone: rec.branch.timezone 
-//         } : null,
-//         checkInTime: rec.checkInTime, 
-//         checkOutTime: rec.checkOutTime,
-//         lateMinutes: rec.lateMinutes || 0, 
-//         earlyLeaveMinutes: rec.earlyLeaveMinutes || 0,
-//         invalidated: rec.invalidated || false, 
-//         invalidatedBy: rec.invalidatedBy || null,
-//         invalidatedReason: rec.invalidatedReason || null,
-//         transitFromBranch: rec.transitFromBranch || null, 
-//         transitGapMinutes: rec.transitGapMinutes || 0,
-//         transitDeductionMinutes: rec.transitDeductionMinutes || 0,
-//         workMode: rec.workMode || 'ONSITE', 
-//         createdByAdmin: rec.createdByAdmin || false, 
-//         notes: rec.notes || null,
-//       })),
-//       canEdit: isAdmin,
-//     };
-
-//     await cache.set(cacheKey, responseData, 30);
-//     return res.json(responseData);
-
-//   } catch (err) {
-//     console.error('getAttendanceDayDetails error:', err);
-//     res.status(500).json({ message: 'Server error' });
-//   }
-// };
-
-
 
 /* ============================================================
    GET ATTENDANCE BY USER
 ============================================================ */
-exports.getAttendanceByUser = async (req, res) => {
-  try {
-    const userId = req.params.id;
-    if (!isValidId(userId)) return res.sendStatus(400);
-    if (!await scopeGuard.canAccessUser(req.user, userId))
-      return res.status(403).json({ message: 'User outside your scope' });
+// exports.getAttendanceByUser = async (req, res) => {
+//   try {
+//     const userId = req.params.id;
+//     if (!isValidId(userId)) return res.sendStatus(400);
+//     if (!await scopeGuard.canAccessUser(req.user, userId))
+//       return res.status(403).json({ message: 'User outside your scope' });
 
-    let { page = 1, limit = 20, status, decisionType, invalidated, branchId, from, to, period, date } = req.query;
-    page = Number(page) || 1; limit = Number(limit) || 20;
-    const skip = (page - 1) * limit;
+//     let { page = 1, limit = 20, status, decisionType, invalidated, branchId, from, to, period, date } = req.query;
+//     page = Number(page) || 1; limit = Number(limit) || 20;
+//     const skip = (page - 1) * limit;
 
-    const cacheKey = cacheKeys.attByUser(userId, req.query, req.tenantId);
-    const cached   = await cache.get(cacheKey);
-    if (cached) { 
+//     const cacheKey = cacheKeys.attByUser(userId, req.query, req.tenantId);
+//     const cached   = await cache.get(cacheKey);
+//     if (cached) { 
       
-      //console.log('[Cache] HIT byUser:', cacheKey);
+//       //console.log('[Cache] HIT byUser:', cacheKey);
       
-      return res.json(cached); }
+//       return res.json(cached); }
 
-    // ✅ tenantId في الـ query
-    const query = { tenantId: req.tenantId, user: userId };
-    if (status)       query.dayStatus    = { $in: status.split(',').map(s => s.trim()) };
-    if (decisionType) query.decisionType = { $in: decisionType.split(',').map(s => s.trim()) };
-    if (invalidated === 'true')  query.allInvalid = true;
-    if (invalidated === 'false') query.allInvalid = { $ne: true };
-    if (branchId && branchId !== 'all') applyBranchFilter(query, branchId);
+//     // ✅ tenantId في الـ query
+//     const query = { tenantId: req.tenantId, user: userId };
+//     if (status)       query.dayStatus    = { $in: status.split(',').map(s => s.trim()) };
+//     if (decisionType) query.decisionType = { $in: decisionType.split(',').map(s => s.trim()) };
+//     if (invalidated === 'true')  query.allInvalid = true;
+//     if (invalidated === 'false') query.allInvalid = { $ne: true };
+//     if (branchId && branchId !== 'all') applyBranchFilter(query, branchId);
 
-    let tz = req.tenantTimezone;
+//     let tz = req.tenantTimezone;
 
-const user = await User.findById(userId).select('branches').lean();
+// const user = await User.findById(userId).select('branches').lean();
 
-// if (user?.branches?.length) {
-//   const branch = await Branch.findById(user.branches[0]).select('timezone').lean();
-//   tz = resolveTimezone(branch, req.tenant);
-// }
+// // if (user?.branches?.length) {
+// //   const branch = await Branch.findById(user.branches[0]).select('timezone').lean();
+// //   tz = resolveTimezone(branch, req.tenant);
+// // }
 
-    // const { startDate, endDate } = buildDateRange({ from, to, period, date });
-    const { startDate, endDate } = buildDateRange(
-  { from, to, period, date },
-  tz
-);
+//     // const { startDate, endDate } = buildDateRange({ from, to, period, date });
+//     const { startDate, endDate } = buildDateRange(
+//   { from, to, period, date },
+//   tz
+// );
 
-    applyDateFilter(query, startDate, endDate);
+//     applyDateFilter(query, startDate, endDate);
 
-    const [summaries, total] = await Promise.all([
-      DailyAttendanceSummary.find(query).populate('user', 'name email').populate('branch', 'name timezone')
-        .select('-records -attendancePolicySnapshot').sort({ date: -1 }).skip(skip).limit(limit).lean(),
-      DailyAttendanceSummary.countDocuments(query),
-    ]);
+//     const [summaries, total] = await Promise.all([
+//       DailyAttendanceSummary.find(query).populate('user', 'name email').populate('branch', 'name timezone')
+//         .select('-records -attendancePolicySnapshot').sort({ date: -1 }).skip(skip).limit(limit).lean(),
+//       DailyAttendanceSummary.countDocuments(query),
+//     ]);
 
-    const result = { page, limit, total, pages: Math.ceil(total / limit), data: summaries };
-    await cache.set(cacheKey, result, 60);
-    return res.json(result);
+//     const result = { page, limit, total, pages: Math.ceil(total / limit), data: summaries };
+//     await cache.set(cacheKey, result, 60);
+//     return res.json(result);
 
-  } catch (err) {
-    console.error('getAttendanceByUser error:', err);
-    res.status(500).json({ message: 'Failed to fetch attendance' });
-  }
-};
+//   } catch (err) {
+//     console.error('getAttendanceByUser error:', err);
+//     res.status(500).json({ message: 'Failed to fetch attendance' });
+//   }
+// };
 
 
 /* ============================================================
    GET ADMIN WEEKLY ATTENDANCE
 ============================================================ */
-exports.getAdminWeeklyAttendance = async (req, res) => {
-  try {
-    const { userId }          = req.params;
-    const { year, month, week } = req.query;
-
-    if (!userId || !year || !month || !week)
-      return res.status(400).json({ message: 'userId, year, month and week are required' });
-    if (!isValidId(userId)) return res.sendStatus(400);
-    if (!await scopeGuard.canAccessUser(req.user, userId))
-      return res.status(403).json({ message: 'User outside your scope' });
-
-    // ✅ tenantId في الـ User query
-    const user = await User.findOne({ _id: userId, tenantId: req.tenantId })
-      .select('name employmentHistory createdAt employmentEndedAt').lean();
-    if (!user) return res.status(404).json({ message: 'User not found' });
-
-    let range;
-    let tz = req.tenantTimezone;
-
-    try   { range = getWeekRange(+year, +month, +week,tz); }
-    catch (e) { return res.status(400).json({ message: e.message }); }
-
-    // const today     = new Date(); today.setHours(0, 0, 0, 0);
-
-// if (user?.branches?.length) {
-//   const branch = await Branch.findById(user.branches[0]).select('timezone').lean();
-//   tz = resolveTimezone(branch, req.tenant);
-// }
-
-   // const tz = req.tenantTimezone;
-
-//const today = normalizeDay(new Date(), tz);
-
-    // const startDate = new Date(range.start);
-    // const endDate   = new Date(range.end > today ? today : range.end);
-
-
-//const startDate = normalizeDay(range.start, tz);
-const { summaryDate: today } = getDayBoundaries(new Date(), tz);
-const { summaryDate: startDate } = getDayBoundaries(range.start, tz);
-
-
-
-const rawEnd = range.end > today ? today : range.end;
-// const endDate = new Date(normalizeDay(rawEnd, tz));
-// endDate.setUTCHours(23, 59, 59, 999);
-
-
-const { summaryDate: endDateBase } = getDayBoundaries(rawEnd, tz);
-
-const endDate = new Date(endDateBase);
-endDate.setUTCMilliseconds(-1);
-
-    if (startDate > today)
-      return res.json({ user: { _id: user._id, name: user.name }, period: { year: +year, month: +month, week: +week, from: startDate, to: startDate }, days: [] });
-
-    const periods = Array.isArray(user.employmentHistory) && user.employmentHistory.length
-      ? user.employmentHistory.map(p => ({ start: new Date(p.startDate), end: p.endDate ? new Date(p.endDate) : null }))
-      : [{ start: new Date(user.createdAt), end: user.employmentEndedAt ? new Date(user.employmentEndedAt) : null }];
-
-    const isInsideEmployment = (d) => periods.some(p => d >= p.start && (!p.end || d <= p.end));
-
-    // ✅ tenantId في الـ DailyAttendanceSummary query
-    const existingSummaries = await DailyAttendanceSummary.find({
-      tenantId: req.tenantId, user: userId, date: { $gte: startDate, $lte: endDate },
-    }).lean();
-
-    // const _toLocalKey = (val) => {
-    //   const d = new Date(val);
-    //   return [d.getFullYear(), String(d.getMonth()+1).padStart(2,'0'), String(d.getDate()).padStart(2,'0')].join('-');
-    // };
-
- const _toLocalKey = (val) => {
-  return normalizeDay(val, tz).toISOString().slice(0, 10);
-};
-
-    const summaryMap = new Map(existingSummaries.map(s => [_toLocalKey(s.date), s]));
-    const present = [], toCalc = [];
-
-for (let d = new Date(startDate); d <= endDate; d.setUTCDate(d.getUTCDate() + 1)) {
-      // const day = new Date(d); day.setHours(0, 0, 0, 0);
-
-
-      // const tz = req.tenantTimezone;
-
-//const day = normalizeDay(d, tz);
-const { summaryDate: day } = getDayBoundaries(d, tz);
-
-      if (!isInsideEmployment(day)) continue;
-      const key = _toLocalKey(day);
-      summaryMap.has(key) ? present.push(summaryMap.get(key)) : toCalc.push(new Date(day));
-    }
-
-    // ✅ tenantId ممرر لـ recalculateDayForUser
-    const recalculated = await Promise.all(toCalc.map(d => recalculateDayForUser(userId, req.tenantId, d,tz)));
-    const days = [...present, ...recalculated.filter(Boolean)].sort((a, b) => new Date(b.date) - new Date(a.date));
-
-    return res.json({ user: { _id: user._id, name: user.name }, period: { year: +year, month: +month, week: +week, from: startDate, to: endDate }, days });
-
-  } catch (err) {
-    console.error('getAdminWeeklyAttendance error:', err);
-    res.status(500).json({ message: 'Failed to load weekly attendance' });
-  }
-};
-
-
-/* ============================================================
-   GET USER MONTHLY REPORT
-   لموظف واحد فقط
-لشهر كامل
-في جدول الحضور في بروفايل الموظف
-============================================================ */
-
-// exports.getUserMonthlyReport = async (req, res) => {
+// exports.getAdminWeeklyAttendance = async (req, res) => {
 //   try {
-//     const { userId, year, month } = req.query;
+//     const { userId }          = req.params;
+//     const { year, month, week } = req.query;
 
-//     if (!userId || !year || !month)
-//       return res.status(400).json({ message: 'userId, year and month are required' });
-
+//     if (!userId || !year || !month || !week)
+//       return res.status(400).json({ message: 'userId, year, month and week are required' });
 //     if (!isValidId(userId)) return res.sendStatus(400);
-
-//     const isAdmin = req.user.role === 'admin';
-//     const isOwner = String(req.user._id) === String(userId);
-
-//     if (!isAdmin && !isOwner)
-//       return res.status(403).json({ message: 'Forbidden' });
-
-//     if (isAdmin && !await scopeGuard.canAccessUser(req.user, userId))
+//     if (!await scopeGuard.canAccessUser(req.user, userId))
 //       return res.status(403).json({ message: 'User outside your scope' });
 
-//     const y = Number(year);
-//     const m = Number(month);
+//     // ✅ tenantId في الـ User query
+//     const user = await User.findOne({ _id: userId, tenantId: req.tenantId })
+//       .select('name employmentHistory createdAt employmentEndedAt').lean();
+//     if (!user) return res.status(404).json({ message: 'User not found' });
 
-//     /* =========================
-//        🔑 Cache First
-//     ========================= */
-//     const cacheKey = `user:monthly:${req.tenantId}:${userId}:${y}:${m}`;
-//     const cached = await cache.get(cacheKey);
+//     let range;
+//     let tz = req.tenantTimezone;
 
-//     if (cached) {
-//       console.log('[Cache] HIT monthly-report:', cacheKey);
-//       return res.json(cached);
-//     }
+//     try   { range = getWeekRange(+year, +month, +week,tz); }
+//     catch (e) { return res.status(400).json({ message: e.message }); }
 
-//     /* =========================
-//        📅 Date Range
-//     ========================= */
-//     // const startDate = new Date(y, m - 1, 1);
-//     // const endDate   = new Date(y, m, 0, 23, 59, 59, 999);
-
-//     //let tz = req.tenantTimezone;
-// const tz = req.tenant?.timezone || 'UTC';
-// const user = await User.findById(userId).select('branches').lean();
+//     // const today     = new Date(); today.setHours(0, 0, 0, 0);
 
 // // if (user?.branches?.length) {
 // //   const branch = await Branch.findById(user.branches[0]).select('timezone').lean();
@@ -8084,142 +7801,87 @@ const { summaryDate: day } = getDayBoundaries(d, tz);
 
 //    // const tz = req.tenantTimezone;
 
-// //const startDate = normalizeDay(new Date(y, m - 1, 1), tz);
+// //const today = normalizeDay(new Date(), tz);
 
-// //const endDate = new Date(startDate);
-
-// // const startDate  = new Date(Date.UTC(y, m - 1, 1));
-// // const endDate    = new Date(Date.UTC(y, m, 0, 23, 59, 59, 999));
+//     // const startDate = new Date(range.start);
+//     // const endDate   = new Date(range.end > today ? today : range.end);
 
 
-// // const startDate = normalizeDay(new Date(Date.UTC(y, m - 1, 1)), tz);
+// //const startDate = normalizeDay(range.start, tz);
+// const { summaryDate: today } = getDayBoundaries(new Date(), tz);
+// const { summaryDate: startDate } = getDayBoundaries(range.start, tz);
 
-// const { summaryDate: startDate } = getDayBoundaries(
-//   new Date(Date.UTC(y, m - 1, 1)),
-//   tz
-// );
 
-// const { queryEnd } = getDayBoundaries(
-//   new Date(Date.UTC(y, m, 0)),
-//   tz
-// );
 
-// // نخلي endDate = آخر يوم فعلي (UTC midnight)
-// // const endDate = new Date(queryEnd.getTime() - 1);
+// const rawEnd = range.end > today ? today : range.end;
+// // const endDate = new Date(normalizeDay(rawEnd, tz));
+// // endDate.setUTCHours(23, 59, 59, 999);
 
-// // endDate.setUTCMonth(startDate.getUTCMonth() + 1);
-// // endDate.setUTCDate(0);
 
-// const endDate = new Date(startDate);
-// endDate.setUTCMonth(endDate.getUTCMonth() + 1);
+// const { summaryDate: endDateBase } = getDayBoundaries(rawEnd, tz);
+
+// const endDate = new Date(endDateBase);
 // endDate.setUTCMilliseconds(-1);
 
-// //endDate.setUTCHours(23, 59, 59, 999);
+//     if (startDate > today)
+//       return res.json({ user: { _id: user._id, name: user.name }, period: { year: +year, month: +month, week: +week, from: startDate, to: startDate }, days: [] });
 
+//     const periods = Array.isArray(user.employmentHistory) && user.employmentHistory.length
+//       ? user.employmentHistory.map(p => ({ start: new Date(p.startDate), end: p.endDate ? new Date(p.endDate) : null }))
+//       : [{ start: new Date(user.createdAt), end: user.employmentEndedAt ? new Date(user.employmentEndedAt) : null }];
 
+//     const isInsideEmployment = (d) => periods.some(p => d >= p.start && (!p.end || d <= p.end));
 
-
-
-
-//     /* =========================
-//        📊 Try DB First (FAST)
-//     ========================= */
-//     const days = await DailyAttendanceSummary.find({
-//       tenantId: req.tenantId,
-//       user: userId,
-//       date: { $gte: startDate, $lte: endDate }
+//     // ✅ tenantId في الـ DailyAttendanceSummary query
+//     const existingSummaries = await DailyAttendanceSummary.find({
+//       tenantId: req.tenantId, user: userId, date: { $gte: startDate, $lte: endDate },
 //     }).lean();
-// const safeDays = days.map(d => ({
-//   ...d,
 
-//   // fallback احترافي
-//   firstCheckInTimezone:
-//     d.firstCheckInTimezone ||
-//     d.branchesVisited?.[0]?.timezone ||
-//     req.tenant?.timezone ||
-//     'UTC',
+//     // const _toLocalKey = (val) => {
+//     //   const d = new Date(val);
+//     //   return [d.getFullYear(), String(d.getMonth()+1).padStart(2,'0'), String(d.getDate()).padStart(2,'0')].join('-');
+//     // };
 
-//   lastCheckOutTimezone:
-//     d.lastCheckOutTimezone ||
-//     d.branchesVisited?.[0]?.timezone ||
-//     req.tenant?.timezone ||
-//     'UTC',
-// }));
-//     let report;
+//  const _toLocalKey = (val) => {
+//   return normalizeDay(val, tz).toISOString().slice(0, 10);
+// };
 
-//    // const daysInMonth = new Date(y, m, 0).getDate();
+//     const summaryMap = new Map(existingSummaries.map(s => [_toLocalKey(s.date), s]));
+//     const present = [], toCalc = [];
 
-// const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+// for (let d = new Date(startDate); d <= endDate; d.setUTCDate(d.getUTCDate() + 1)) {
+//       // const day = new Date(d); day.setHours(0, 0, 0, 0);
 
-//     /* =========================
-//        🧠 If complete → build report
-//     ========================= */
-//     if (days.length >= daysInMonth) {
 
-//       const totals = {
-//         workingDays: 0,
-//         absentDays: 0,
-//         paidLeaveDays: 0,
-//         unpaidLeaveDays: 0,
-//         totalLateMinutes: 0,
-//         totalEarlyLeaveMinutes: 0,
-//         totalTransitDeductionMinutes: 0,
-//         invalidDays: 0
-//       };
+//       // const tz = req.tenantTimezone;
 
-//       days.forEach(d => {
-//         if (d.dayStatus === 'working') totals.workingDays++;
-//         if (d.dayStatus === 'absent') totals.absentDays++;
-//         if (d.dayStatus === 'leave_paid') totals.paidLeaveDays++;
-//         if (d.dayStatus === 'leave_unpaid') totals.unpaidLeaveDays++;
-//         if (d.allInvalid) totals.invalidDays++;
+// //const day = normalizeDay(d, tz);
+// const { summaryDate: day } = getDayBoundaries(d, tz);
 
-//         totals.totalLateMinutes += d.totalLateMinutes || 0;
-//         totals.totalEarlyLeaveMinutes += d.totalEarlyLeaveMinutes || 0;
-//         totals.totalTransitDeductionMinutes += d.totalTransitDeductionMinutes || 0;
-//       });
-
-//       report = {
-//         userId,
-//         year: y,
-//         month: m,
-//         days: safeDays,
-//         //days,
-//         totals,
-//         salary: null // 👈 ممكن تضيفي حساب salary هنا أو تسيبيه service تاني
-//       };
-
-//     } else {
-//       /* =========================
-//          🧨 Fallback → Recalculate
-//       ========================= */
-//       console.log('[Recalculate] Monthly report');
-
-//       report = await recalculateMonthForUser(userId, y, m, {
-//         tenantId: req.tenantId
-//       });
+//       if (!isInsideEmployment(day)) continue;
+//       const key = _toLocalKey(day);
+//       summaryMap.has(key) ? present.push(summaryMap.get(key)) : toCalc.push(new Date(day));
 //     }
 
-//     /* =========================
-//        💾 Cache Result
-//     ========================= */
-//     await cache.set(cacheKey, { report }, 60); // 1 دقيقة
+//     // ✅ tenantId ممرر لـ recalculateDayForUser
+//     const recalculated = await Promise.all(toCalc.map(d => recalculateDayForUser(userId, req.tenantId, d,tz)));
+//     const days = [...present, ...recalculated.filter(Boolean)].sort((a, b) => new Date(b.date) - new Date(a.date));
 
-//     console.log('[Cache] SET monthly-report:', cacheKey);
-
-//     return res.json({ report });
+//     return res.json({ user: { _id: user._id, name: user.name }, period: { year: +year, month: +month, week: +week, from: startDate, to: endDate }, days });
 
 //   } catch (err) {
-//     console.error('getUserMonthlyReport error:', err);
-//     res.status(500).json({ message: 'Failed to build report' });
+//     console.error('getAdminWeeklyAttendance error:', err);
+//     res.status(500).json({ message: 'Failed to load weekly attendance' });
 //   }
 // };
 
 
-
-
-
-
+/* ============================================================
+   GET USER MONTHLY REPORT
+   لموظف واحد فقط
+لشهر كامل
+في جدول الحضور في بروفايل الموظف
+============================================================ */
 
 
 exports.getUserMonthlyReport = async (req, res) => {
@@ -8382,237 +8044,120 @@ if (!days.length) {
 
 
 
-
-
-
-// exports.getUserMonthlyReport = async (req, res) => {
-//   try {
-//     const { userId, year, month } = req.query;
-
-//     if (!userId || !year || !month)
-//       return res.status(400).json({ message: 'userId, year and month are required' });
-
-//     if (!isValidId(userId)) return res.sendStatus(400);
-
-//     const isAdmin = req.user.role === 'admin';
-//     const isOwner = String(req.user._id) === String(userId);
-
-//     if (!isAdmin && !isOwner)
-//       return res.status(403).json({ message: 'Forbidden' });
-
-//     if (isAdmin && !await scopeGuard.canAccessUser(req.user, userId))
-//       return res.status(403).json({ message: 'User outside your scope' });
-
-//     const y = Number(year);
-//     const m = Number(month);
-
-//     const cacheKey = `user:monthly:${req.tenantId}:${userId}:${y}:${m}`;
-//     const cached = await cache.get(cacheKey);
-
-//     if (cached) {
-//       console.log('[Cache] HIT monthly-report:', cacheKey);
-//       return res.json(cached);
-//     }
-
-//     const tz = req.tenant?.timezone || 'UTC';
-
-//     const { summaryDate: startDate } = getDayBoundaries(
-//       new Date(Date.UTC(y, m - 1, 1)),
-//       tz
-//     );
-
-//     const endDate = new Date(startDate);
-//     endDate.setUTCMonth(endDate.getUTCMonth() + 1);
-//     endDate.setUTCMilliseconds(-1);
-
-//     const days = await DailyAttendanceSummary.find({
-//       tenantId: req.tenantId,
-//       user: userId,
-//       date: { $gte: startDate, $lte: endDate }
-//     }).lean();
-
-//     const safeDays = days.map(d => ({
-//       ...d,
-//       firstCheckInTimezone:
-//         d.firstCheckInTimezone ||
-//         d.branchesVisited?.find(b => b?.timezone)?.timezone ||
-//         req.tenant?.timezone ||
-//         'UTC',
-
-//       lastCheckOutTimezone:
-//         d.lastCheckOutTimezone ||
-//         d.branchesVisited?.find(b => b?.timezone)?.timezone ||
-//         req.tenant?.timezone ||
-//         'UTC',
-//     }));
-
-//     let report;
-//     const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
-
-//     if (safeDays.length >= daysInMonth) {
-//       const totals = {
-//         workingDays: 0,
-//         absentDays: 0,
-//         paidLeaveDays: 0,
-//         unpaidLeaveDays: 0,
-//         totalLateMinutes: 0,
-//         totalEarlyLeaveMinutes: 0,
-//         totalTransitDeductionMinutes: 0,
-//         invalidDays: 0
-//       };
-
-//       safeDays.forEach(d => {
-//         if (d.dayStatus === 'working') totals.workingDays++;
-//         if (d.dayStatus === 'absent') totals.absentDays++;
-//         if (d.dayStatus === 'leave_paid') totals.paidLeaveDays++;
-//         if (d.dayStatus === 'leave_unpaid') totals.unpaidLeaveDays++;
-//         if (d.allInvalid) totals.invalidDays++;
-
-//         totals.totalLateMinutes += d.totalLateMinutes || 0;
-//         totals.totalEarlyLeaveMinutes += d.totalEarlyLeaveMinutes || 0;
-//         totals.totalTransitDeductionMinutes += d.totalTransitDeductionMinutes || 0;
-//       });
-
-//       report = {
-//         userId,
-//         year: y,
-//         month: m,
-//         days: safeDays,
-//         totals,
-//         salary: null
-//       };
-//     } else {
-//       console.log('[Recalculate] Monthly report');
-
-//       report = await recalculateMonthForUser(userId, y, m, {
-//         tenantId: req.tenantId
-//       });
-//     }
-
-//     await cache.set(cacheKey, { report }, 60);
-
-//     console.log('[Cache] SET monthly-report:', cacheKey);
-
-//     return res.json({ report });
-
-//   } catch (err) {
-//     console.error('getUserMonthlyReport error:', err);
-//     res.status(500).json({ message: 'Failed to build report' });
-//   }
-// };
 /* ============================================================
    GET TOTAL SALARIES
+   //old function not used anymore
 ============================================================ */
-exports.getTotalSalaries = async (req, res) => {
-  try {
-    const { year, month, branchId } = req.query;
-    const y = Number(year), m = Number(month);
-    if (!y || !m) return res.status(400).json({ message: 'year and month are required' });
+// exports.getTotalSalaries = async (req, res) => {
+//   try {
+//     const { year, month, branchId } = req.query;
+//     const y = Number(year), m = Number(month);
+//     if (!y || !m) return res.status(400).json({ message: 'year and month are required' });
 
-    // ✅ tenantId في الـ User query
-    const usersQuery = { tenantId: req.tenantId, ...req.scopeFilter };
-    if (branchId) usersQuery.branches = branchId;
+//     // ✅ tenantId في الـ User query
+//     const usersQuery = { tenantId: req.tenantId, ...req.scopeFilter };
+//     if (branchId) usersQuery.branches = branchId;
 
-    const users = await User.find(usersQuery).populate('branches').lean();
-    if (!users.length) {
-      return res.json({ period: { year: y, month: m }, totalSalaries: 0, branchTotals: {}, employeeDetails: [], summary: { totalEmployees: 0, totalExpectedWorkingDays: 0, totalActualWorkingDays: 0, totalAbsentDays: 0, totalDeductions: 0, totalTransitDeduction: 0 } });
-    }
+//     const users = await User.find(usersQuery).populate('branches').lean();
+//     if (!users.length) {
+//       return res.json({ period: { year: y, month: m }, totalSalaries: 0, branchTotals: {}, employeeDetails: [], summary: { totalEmployees: 0, totalExpectedWorkingDays: 0, totalActualWorkingDays: 0, totalAbsentDays: 0, totalDeductions: 0, totalTransitDeduction: 0 } });
+//     }
 
-    // ✅ tenantId ممرر لـ calcPayrollForUser
-    const payrolls = await Promise.all(users.map(u => calcPayrollForUser(u._id, req.tenantId, y, m)));
+//     // ✅ tenantId ممرر لـ calcPayrollForUser
+//     const payrolls = await Promise.all(users.map(u => calcPayrollForUser(u._id, req.tenantId, y, m)));
 
-    let totalSalaries = 0;
-    const branchTotals = {}, employeeDetails = [];
+//     let totalSalaries = 0;
+//     const branchTotals = {}, employeeDetails = [];
 
-    users.forEach((user, i) => {
-      const p = payrolls[i];
-      totalSalaries += p.netSalary;
-      employeeDetails.push({
-        employeeId: user._id, name: user.name, email: user.email, baseSalary: user.salary,
-        expectedWorkingDays: p.expectedWorkingDays, actualWorkingDays: p.actualWorkingDays,
-        absentDays: p.payrollUnpaidDays,
-        lateHours:       Math.round((p.details.totalLateMinutes              / 60) * 100) / 100,
-        earlyLeaveHours: Math.round((p.details.totalEarlyMinutes             / 60) * 100) / 100,
-        transitMinutes:  p.details.totalTransitDeductionMinutes,
-        transitHours:    Math.round((p.details.totalTransitDeductionMinutes  / 60) * 100) / 100,
-        deductions:      { absence: p.absenceDeduction, late: p.lateDeduction, early: p.earlyDeduction, transit: p.transitDeduction, total: p.totalDeductions },
-        netSalary: p.netSalary,
-        branches:  user.branches.map(b => ({ id: b._id, name: b.name })),
-      });
-      user.branches.forEach(branch => {
-        const bid = String(branch._id);
-        if (!branchTotals[bid]) branchTotals[bid] = { branchName: branch.name, totalSalary: 0, employeeCount: 0, employees: [] };
-        const share = p.netSalary / user.branches.length;
-        branchTotals[bid].totalSalary   += share;
-        branchTotals[bid].employeeCount += 1 / user.branches.length;
-        branchTotals[bid].employees.push({ name: user.name, share: Math.round(share * 100) / 100 });
-      });
-    });
+//     users.forEach((user, i) => {
+//       const p = payrolls[i];
+//       totalSalaries += p.netSalary;
+//       employeeDetails.push({
+//         employeeId: user._id, name: user.name, email: user.email, baseSalary: user.salary,
+//         expectedWorkingDays: p.expectedWorkingDays, actualWorkingDays: p.actualWorkingDays,
+//         absentDays: p.payrollUnpaidDays,
+//         lateHours:       Math.round((p.details.totalLateMinutes              / 60) * 100) / 100,
+//         earlyLeaveHours: Math.round((p.details.totalEarlyMinutes             / 60) * 100) / 100,
+//         transitMinutes:  p.details.totalTransitDeductionMinutes,
+//         transitHours:    Math.round((p.details.totalTransitDeductionMinutes  / 60) * 100) / 100,
+//         deductions:      { absence: p.absenceDeduction, late: p.lateDeduction, early: p.earlyDeduction, transit: p.transitDeduction, total: p.totalDeductions },
+//         netSalary: p.netSalary,
+//         branches:  user.branches.map(b => ({ id: b._id, name: b.name })),
+//       });
+//       user.branches.forEach(branch => {
+//         const bid = String(branch._id);
+//         if (!branchTotals[bid]) branchTotals[bid] = { branchName: branch.name, totalSalary: 0, employeeCount: 0, employees: [] };
+//         const share = p.netSalary / user.branches.length;
+//         branchTotals[bid].totalSalary   += share;
+//         branchTotals[bid].employeeCount += 1 / user.branches.length;
+//         branchTotals[bid].employees.push({ name: user.name, share: Math.round(share * 100) / 100 });
+//       });
+//     });
 
-    Object.values(branchTotals).forEach(b => { b.totalSalary = Math.round(b.totalSalary * 100) / 100; b.employeeCount = Math.round(b.employeeCount); });
+//     Object.values(branchTotals).forEach(b => { b.totalSalary = Math.round(b.totalSalary * 100) / 100; b.employeeCount = Math.round(b.employeeCount); });
 
-    res.json({ period: { year: y, month: m }, totalSalaries: Math.round(totalSalaries * 100) / 100, branchTotals, employeeDetails, summary: { totalEmployees: users.length, totalExpectedWorkingDays: employeeDetails.reduce((s,e) => s+e.expectedWorkingDays,0), totalActualWorkingDays: employeeDetails.reduce((s,e) => s+e.actualWorkingDays,0), totalAbsentDays: employeeDetails.reduce((s,e) => s+e.absentDays,0), totalDeductions: Math.round(employeeDetails.reduce((s,e) => s+e.deductions.total,0)*100)/100, totalTransitDeduction: Math.round(employeeDetails.reduce((s,e) => s+(e.deductions.transit||0),0)*100)/100 } });
+//     res.json({ period: { year: y, month: m }, totalSalaries: Math.round(totalSalaries * 100) / 100, branchTotals, employeeDetails, summary: { totalEmployees: users.length, totalExpectedWorkingDays: employeeDetails.reduce((s,e) => s+e.expectedWorkingDays,0), totalActualWorkingDays: employeeDetails.reduce((s,e) => s+e.actualWorkingDays,0), totalAbsentDays: employeeDetails.reduce((s,e) => s+e.absentDays,0), totalDeductions: Math.round(employeeDetails.reduce((s,e) => s+e.deductions.total,0)*100)/100, totalTransitDeduction: Math.round(employeeDetails.reduce((s,e) => s+(e.deductions.transit||0),0)*100)/100 } });
 
-  } catch (err) {
-    console.error('getTotalSalaries error:', err);
-    res.status(500).json({ message: 'Failed to calculate total salaries' });
-  }
-};
+//   } catch (err) {
+//     console.error('getTotalSalaries error:', err);
+//     res.status(500).json({ message: 'Failed to calculate total salaries' });
+//   }
+// };
 
 
 /* ============================================================
    GET YEARLY SALARIES
 ============================================================ */
-exports.getYearlySalaries = async (req, res) => {
-  try {
-    const { year, branchId } = req.query;
-    const y = Number(year);
-    if (!y || !Number.isInteger(y)) return res.status(400).json({ message: 'Year is required and must be integer' });
+// exports.getYearlySalaries = async (req, res) => {
+//   try {
+//     const { year, branchId } = req.query;
+//     const y = Number(year);
+//     if (!y || !Number.isInteger(y)) return res.status(400).json({ message: 'Year is required and must be integer' });
 
-    // ✅ tenantId في الـ User query
-    const usersQuery = { tenantId: req.tenantId, ...req.scopeFilter };
-    if (branchId) usersQuery.branches = branchId;
+//     // ✅ tenantId في الـ User query
+//     const usersQuery = { tenantId: req.tenantId, ...req.scopeFilter };
+//     if (branchId) usersQuery.branches = branchId;
 
-    const users = await User.find(usersQuery).populate('branches').lean();
-    if (!users.length) return res.json({ period: { year: y }, totalSalaries: 0, months: [], employeeDetails: [], summary: { totalEmployees: 0 } });
+//     const users = await User.find(usersQuery).populate('branches').lean();
+//     if (!users.length) return res.json({ period: { year: y }, totalSalaries: 0, months: [], employeeDetails: [], summary: { totalEmployees: 0 } });
 
-    // ✅ tenantId ممرر لـ calcPayrollForUser
-    const matrix = await Promise.all(
-      Array.from({ length: 12 }, (_, mi) =>
-        Promise.all(users.map(u => calcPayrollForUser(u._id, req.tenantId, y, mi + 1).catch(() => null)))
-      )
-    );
+//     // ✅ tenantId ممرر لـ calcPayrollForUser
+//     const matrix = await Promise.all(
+//       Array.from({ length: 12 }, (_, mi) =>
+//         Promise.all(users.map(u => calcPayrollForUser(u._id, req.tenantId, y, mi + 1).catch(() => null)))
+//       )
+//     );
 
-    let totalYearSalaries = 0;
-    const monthsSummary   = [];
-    const perUser = new Map(users.map(u => [String(u._id), { employeeId: u._id, name: u.name, email: u.email, baseSalary: Number(u.salary||0), yearlyNetSalary: 0, yearlyDeductions: 0, yearlyAbsentDays: 0, yearlyLateMinutes: 0, yearlyEarlyMinutes: 0, yearlyTransitMinutes: 0, months: {} }]));
+//     let totalYearSalaries = 0;
+//     const monthsSummary   = [];
+//     const perUser = new Map(users.map(u => [String(u._id), { employeeId: u._id, name: u.name, email: u.email, baseSalary: Number(u.salary||0), yearlyNetSalary: 0, yearlyDeductions: 0, yearlyAbsentDays: 0, yearlyLateMinutes: 0, yearlyEarlyMinutes: 0, yearlyTransitMinutes: 0, months: {} }]));
 
-    for (let mi = 0; mi < 12; mi++) {
-      let monthTotal = 0;
-      users.forEach((user, ui) => {
-        const p = matrix[mi][ui]; if (!p) return;
-        const h = perUser.get(String(user._id));
-        monthTotal += p.netSalary; totalYearSalaries += p.netSalary;
-        h.yearlyNetSalary      += p.netSalary;
-        h.yearlyDeductions     += p.totalDeductions                        || 0;
-        h.yearlyAbsentDays     += p.payrollUnpaidDays                      || 0;
-        h.yearlyLateMinutes    += p.details?.totalLateMinutes              || 0;
-        h.yearlyEarlyMinutes   += p.details?.totalEarlyMinutes             || 0;
-        h.yearlyTransitMinutes += p.details?.totalTransitDeductionMinutes  || 0;
-        h.months[mi+1] = { netSalary: p.netSalary, totalDeductions: p.totalDeductions, unpaidDays: p.payrollUnpaidDays||0, lateMinutes: p.details?.totalLateMinutes||0, earlyLeaveMinutes: p.details?.totalEarlyMinutes||0, transitMinutes: p.details?.totalTransitDeductionMinutes||0 };
-      });
-      monthsSummary.push({ month: mi+1, totalNetSalary: Math.round(monthTotal*100)/100 });
-    }
+//     for (let mi = 0; mi < 12; mi++) {
+//       let monthTotal = 0;
+//       users.forEach((user, ui) => {
+//         const p = matrix[mi][ui]; if (!p) return;
+//         const h = perUser.get(String(user._id));
+//         monthTotal += p.netSalary; totalYearSalaries += p.netSalary;
+//         h.yearlyNetSalary      += p.netSalary;
+//         h.yearlyDeductions     += p.totalDeductions                        || 0;
+//         h.yearlyAbsentDays     += p.payrollUnpaidDays                      || 0;
+//         h.yearlyLateMinutes    += p.details?.totalLateMinutes              || 0;
+//         h.yearlyEarlyMinutes   += p.details?.totalEarlyMinutes             || 0;
+//         h.yearlyTransitMinutes += p.details?.totalTransitDeductionMinutes  || 0;
+//         h.months[mi+1] = { netSalary: p.netSalary, totalDeductions: p.totalDeductions, unpaidDays: p.payrollUnpaidDays||0, lateMinutes: p.details?.totalLateMinutes||0, earlyLeaveMinutes: p.details?.totalEarlyMinutes||0, transitMinutes: p.details?.totalTransitDeductionMinutes||0 };
+//       });
+//       monthsSummary.push({ month: mi+1, totalNetSalary: Math.round(monthTotal*100)/100 });
+//     }
 
-    const employeeDetails = [...perUser.values()].map(v => ({ ...v, yearlyNetSalary: Math.round(v.yearlyNetSalary*100)/100, yearlyDeductions: Math.round(v.yearlyDeductions*100)/100, yearlyLateHours: Math.round((v.yearlyLateMinutes/60)*100)/100, yearlyEarlyLeaveHours: Math.round((v.yearlyEarlyMinutes/60)*100)/100, yearlyTransitHours: Math.round((v.yearlyTransitMinutes/60)*100)/100 }));
+//     const employeeDetails = [...perUser.values()].map(v => ({ ...v, yearlyNetSalary: Math.round(v.yearlyNetSalary*100)/100, yearlyDeductions: Math.round(v.yearlyDeductions*100)/100, yearlyLateHours: Math.round((v.yearlyLateMinutes/60)*100)/100, yearlyEarlyLeaveHours: Math.round((v.yearlyEarlyMinutes/60)*100)/100, yearlyTransitHours: Math.round((v.yearlyTransitMinutes/60)*100)/100 }));
 
-    res.json({ period: { year: y }, totalSalaries: Math.round(totalYearSalaries*100)/100, months: monthsSummary, employeeDetails, summary: { totalEmployees: users.length } });
+//     res.json({ period: { year: y }, totalSalaries: Math.round(totalYearSalaries*100)/100, months: monthsSummary, employeeDetails, summary: { totalEmployees: users.length } });
 
-  } catch (err) {
-    console.error('getYearlySalaries error:', err);
-    res.status(500).json({ message: 'Failed to calculate yearly salaries' });
-  }
-};
+//   } catch (err) {
+//     console.error('getYearlySalaries error:', err);
+//     res.status(500).json({ message: 'Failed to calculate yearly salaries' });
+//   }
+// };
 
 
 /* ============================================================
@@ -8756,98 +8301,100 @@ sessionEnded = true;
    GET ADMIN DEVICES
    Admin dashboard لكل الأجهزة لكل المستخدمين
 ============================================================ */
-exports.getAdminDevices = async (req, res) => {
-  try {
-    const page   = Math.max(Number(req.query.page)  || 1, 1);
-    const limit  = Math.min(Number(req.query.limit) || 10, 50);
-    const skip   = (page - 1) * limit;
+// exports.getAdminDevices = async (req, res) => {
+//   try {
+//     const page   = Math.max(Number(req.query.page)  || 1, 1);
+//     const limit  = Math.min(Number(req.query.limit) || 10, 50);
+//     const skip   = (page - 1) * limit;
 
-    const status = req.query.status || 'all';
-    const search = (req.query.search || '').trim();
+//     const status = req.query.status || 'all';
+//     const search = (req.query.search || '').trim();
 
-    const match = {
-      tenantId: req.tenantId
-    };
+//     const match = {
+//       tenantId: req.tenantId
+//     };
 
-    // 🔍 search by user
-    if (search) {
-      const users = await User.find({
-        tenantId: req.tenantId,
-        $or: [
-          { name:  { $regex: search, $options: 'i' } },
-          { email: { $regex: search, $options: 'i' } }
-        ]
-      }).select('_id');
+//     // 🔍 search by user
+//     if (search) {
+//       const users = await User.find({
+//         tenantId: req.tenantId,
+//         $or: [
+//           { name:  { $regex: search, $options: 'i' } },
+//           { email: { $regex: search, $options: 'i' } }
+//         ]
+//       }).select('_id');
 
-      match.user = { $in: users.map(u => u._id) };
-    }
+//       match.user = { $in: users.map(u => u._id) };
+//     }
 
-    // 🔥 status filter
-    if (status === 'pending') {
-      match.approved = false;
-    } else if (status === 'approved') {
-      match.approved = true;
-      match.isActive = true;
-    } else if (status === 'disabled') {
-      match.approved = true;
-      match.isActive = false;
-    }
+//     // 🔥 status filter
+//     if (status === 'pending') {
+//       match.approved = false;
+//     } else if (status === 'approved') {
+//       match.approved = true;
+//       match.isActive = true;
+//     } else if (status === 'disabled') {
+//       match.approved = true;
+//       match.isActive = false;
+//     }
 
-    const [devices, total, stats] = await Promise.all([
+//     const [devices, total, stats] = await Promise.all([
 
-      Device.find(match)
-        .populate('user', 'name email')
-        .sort({ registeredAt: -1 })
-        .skip(skip)
-        .limit(limit)
-        .lean(),
+//       Device.find(match)
+//         .populate('user', 'name email')
+//         .sort({ registeredAt: -1 })
+//         .skip(skip)
+//         .limit(limit)
+//         .lean(),
 
-      Device.countDocuments(match),
+//       Device.countDocuments(match),
 
-      Device.aggregate([
-        { $match: { tenantId: req.tenantId } },
-        {
-          $group: {
-            _id: null,
-            total:    { $sum: 1 },
-            pending:  { $sum: { $cond: [{ $eq: ['$approved', false] }, 1, 0] } },
-            approved: { $sum: { $cond: [{ $and: ['$approved', '$isActive'] }, 1, 0] } },
-            disabled: { $sum: { $cond: [{ $and: ['$approved', { $eq: ['$isActive', false] }] }, 1, 0] } }
-          }
-        }
-      ])
-    ]);
+//       Device.aggregate([
+//         { $match: { tenantId: req.tenantId } },
+//         {
+//           $group: {
+//             _id: null,
+//             total:    { $sum: 1 },
+//             pending:  { $sum: { $cond: [{ $eq: ['$approved', false] }, 1, 0] } },
+//             approved: { $sum: { $cond: [{ $and: ['$approved', '$isActive'] }, 1, 0] } },
+//             disabled: { $sum: { $cond: [{ $and: ['$approved', { $eq: ['$isActive', false] }] }, 1, 0] } }
+//           }
+//         }
+//       ])
+//     ]);
 
-    res.json({
-      data: devices,
-      pagination: {
-        total,
-        page,
-        limit,
-        pages: Math.ceil(total / limit)
-      },
-      stats: stats[0] || { total: 0, pending: 0, approved: 0, disabled: 0 }
-    });
+//     res.json({
+//       data: devices,
+//       pagination: {
+//         total,
+//         page,
+//         limit,
+//         pages: Math.ceil(total / limit)
+//       },
+//       stats: stats[0] || { total: 0, pending: 0, approved: 0, disabled: 0 }
+//     });
 
-  } catch (err) {
-    console.error('getAdminDevices error:', err);
-    res.status(500).json({ message: 'Failed to load devices' });
-  }
-};
+//   } catch (err) {
+//     console.error('getAdminDevices error:', err);
+//     res.status(500).json({ message: 'Failed to load devices' });
+//   }
+// };
 
 
 /* ============================================================
    SELF — employee views own data
 ============================================================ */
-exports.getSelfAttendanceSummary = async (req, res) => {
-  try { req.query.userId = String(req.user._id); return exports.getAttendanceSummary(req, res); }
-  catch (err) { res.status(500).json({ message: err.message }); }
-};
+// exports.getSelfAttendanceSummary = async (req, res) => {
+//   try { req.query.userId = String(req.user._id); return exports.getAttendanceSummary(req, res); }
+//   catch (err) { res.status(500).json({ message: err.message }); }
+// };
 
-exports.getSelfDayDetails = async (req, res) => {
-  try { req.query.userId = String(req.user._id); return exports.getAttendanceDayDetails(req, res); }
-  catch (err) { res.status(500).json({ message: err.message }); }
-};
+
+
+// exports.getSelfDayDetails = async (req, res) => {
+//   try { req.query.userId = String(req.user._id); return exports.getAttendanceDayDetails(req, res); }
+//   catch (err) { res.status(500).json({ message: err.message }); }
+// };
 
 
 
@@ -8862,6 +8409,10 @@ exports.getSelfDayDetails = async (req, res) => {
 // POST /admin/attendance/recalculate-day
 // body: { userId, date }
 // ─────────────────────────────────────────────
+
+
+
+
 exports.adminRecalculateDay = async (req, res) => {
   try {
     const { userId, date } = req.body;
@@ -8960,6 +8511,7 @@ exports.adminBulkRecalculateDay = async (req, res) => {
       tenantId: req.tenantId,
       isActive: true,
       currentEmploymentStatus: 'active',
+       ...workforceFilter(),
     };
 
     if (branchId)     userQuery.branches    = branchId;
@@ -9105,6 +8657,7 @@ exports.adminBulkCloseOpenAttendances = async (req, res) => {
       tenantId: req.tenantId,
       isActive: true,
       currentEmploymentStatus: 'active',
+       ...workforceFilter(),
     };
     if (userId)       userQuery._id         = userId;
     if (branchId)     userQuery.branches     = branchId;

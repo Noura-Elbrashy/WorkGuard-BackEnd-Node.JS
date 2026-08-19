@@ -916,42 +916,6 @@ const formatDate = (date, tz) =>
 /* ============================================================
    GET POLICIES
    ============================================================ */
-// exports.getPolicies = async (req, res) => {
-//   try {
-//     const { page = 1, limit = 10, scope, active, role, branchId } = req.query;
-
-//     const pageNum  = Math.max(Number(page), 1);
-//     const limitNum = Math.min(Number(limit), 50);
-
-//     // ✅ scopeFilter أول — tenantId آخر دايماً
-//     const query = { ...buildPolicyScopeFilter(req.user), tenantId: req.tenantId };
-
-//     if (scope)             query.scope   = scope;
-//     if (active !== undefined) query.active = active === 'true';
-//     if (role)              query.role    = role;
-//     if (branchId)          query.scopeId = branchId;
-
-//     const [policies, total] = await Promise.all([
-//       AttendancePolicy.find(query)
-//         .populate('scopeId', 'name')
-//         .sort({ active: -1, createdAt: -1 })
-//         .skip((pageNum - 1) * limitNum)
-//         .limit(limitNum)
-//         .lean(),
-//       AttendancePolicy.countDocuments(query),
-//     ]);
-
-//     res.json({
-//       data: policies,
-//       pagination: { page: pageNum, limit: limitNum, total, pages: Math.ceil(total / limitNum) },
-//     });
-
-//   } catch (err) {
-//     res.status(500).json({ message: 'Failed to fetch attendance policies, Internal server error' });
-//   }
-// };
-
-// في attendancePolicy.controller.js — getPolicies
 exports.getPolicies = async (req, res) => {
   try {
     const { page = 1, limit = 10, scope, active, role, branchId } = req.query;
@@ -1380,73 +1344,6 @@ branchId: policyBranchId,
 /* ============================================================
    GET USER BRANCH POLICIES
    ============================================================ */
-// exports.getUserBranchPolicies = async (req, res) => {
-//   try {
-//     // ✅ tenantId في الـ findOne
-//     const user = await User.findOne({ _id: req.params.id, tenantId: req.tenantId })
-//       .populate('branches', 'name timezone');
-//     if (!user) return res.status(404).json({ message: 'User not found' });
-
-//     if (!await scopeGuard.canAccessUser(req.user, req.params.id))
-//       return res.status(403).json({ message: 'You are not allowed to manage this policy' });
-
-//     const branchIds = user.branches?.map(b => b._id) || [];
-//     if (!branchIds.length) return res.json({ branches: [], meta: { note: 'User has no assigned branches' } });
-
-//     const now = new Date();
-
-//     // ✅ tenantId في الـ AttendancePolicy.find
-//     const policies = await AttendancePolicy.find({
-//       tenantId:      req.tenantId,
-//       active:        true,
-//       scope:         'branch',
-//       scopeId:       { $in: branchIds },
-//       effectiveFrom: { $lte: now },
-//       $or:           [{ effectiveTo: null }, { effectiveTo: { $gte: now } }],
-//     }).populate('scopeId', 'name').sort({ effectiveFrom: -1 }).lean();
-
-    
-// branches: await Promise.all(
-//   policies.map(async (p) => {
-//     const tz = await resolvePolicyTimezone(p, req.tenant);
-
-//     return {
-//       branchId: p.scopeId._id,
-//       branchName: p.scopeId.name,
-//       policy: {
-//         grace: p.grace,
-//         rates: p.rates,
-//         absence: p.absence,
-//         effectiveFrom: formatDate(p.effectiveFrom, tz),
-//         effectiveTo: p.effectiveTo ? formatDate(p.effectiveTo, tz) : null,
-//         timezone: tz
-//       }
-//     };
-//   })
-// )
-//     res.json({
-//       branches: policies.map(p => ({
-//         branchId:   p.scopeId._id,
-//         branchName: p.scopeId.name,
-//         //policy:     { grace: p.grace, rates: p.rates, absence: p.absence, effectiveFrom: p.effectiveFrom, effectiveTo: p.effectiveTo },
-
-//         policy: {
-//   grace: p.grace,
-//   rates: p.rates,
-//   absence: p.absence,
-//   effectiveFrom: formatDate(p.effectiveFrom, tz),
-//   effectiveTo: p.effectiveTo ? formatDate(p.effectiveTo, tz) : null,
-//   timezone: tz
-// }
-//       })),
-//       meta: { userId: user._id, branchesCount: branchIds.length },
-//     });
-
-//   } catch (err) {
-//     console.error(err);
-//     res.status(500).json({ message: 'Failed to get user branch policies' });
-//   }
-// };
 
 exports.getUserBranchPolicies = async (req, res) => {
   try {
@@ -1523,66 +1420,6 @@ exports.getUserBranchPolicies = async (req, res) => {
 /* ============================================================
    GET USER ASSIGNED ATTENDANCE POLICIES
    ============================================================ */
-// exports.getUserAssignedAttendancePolicies = async (req, res) => {
-//   try {
-//     // ✅ tenantId في الـ findOne
-//     const user = await User.findOne({ _id: req.params.id, tenantId: req.tenantId })
-//       .populate('branches', 'name timezone');
-//     if (!user) return res.status(404).json({ message: 'User not found' });
-
-//     if (!await scopeGuard.canAccessUser(req.user, req.params.id))
-//       return res.status(403).json({ message: 'You are not allowed to manage this policy' });
-
-//     const now            = new Date();
-//     const activeFilter   = { tenantId: req.tenantId, active: true, effectiveFrom: { $lte: now }, $or: [{ effectiveTo: null }, { effectiveTo: { $gte: now } }] };
-// const tz = await resolvePolicyTimezone(rolePolicy, req.tenant);
-//     // ✅ tenantId في كل الـ queries
-//     const [globalPolicy, rolePolicy] = await Promise.all([
-//       AttendancePolicy.findOne({ ...activeFilter, scope: 'global' }).lean(),
-//       user.role ? AttendancePolicy.findOne({ ...activeFilter, scope: 'role', role: user.role }).lean() : null,
-//     ]);
-
-//     const branchIds     = user.branches?.map(b => b._id) || [];
-//     const branchPolicies = branchIds.length
-//       ? await AttendancePolicy.find({ ...activeFilter, scope: 'branch', scopeId: { $in: branchIds } })
-//           .populate('scopeId', 'name').lean()
-//       : [];
-
-
-//     const response = {};
-
-//     if (rolePolicy) {
-//       response.appliedScope = 'role';
-//     //  response.role         = { role: user.role, policy: rolePolicy };
-
-
-//       response.role = {
-//   role: user.role,
-//   policy: {
-//     ...rolePolicy,
-//     display: {
-//       timezone: tz,
-//       effectiveFrom: formatDate(rolePolicy.effectiveFrom, tz),
-//       effectiveTo: rolePolicy.effectiveTo ? formatDate(rolePolicy.effectiveTo, tz) : null
-//     }
-//   }
-// };
-//       return res.json(response);
-//     }
-
-//     response.appliedScope = 'branch-or-global';
-//     if (branchPolicies.length) {
-//       response.branches = branchPolicies.map(p => ({ branchId: p.scopeId._id, branchName: p.scopeId.name, policy: p }));
-//     }
-//     if (globalPolicy) response.global = { policy: globalPolicy };
-
-//     res.json(response);
-
-//   } catch (err) {
-//     console.error(err);
-//     res.status(500).json({ message: 'Failed to get user assigned attendance policies' });
-//   }
-// };
 
 exports.getUserAssignedAttendancePolicies = async (req, res) => {
   try {

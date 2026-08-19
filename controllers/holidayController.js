@@ -1901,19 +1901,7 @@ exports.createHolidayPlan = async (req, res) => {
       });
       if (overlap) throw new Error(`Overlap detected: ${h.name}`);
 
-      // let branchToSave = null;
-      // if (h.scope === 'user') {
-      //   const userDoc = await User.findOne({ _id: h.user, tenantId: req.tenantId })
-      //     .select('branches').lean();
-      //   if (!userDoc || !userDoc.branches?.length)
-      //     throw new Error(`User has no branch: ${h.name}`);
-
-      //   const adminBranches = req.user.adminScope.branches.map(String);
-      //   branchToSave = userDoc.branches.find(b => adminBranches.includes(String(b)));
-
-
-      //   if (!branchToSave) throw new Error('User is outside your branch scope');
-      // }
+      
 
       docs.push({
         tenantId:  req.tenantId,
@@ -2220,33 +2208,6 @@ exports.cancelHolidayPlan = async (req, res) => {
 /* ============================================================
    GET HOLIDAY PLANS
    ============================================================ */
-// exports.getHolidayPlans = async (req, res) => {
-//   try {
-//     const { year, status, page = 1, limit = 10 } = req.query;
-
-//     const pageNum  = Math.max(Number(page), 1);
-//     const limitNum = Math.min(Number(limit), 50);
-
-//     const query = { tenantId: req.tenantId };
-//     if (year)   query.year   = Number(year);
-//     if (status) query.status = status;
-
-//     const [plans, total] = await Promise.all([
-//       HolidayPlan.find(query)
-//         .populate('createdBy', 'name')
-//         .sort({ year: -1, createdAt: -1 })
-//         .skip((pageNum - 1) * limitNum)
-//         .limit(limitNum)
-//         .lean(),
-//       HolidayPlan.countDocuments(query),
-//     ]);
-
-//     res.json({ plans, pagination: { page: pageNum, limit: limitNum, total, pages: Math.ceil(total / limitNum) } });
-
-//   } catch (err) {
-//     res.status(500).json({ message: 'Failed to fetch holiday plans', error: err.message });
-//   }
-// };
 
 exports.getHolidayPlans = async (req,res)=>{
  try{
@@ -2455,18 +2416,7 @@ const tz = await getScopeTimezone({
     if (scope === 'user' && !user)
       return res.status(400).json({ message: 'User is required' });
 
-    // let branchToSave = null;
-    // if (scope === 'user') {
-    //   const userDoc = await User.findOne({ _id: user, tenantId: req.tenantId })
-    //     .select('branches').lean();
-    //   if (!userDoc || !userDoc.branches?.length)
-    //     return res.status(400).json({ message: 'User has no branch assigned' });
-
-    //   const adminBranches = req.user.adminScope.branches.map(String);
-    //   branchToSave = userDoc.branches.find(b => adminBranches.includes(String(b)));
-    //   if (!branchToSave) throw new Error('User is outside your branch scope');
-    // }
-
+    
     const holiday = await Holiday.create({
       tenantId:  req.tenantId,
       name,
@@ -2817,28 +2767,7 @@ exports.bulkCreateHolidays = async (req, res) => {
     if (!Array.isArray(holidays) || !holidays.length)
       return res.status(400).json({ message: 'Holidays array is required' });
 
-    //const tz = req.tenantTimezone; // ✅ timezone من الـ tenant
-
-    // const created = await Holiday.insertMany(
-    //   holidays.map(h => {
-    //     // ✅ normalizeDay مع timezone
-    //     const start = normalizeDay(h.startDate, tz);
-    //     const end   = normalizeDay(h.endDate || h.startDate, tz);
-    //     return {
-    //       tenantId:  req.tenantId,
-    //       name:      h.name,
-    //       startDate: start,
-    //       endDate:   end,
-    //       totalDays: calcDays(start, end),
-    //       scope:     h.scope  || 'global',
-    //       branch:    h.branch || null,
-    //       user:      h.user   || null,
-    //       status:    'draft',
-    //       createdBy: req.user._id,
-    //     };
-    //   }),
-    //   { ordered: false }
-    // );
+    
 const docs = [];
 
 const tzCache = new Map();

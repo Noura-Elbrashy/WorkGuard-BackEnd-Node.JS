@@ -30,50 +30,6 @@ function feedbackEmailHtml({ employeeName, companyName, isWarning }) {
 /* ============================================================
    ADD FEEDBACK
    ============================================================ */
-// exports.addFeedback = async (req, res) => {
-//   try {
-//     const { id: userId } = req.params;
-
-//     if (!isValidId(userId))
-//       return res.status(400).json({ message: 'Invalid userId' });
-
-//     if (!(await scopeGuard.canAccessUser(req.user, userId)))
-//       return res.status(403).json({ message: 'User outside your scope' });
-
-//     const userExists = await User.exists({ _id: userId, tenantId: req.tenantId });
-//     if (!userExists)
-//       return res.status(404).json({ message: 'User not found' });
-
-//     const { message, isWarning, visibleToEmployee } = req.body;
-
-//     if (typeof message !== 'string' || !message.trim() || message.length > 1000)
-//         return res.status(400).json({ message: 'Message is required' });
-
-//     const feedback = await Feedback.create({
-//       tenantId:          req.tenantId,
-//       user:              userId,
-//       createdBy:         req.user._id,
-//       message:           message.trim(),
-//       isWarning:         !!isWarning,
-//       visibleToEmployee: !!visibleToEmployee,
-//     });
-
-//     Log.create({
-//       tenantId: req.tenantId,
-//       userId:   req.user._id,
-//       action:   'addFeedback',
-//       status:   'success',
-//       reason:   isWarning ? 'Warning issued' : 'Feedback added',
-//       metadata: { targetUserId: userId, feedbackId: feedback._id, isWarning: !!isWarning },
-//     }).catch(() => {});
-
-//     res.status(201).json({ message: 'Feedback added', feedback });
-
-//   } catch (err) {
-//     console.error('addFeedback error:', err);
-//     res.status(500).json({ message: 'Failed to add feedback' });
-//   }
-// };
 
 
 exports.addFeedback = async (req, res) => {

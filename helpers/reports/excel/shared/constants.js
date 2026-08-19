@@ -16,6 +16,8 @@ const DAY_FILL = {
   LEAVE_UNPAID: 'FFDDC1',
   NON_WORKING_DAY: 'EFEFEF',
   NO_DATA: 'F8F8F8',
+  NOT_EMPLOYED: 'E7E6E6',
+  PRE_WORKGUARD: 'F2F2F2',
 };
 
 const DAY_LBL = {
@@ -25,6 +27,8 @@ const DAY_LBL = {
   LEAVE_UNPAID: 'Unpaid Leave',
   NON_WORKING_DAY: 'Non-Working',
   NO_DATA: 'No Data',
+  NOT_EMPLOYED: 'Not Employed Yet',
+  PRE_WORKGUARD: 'Before WorkGuard Tracking',
 };
 
 const PAYROLL_FILL = {

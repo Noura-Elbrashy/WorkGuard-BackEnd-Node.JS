@@ -1591,7 +1591,7 @@ const PayrollRun             = require('../models/PayrollRun');
 const Log                    = require('../models/Log');
 const getEffectiveLeaveSettings = require('../helpers/getEffectiveLeaveSettings');
 const { normalizeDay,resolveTimezone }       = require('../helpers/normalizeDay'); 
-
+const { workforceFilter } = require('../helpers/workforce');
 /* ======================================================
    👀 PREVIEW – Yearly Leave Reset
 ====================================================== */
@@ -1681,7 +1681,8 @@ const yearResetStatus = {
 
     const lockedSet = new Set(payrollLocked.map(p => p.user.toString()));
 
-    const userQuery = { tenantId: req.tenantId, isActive: true };
+    const userQuery = { tenantId: req.tenantId, isActive: true, ...workforceFilter()};
+
     if (branchId) userQuery.branches = branchId;
     if (search)   userQuery.$or = [{ name: { $regex: search, $options: 'i' } }, { email: { $regex: search, $options: 'i' } }];
     if (statusFilter === 'SKIPPED') userQuery._id = { $in:  [...lockedSet] };
@@ -2037,7 +2038,7 @@ exports.runYearlyLeaveResetUnified = async (req, res) => {
     let skippedUsers   = 0;
 
     while (true) {
-      const users = await User.find({ tenantId: req.tenantId, isActive: true })
+      const users = await User.find({ tenantId: req.tenantId, isActive: true ,...workforceFilter()})
         .select('_id role branches')
         .skip(batchPage * BATCH_SIZE)
         .limit(BATCH_SIZE)
@@ -2327,6 +2328,12 @@ exports.adjustLeaveBalance = async (req, res) => {
 
     const adminUser = await User.findOne({ _id: adminId, tenantId: req.tenantId })
       .select('name branches').lean();
+
+      const targetUser = await User.findOne({ _id: userId, tenantId: req.tenantId })
+  .select('workforceParticipation').lean();
+if (!targetUser) throw new Error('User not found');
+if (targetUser.workforceParticipation === 'VIEW_CONTROL')
+  throw new Error('This user does not participate in leave tracking and has no leave balance to adjust');
 
     let yearDoc = await UserLeaveYear.findOne({
       tenantId: req.tenantId,

@@ -3814,6 +3814,7 @@ const Log                    = require('../models/Log');
 const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
 const UserLeaveYear          = require('../models/UserLeaveYear');
 const Tenant = require('../models/Tenant');
+const PayrollRun = require('../models/PayrollRun');
 
 const SubscriptionService = require('../services/subscription/SubscriptionService');
 const {
@@ -3831,7 +3832,7 @@ const { getEffectiveAttendancePolicy, clearPolicyCache }  = require('../helpers/
 const getEffectiveLeaveSettings                           = require('../helpers/getEffectiveLeaveSettings');
 
 
- const { normalizeDay, resolveTimezone ,isValidTimezone } = require('../helpers/normalizeDay');
+ const { normalizeDay, resolveTimezone ,isValidTimezone, localDateStringToUTC  } = require('../helpers/normalizeDay');
 
 
 const isPayrollLocked                                     = require('../helpers/isPayrollLocked');
@@ -3992,14 +3993,18 @@ exports.getUserById = async (req, res) => {
    ============================================================ */
 exports.searchUsers = async (req, res) => {
   try {
-    const { q = '', branch,department  } = req.query;
+    const { q = '', branch,department, includeInactive = 'false',  } = req.query;
     const safe = escapeRegex(q.trim());
 
     // ✅ scopeFilter أول — tenantId آخر دايماً
     const query = {
       ...(req.scopeFilter || {}),
       tenantId: req.tenantId,
-      currentEmploymentStatus: 'active',
+      ...(includeInactive !== 'true' && {
+  currentEmploymentStatus: 'active',
+}),
+
+      // currentEmploymentStatus: 'active',
       $or: [
         { name:  { $regex: safe, $options: 'i' } },
         { email: { $regex: safe, $options: 'i' } },
@@ -4009,7 +4014,7 @@ exports.searchUsers = async (req, res) => {
     if (branch) query.branches = branch;
 
     const users = await User.find(query)
-      .select('_id name email branches departments  workTimezone')
+      .select('_id name email branches departments  workTimezone currentEmploymentStatus')
       .limit(20)
       .lean();
 
@@ -4049,9 +4054,26 @@ exports.addUser = async (req, res) => {
       workStartTime, workEndTime, workTimezone,
       absenceDeductionRate, lateDeductionRate, earlyLeaveDeductionRate,
       allowRemoteAbsence, allowedTransitMinutes, requireBiometrics,isNightShift,
+  workforceParticipation , employmentStartDate: employmentStartDateInput,
+  originalEmploymentStartDate: originalEmploymentStartDateInput,
     } = req.body;
 
       //✅ validation
+      if (workforceParticipation && !['INCLUDED', 'VIEW_CONTROL'].includes(workforceParticipation)) {
+  await session.abortTransaction();
+  return res.status(400).json({ message: 'Invalid workforceParticipation value' });
+}
+
+if (workforceParticipation === 'VIEW_CONTROL' && !scopeGuard.isGlobalAdmin(req.user)) {
+  await session.abortTransaction();
+  return res.status(403).json({ message: 'Only Global Admin can create View & Control accounts' });
+}
+
+if (workforceParticipation === 'VIEW_CONTROL' && role !== 'admin') {
+  await session.abortTransaction();
+  return res.status(400).json({ message: 'View & Control status is only applicable to admin accounts' });
+}
+
      if (workTimezone && !isValidTimezone(workTimezone)){await session.abortTransaction();
   return res.status(400).json({ message: 'Invalid workTimezone' });
      }
@@ -4123,8 +4145,51 @@ if (role === 'admin') {
 }
 
 
+
+
     const activationToken = jwt.sign({ email }, process.env.JWT_SECRET, { expiresIn: '1d' });
     const now             = new Date();
+
+    // ✅ تاريخ بداية العمل — لو الأدمن حدده صراحة، بنستخدمه؛ وإلا النهارده
+// ✅ effective timezone — نفس سلسلة resolveTimezone المستخدمة بالظبط في
+// recalculateDayForUser.js و calcPayrollForUser.js:
+// user.workTimezone → Branch.timezone (لو فرع واحد) → Tenant.timezone
+let effectiveTZ = workTimezone;
+if (!effectiveTZ || !isValidTimezone(effectiveTZ)) {
+  const isSingleBranchForTZ = Array.isArray(branches) && branches.length === 1;
+  const branchDocForTZ = isSingleBranchForTZ
+    ? await Branch.findOne({ _id: branches[0], tenantId: req.tenantId }).select('timezone').session(session).lean()
+    : null;
+  const tenantDocForTZ = await Tenant.findById(req.tenantId).select('timezone').session(session).lean();
+  effectiveTZ = resolveTimezone(branchDocForTZ, tenantDocForTZ);
+}
+
+let employmentStartDate = now;
+if (employmentStartDateInput) {
+  const parsed = localDateStringToUTC(employmentStartDateInput, effectiveTZ);
+  if (!parsed || isNaN(parsed.getTime())) {
+    await session.abortTransaction();
+    return res.status(400).json({ message: 'Invalid employmentStartDate' });
+  }
+  employmentStartDate = parsed;
+}
+
+
+// ✅ Original Employment Date — للشركات القديمة اللي بتهاجر لـ WorkGuard
+// لو مش متحدد → يتساوى مع employmentStartDate (موظف عادي، سلوك زي ما هو تمامًا)
+let originalEmploymentStartDate = employmentStartDate;
+if (originalEmploymentStartDateInput) {
+  const parsedOriginal = localDateStringToUTC(originalEmploymentStartDateInput, effectiveTZ);
+  if (!parsedOriginal || isNaN(parsedOriginal.getTime())) {
+    await session.abortTransaction();
+    return res.status(400).json({ message: 'Invalid originalEmploymentStartDate' });
+  }
+  if (parsedOriginal.getTime() > employmentStartDate.getTime()) {
+    await session.abortTransaction();
+    return res.status(400).json({ message: 'originalEmploymentStartDate cannot be after employmentStartDate (WorkGuard start date)' });
+  }
+  originalEmploymentStartDate = parsedOriginal;
+}
 
     const user = new User({
       tenantId: req.tenantId,
@@ -4141,9 +4206,11 @@ if (role === 'admin') {
       allowedTransitMinutes:   Number(allowedTransitMinutes) || 0,
       activationToken,
       isActive:                false,
-      employmentStartDate:     now,
-      employmentHistory:       [{ startDate: now, endDate: null, status: 'active' }],
+      employmentStartDate:     employmentStartDate,
+      originalEmploymentStartDate: originalEmploymentStartDate,
+employmentHistory:       [{ startDate: employmentStartDate, endDate: null, status: 'active', startTimezoneSnapshot: effectiveTZ }],
       currentEmploymentStatus: 'active',
+      workforceParticipation: workforceParticipation || 'INCLUDED',
     });
 
     if (typeof requireBiometrics === 'boolean') {
@@ -4314,6 +4381,9 @@ if (isSingleBranch) {
 const branchId =
   user.branches?.length === 1 ? user.branches[0] : null;
 
+
+  if (user.workforceParticipation !== 'VIEW_CONTROL') {
+
     const leaveSettings = await getEffectiveLeaveSettings({
       userId:   user._id,
       role:     user.role,
@@ -4324,12 +4394,7 @@ const branchId =
     });
 
 
-    const tenant = await Tenant.findById(req.tenantId).session(session);
-
-const activationUrl = buildFrontendUrl(
-  tenant,
-  `/activate/${activationToken}`
-);
+ 
 
   //  const tz = req.tenantTimezone;
 
@@ -4358,7 +4423,15 @@ await UserLeaveYear.create(
     generatedFrom: 'system',
   }],
   { session }
+)
+};
+     const tenant = await Tenant.findById(req.tenantId).session(session);
+
+const activationUrl = buildFrontendUrl(
+  tenant,
+  `/activate/${activationToken}`
 );
+  
 
   await Log.create(
   [{
@@ -4444,10 +4517,14 @@ exports.updateUser = async (req, res) => {
       return res.status(400).json({ message: 'Invalid id' });
     }
 
-    const existingUser = await User.findOne({
-      _id: id,
-      tenantId: req.tenantId
-    }).session(session).select('branches role email').lean();
+//    const existingUser = await User.findOne({
+//   _id: id,
+//   tenantId: req.tenantId
+// }).session(session).select('branches role email workforceParticipation employmentStartDate workTimezone').lean();
+const existingUser = await User.findOne({
+  _id: id,
+  tenantId: req.tenantId
+}).session(session).select('branches role email workforceParticipation employmentStartDate workTimezone employmentHistory').lean();
 
     if (!existingUser){
         await session.abortTransaction();
@@ -4467,8 +4544,9 @@ exports.updateUser = async (req, res) => {
       workStartTime, workEndTime,
       allowRemoteAbsence, allowedTransitMinutes,
       requireBiometrics, isNightShift,  adminScope
-
-      
+,
+  workforceParticipation,
+  originalEmploymentStartDate: originalEmploymentStartDateInput,
       
       // currentEmploymentStatus,
       // employmentEndReason,
@@ -4523,8 +4601,95 @@ exports.updateUser = async (req, res) => {
 
       return res.status(400).json({ message: 'Invalid workTimezone' });}
 
+//workforce Participation validation
+if (workforceParticipation && !['INCLUDED', 'VIEW_CONTROL'].includes(workforceParticipation)) {
+  await session.abortTransaction();
+  return res.status(400).json({ message: 'Invalid workforceParticipation value' });
+}
 
 
+if (workforceParticipation === 'VIEW_CONTROL' && !scopeGuard.isGlobalAdmin(req.user)) {
+  await session.abortTransaction();
+  return res.status(403).json({ message: 'Only Global Admin can set View & Control status' });
+}
+
+// ✅ منع تحويل INCLUDED → VIEW_CONTROL لو عنده historical workforce data
+if (
+  workforceParticipation === 'VIEW_CONTROL' &&
+  existingUser.workforceParticipation !== 'VIEW_CONTROL'
+) {
+  const [hasPayroll, hasAttendance] = await Promise.all([
+    PayrollRun.exists({ tenantId: req.tenantId, user: id }).session(session),
+    Attendance.exists({ tenantId: req.tenantId, user: id }).session(session),
+  ]);
+
+  if (hasPayroll || hasAttendance) {
+    await session.abortTransaction();
+    return res.status(400).json({
+      message: 'Cannot change Workforce Status. This user has existing attendance or payroll records and cannot be changed to View & Control only. Historical workforce records must remain consistent.',
+      code: 'HAS_WORKFORCE_HISTORY',
+    });
+  }
+}
+
+if (workforceParticipation === 'VIEW_CONTROL') {
+  const effectiveRole = role || existingUser.role;
+  if (effectiveRole !== 'admin') {
+    await session.abortTransaction();
+    return res.status(400).json({ message: 'View & Control status is only applicable to admin accounts' });
+  }
+}
+
+// ✅ عند التحويل من VIEW_CONTROL → INCLUDED: تسجيل تاريخ الدخول الفعلي (audit فقط)
+// ملحوظة: مفيش أي تعديل مطلوب في منطق الحساب — الأيام قبل التحويل هترجع NO_DATA تلقائيًا
+// (صفر خصم) لأنه مفيش DailyAttendanceSummary لها أصلاً، لأن الموظف كان مستبعد من كل الـ cron jobs
+let workforceInclusionNotice = null;
+    const updateData = {};
+
+if (
+  workforceParticipation === 'INCLUDED' &&
+  existingUser.workforceParticipation === 'VIEW_CONTROL'
+) {
+  updateData.workforceIncludedAt = new Date();
+  workforceInclusionNotice =
+    'This employee is now included in workforce calculations starting today. ' +
+    'Any days before this date in the current payroll period will show as "No Data" (no deduction), ' +
+    'since attendance was not tracked while in View & Control mode.';
+}
+
+// ✅ Original Employment Date — تعديل اختياري بعد الإنشاء
+if (originalEmploymentStartDateInput !== undefined) {
+  if (originalEmploymentStartDateInput) {
+    // let tzForValidation = existingUser.workTimezone;
+    // if (!tzForValidation || !isValidTimezone(tzForValidation)) {
+
+// ✅ نفس الـ snapshot الثابت المستخدم في الفرونت — يمنع drift بين القراءة والكتابة
+    let tzForValidation = existingUser.employmentHistory?.[0]?.startTimezoneSnapshot || existingUser.workTimezone;
+    if (!tzForValidation || !isValidTimezone(tzForValidation)) {
+      const isSingleBranchForTZ = Array.isArray(existingUser.branches) && existingUser.branches.length === 1;
+      const branchDocForTZ = isSingleBranchForTZ
+        ? await Branch.findOne({ _id: existingUser.branches[0], tenantId: req.tenantId }).select('timezone').session(session).lean()
+        : null;
+      const tenantDocForTZ = await Tenant.findById(req.tenantId).select('timezone').session(session).lean();
+      tzForValidation = resolveTimezone(branchDocForTZ, tenantDocForTZ);
+    }
+
+    const parsedOriginal = localDateStringToUTC(originalEmploymentStartDateInput, tzForValidation);
+    if (!parsedOriginal || isNaN(parsedOriginal.getTime())) {
+      await session.abortTransaction();
+      return res.status(400).json({ message: 'Invalid originalEmploymentStartDate' });
+    }
+    const refEmploymentStart = existingUser.employmentStartDate ? new Date(existingUser.employmentStartDate) : null;
+    if (refEmploymentStart && parsedOriginal.getTime() > refEmploymentStart.getTime()) {
+      await session.abortTransaction();
+      return res.status(400).json({ message: "originalEmploymentStartDate cannot be after the employee's WorkGuard start date" });
+    }
+    updateData.originalEmploymentStartDate = parsedOriginal;
+  } else {
+    // إعادة تعيينه لـ null → يرجع يتساوى مع employmentStartDate تلقائيًا
+    updateData.originalEmploymentStartDate = null;
+  }
+}
     //role validation
     if (role === 'admin') {
   if (!adminScope?.type) {
@@ -4592,7 +4757,6 @@ if (email && email !== existingUser.email) {
   }
 
 }
-    const updateData = {};
 
 
     if (name) updateData.name = name;
@@ -4606,6 +4770,9 @@ if (email && email !== existingUser.email) {
 
     if (typeof isNightShift === 'boolean')
       updateData.isNightShift = isNightShift;
+
+    if (workforceParticipation !== undefined)
+  updateData.workforceParticipation = workforceParticipation;
 
     if (salary !== undefined)
       updateData.salary = Number(salary);
@@ -4730,9 +4897,8 @@ await session.commitTransaction();
     return res.json({
 
       message: 'User updated successfully.',
-      // message: 'User updated successfully. Safe recalculation started.',
       user,
-      //  ...(adminUpgradeWarning ? { subscriptionWarnings: [adminUpgradeWarning] } : {}),
+      ...(workforceInclusionNotice ? { workforceInclusionNotice } : {}),
     });
 
   } catch (err) {
@@ -5281,15 +5447,51 @@ if (adminDecision.overage) {
     }
 
     const now = new Date();
-    if (
+
+// ✅ effective timezone الحالي للموظف — نفس سلسلة resolveTimezone المتسقة
+// (workTimezone → Branch الحالي لو فرع واحد → Tenant)
+let effectiveTZ = user.workTimezone;
+if (!effectiveTZ || !isValidTimezone(effectiveTZ)) {
+  const isSingleBranchNow = Array.isArray(user.branches) && user.branches.length === 1;
+  const branchDocForTZ = isSingleBranchNow
+    ? await Branch.findOne({ _id: user.branches[0], tenantId: req.tenantId }).select('timezone').session(session).lean()
+    : null;
+  const tenantDocForTZ = await Tenant.findById(req.tenantId).select('timezone').session(session).lean();
+  effectiveTZ = resolveTimezone(branchDocForTZ, tenantDocForTZ);
+}
+
+if (
   lastEmployment &&
   !lastEmployment.endDate &&
   lastEmployment.status !== status
-) lastEmployment.endDate = now;
+) {
+  lastEmployment.endDate = now;
+  // ✅ snapshot منفصلة للحظة إغلاق الفترة — قد تختلف عن التايم زون وقت بدايتها
+  lastEmployment.endTimezoneSnapshot = effectiveTZ;
+}
 
-    user.employmentHistory.push({ status, startDate: now, endDate: null, reason: reason || null,
-    changedBy: req.user._id,
-     });
+user.employmentHistory.push({
+  status,
+  startDate: now,
+  endDate: null,
+  reason: reason || null,
+  changedBy: req.user._id,
+  startTimezoneSnapshot: effectiveTZ,   
+});
+
+//     const now = new Date();
+//     if (
+//   lastEmployment &&
+//   !lastEmployment.endDate &&
+//   lastEmployment.status !== status
+// ) lastEmployment.endDate = now;
+
+//     user.employmentHistory.push({ status, startDate: now, endDate: null, reason: reason || null,
+//     changedBy: req.user._id,
+//      });
+
+
+
     user.currentEmploymentStatus = status;
     
     // terminated / resigned
@@ -5547,6 +5749,7 @@ if (user.workTimezone) {
       isActive:           user.isActive,
       employmentStatus,
       employmentStartDate:user.employmentStartDate,
+      originalEmploymentStartDate:user.originalEmploymentStartDate,
       workingDaysNames:   user.workingDaysNames,
       
       timezoneSource,

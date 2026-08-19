@@ -114,6 +114,7 @@ const {
   listPayrollRuns,
   getPayrollRunById,
   getPayrollStats,
+  updateManualAdjustment,
 } = require('../controllers/payroll.controller');
 
 /* ── Stats ──────────────────────────────────────────── */
@@ -169,6 +170,8 @@ router.post(
   approvePayroll
 );
 
+/* ── Update Manual Adjustment ───────────────────────────────── */
+router.patch('/:id/adjustment', protect, adminOnly, adminScopeMiddleware,updateManualAdjustment);
 /* ── Get by ID ───────────────────────────────────────── */
 router.get(
   '/:id',

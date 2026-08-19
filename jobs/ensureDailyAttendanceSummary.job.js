@@ -358,6 +358,8 @@
 "attendanceAutomationNote1": "Attendance summaries are automatically recalculated daily at 12:05 AM UTC based on each employee's timezone, work schedule, holidays, and attendance activity.",
 
 */
+
+// jobs/ensureDailyAttendanceSummary.job.js
 const User   = require('../models/User');
 const Log    = require('../models/Log');
 const Tenant = require('../models/Tenant');
@@ -366,16 +368,16 @@ const Branch = require('../models/Branch');
 const getHolidaysMap        = require('../helpers/getHolidaysMap');
 const recalculateDayForUser = require('../helpers/recalculateDayForUser');
 const { normalizeDay, resolveTimezone } = require('../helpers/normalizeDay');
-
+const { workforceFilter } = require('../helpers/workforce');
 module.exports = async function ensureDailyAttendanceSummary(job) {
   let users = [];
 
   try {
     console.log('[EnsureSummary] Job started');
 
-    users = await User.find({ isActive: true })
-      .select('_id branches workingDaysNames tenantId')
-      .lean();
+   users = await User.find({ isActive: true, ...workforceFilter() })
+  .select('_id branches workingDaysNames tenantId')
+  .lean();
 
     if (!users.length) {
       console.log('[EnsureSummary] No active users found');

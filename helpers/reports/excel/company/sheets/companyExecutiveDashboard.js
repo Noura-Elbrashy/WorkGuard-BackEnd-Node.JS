@@ -335,6 +335,7 @@ writeCardGrid([
     { label: 'Early Leave',value: t.earlyDeduction   ?? 0, color: 'FEF3C7' },
     { label: 'Transit',    value: t.transitDeduction ?? 0, color: 'DBEAFE' },
     { label: 'Break',      value: t.gapDeduction     ?? 0, color: 'EDE9FE' },
+    { label: 'Not Employed', value: t.notEmployedDeduction ?? 0, color: 'F3F4F6' },
   ];
 
   const totalDed = dedItems.reduce((s, d) => s + d.value, 0);

@@ -635,13 +635,14 @@ const deductionsPercent =
   const dedRows = [
     ['↳ Absence',     fmtNum(t.absenceDeduction ?? 0), '↳ Late',        fmtNum(t.lateDeduction    ?? 0)],
     ['↳ Early Leave', fmtNum(t.earlyDeduction   ?? 0), '↳ Transit',     fmtNum(t.transitDeduction ?? 0)],
-    ['↳ Break',       fmtNum(t.gapDeduction     ?? 0), 'Total Ded.',    fmtNum(t.totalDeductions  ?? 0)],
+    ['↳ Break',       fmtNum(t.gapDeduction     ?? 0), '↳ Not Employed', fmtNum(t.notEmployedDeduction ?? 0)],
+    ['Total Ded.',    fmtNum(t.totalDeductions  ?? 0), '',              ''],
   ];
   dedRows.forEach((row, i) => {
     const r = kvRow(ws, row[0], row[1], row[2], row[3], i % 2 === 0 ? WHITE : GREY);
     // Highlight total row
-    if (i === 2) {
-      [1, 2, 4, 5].forEach(ci => {
+    if (i === 3) {
+      [1, 2].forEach(ci => {
         r.getCell(ci).fill = fill(YELLOW);
         r.getCell(ci).font = { bold: true, size: 9, name: 'Arial' };
       });
@@ -1012,6 +1013,7 @@ const dedHdr = ws.addRow([
   'Early Leave',
   'Transit',
   'Break',
+  'Not Employed',
   'Total'
 ]);
 
@@ -1045,6 +1047,7 @@ report.months.forEach(mo => {
   fmtNum(mt.earlyDeduction ?? 0),
   fmtNum(mt.transitDeduction ?? 0),
   fmtNum(mt.gapDeduction ?? 0),
+  fmtNum(mt.notEmployedDeduction ?? 0),
   fmtNum(mt.totalDeductions ?? 0),
 ]);
 
@@ -1083,6 +1086,7 @@ const dedTotal = ws.addRow([
   fmtNum(t.earlyDeduction ?? 0),
   fmtNum(t.transitDeduction ?? 0),
   fmtNum(t.gapDeduction ?? 0),
+  fmtNum(t.notEmployedDeduction ?? 0),
   fmtNum(t.totalDeductions ?? 0),
 ]);
 
@@ -1102,10 +1106,10 @@ dedTotal.eachCell({ includeEmpty: true }, cell => {
 
 
 
-dedTotal.getCell(7).fill =
+dedTotal.getCell(8).fill =
   fill(RED);
 
-dedTotal.getCell(7).font = {
+dedTotal.getCell(8).font = {
   bold: true,
   size: 9,
   color: { argb: 'FFFFFFFF' },

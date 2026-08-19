@@ -3421,11 +3421,13 @@ exports.submitLeave = async (req, res) => {
 
 
        const user = await User.findOne({ _id: userId, tenantId: req.tenantId })
-      .select('name email branches role workingDaysNames').lean();
+      .select('name email branches role workingDaysNames workforceParticipation').lean();
       
     if (!user) return res.status(404).json({ message: 'User not found' });
 
 
+if (user.workforceParticipation === 'VIEW_CONTROL')
+  return res.status(400).json({ message: 'This account does not participate in leave tracking' });
 
   //  const tz = await resolveUserTimezone(user, req.tenantTimezone); // ✅ timezone من الـ tenant
 
@@ -4238,6 +4240,7 @@ const branchDoc = await Branch.findById(resolvedBranchId)
   .lean();
 
 const tz =
+  leave.metadata?.timezoneSnapshot?.timezone ||
   branchDoc?.timezone ||
   req.tenant?.timezone ||
   'UTC';

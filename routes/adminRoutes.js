@@ -20,16 +20,16 @@ const router = express.Router();
 
 const {
   getAllAttendance,
-  getAttendanceByUser,
-  getTotalSalaries,
-  getYearlySalaries,
+  // getAttendanceByUser,
+  // getTotalSalaries,
+  // getYearlySalaries,
   getUserMonthlyReport,
   getAttendanceSummary,
   getAttendanceDayDetails,
   createManualAttendance,
-  getAdminDevices,
-  getAdminWeeklyAttendance,
-  getSelfAttendanceSummary,
+  // getAdminDevices,
+  // getAdminWeeklyAttendance,
+  // getSelfAttendanceSummary,
   getSelfDayDetails,
 
 adminRecalculateDay,
@@ -60,9 +60,11 @@ router.get(
   // adminScopeMiddleware,
   getAttendanceDayDetails
 );
-router.get("/attendance/:id", protect, adminOnly, adminScopeMiddleware,
-    // enforceScopedAccess,
-     getAttendanceByUser);
+
+
+// router.get("/attendance/:id", protect, adminOnly, adminScopeMiddleware,
+//     // enforceScopedAccess,
+//      getAttendanceByUser);
 
 
 
@@ -75,12 +77,12 @@ router.get(
     adminScopeMiddleware,
   getAttendanceSummary
 );
-router.get(
-  '/users/:userId/attendance-week',
-  protect,
-  adminOnly, adminScopeMiddleware,
-  getAdminWeeklyAttendance
-);
+// router.get(
+//   '/users/:userId/attendance-week',
+//   protect,
+//   adminOnly, adminScopeMiddleware,
+//   getAdminWeeklyAttendance
+// );
 
 router.post('/attendance/manual', protect,adminOnly, 
   protectAdminActions,adminScopeMiddleware, createManualAttendance)
@@ -97,26 +99,27 @@ router.post('/attendance/close-open-bulk',  protect, adminOnly, adminScopeMiddle
 
 
 // ===== Payroll =====
-router.get("/total-salaries", protect, adminOnly, adminScopeMiddleware, getTotalSalaries);
-router.get("/yearly-salaries", protect, adminOnly, adminScopeMiddleware, getYearlySalaries);
+// router.get("/total-salaries", protect, adminOnly, adminScopeMiddleware, getTotalSalaries);
+
+// router.get("/yearly-salaries", protect, adminOnly, adminScopeMiddleware, getYearlySalaries);
 
 
 //===== Devices =====
-router.get(
-  '/devices',
-  protect,
-  adminOnly, adminScopeMiddleware,
-  getAdminDevices
-);
+// router.get(
+//   '/devices',
+//   protect,
+//   adminOnly, adminScopeMiddleware,
+//   getAdminDevices
+// );
 // ===== Reports =====
 router.get("/user-monthly-report", protect, getUserMonthlyReport);
 
 
 // للموظف يشوف حضوره الشهري (self only)
-router.get('/my-attendance-summary', protect, getSelfAttendanceSummary);
+// router.get('/my-attendance-summary', protect, getSelfAttendanceSummary);
 
 // لتفاصيل يوم واحد (self only)
-router.get('/my-attendance/day-details', protect, getSelfDayDetails);
+// router.get('/my-attendance/day-details', protect, getSelfDayDetails);
 
 //=====================leave year
 

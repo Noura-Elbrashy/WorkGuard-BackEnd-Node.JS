@@ -1240,13 +1240,17 @@ exports.addExceptional = async (req, res) => {
 
     // const normalizedDate = normalizeDate(date);
 const user = await User.findById(userId)
-  .select('workTimezone')
+  .select('workTimezone workforceParticipation')
   .lean();
 
 if (!user) {
   return res.status(404).json({
     message: 'User not found'
   });
+}
+
+if (user.workforceParticipation === 'VIEW_CONTROL') {
+  return res.status(400).json({ message: 'This user does not participate in payroll and cannot receive bonus entries' });
 }
     // let tz = req.tenantTimezone;
 let tz =

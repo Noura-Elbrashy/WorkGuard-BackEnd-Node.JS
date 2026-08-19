@@ -191,6 +191,29 @@ const resolvePolicyTimezone = async (policy, tenant, tenantTimezone) => {
 //   return tenant.timezone;
 // };
 
+
+/**
+ * بتاخد تاريخ خام "YYYY-MM-DD" (زي القيمة الجاية من <input type="date">)
+ * وترجع الـ UTC instant المقابل لمنتصف ليل اليوم ده في الـ timezone المحدد.
+ * ✅ عكس normalizeDay بالظبط — دي بتبني UTC instant من calendar date + tz
+ */
+function localDateStringToUTC(dateStr, timezone = 'UTC') {
+  if (!dateStr) return null;
+  const [y, m, d] = String(dateStr).slice(0, 10).split('-').map(Number);
+  if (!y || !m || !d) return null;
+
+  const tz = timezone || 'UTC';
+
+  // تخمين أولي: افترضي إن التاريخ ده UTC midnight
+  const guess = new Date(Date.UTC(y, m - 1, d));
+
+  // احسبي الـ offset الفعلي للـ tz في نفس اللحظة تقريبًا
+  const offsetMin = getTimezoneOffsetMinutes(guess, tz);
+
+  // صححي بالـ offset عشان توصلي لمنتصف ليل اليوم ده *في الـ tz* مش في UTC
+  return new Date(guess.getTime() - offsetMin * 60 * 1000);
+}
+
 module.exports = {
   normalizeDay,
   getDayBoundaries,
@@ -201,4 +224,5 @@ isValidTimezone,
 
   getSafeTimezone,
   resolvePolicyTimezone,
+   localDateStringToUTC, 
 };

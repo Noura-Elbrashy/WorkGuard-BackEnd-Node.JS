@@ -51,6 +51,7 @@ function buildLeavesSheet(
     { width: 20 },
     { width: 14 },
     { width: 20 },
+    { width: 22 },
   ];
 
   const {
@@ -64,7 +65,7 @@ function buildLeavesSheet(
   titleRow(
     ws,
     `Leaves — ${periodLabel(reportData)}`,
-    9,
+    10,
     BLUE,
     12
   );
@@ -81,7 +82,7 @@ function buildLeavesSheet(
     sectionRow(
       ws,
       `Leave Balance — Year ${leaveBalance.year}`,
-      9,
+      10,
       NAVY
     );
 
@@ -90,6 +91,7 @@ function buildLeavesSheet(
       'Total Days',
       'Used',
       'Remaining',
+      '',
       '',
       '',
       '',
@@ -181,6 +183,7 @@ function buildLeavesSheet(
           '',
           '',
           '',
+          '',
         ]);
 
         styleRow(
@@ -202,7 +205,7 @@ function buildLeavesSheet(
   sectionRow(
     ws,
     'Leave Requests This Month',
-    9,
+    10,
     NAVY
   );
 
@@ -216,6 +219,7 @@ function buildLeavesSheet(
     'Reason',
     'Decided By',
     'Decided At',
+    'Timezone'
   ]);
 
   if (leaves?.length) {
@@ -230,21 +234,32 @@ function buildLeavesSheet(
             ? YELLOW
             : RED;
 
+
+const leaveTZ = leave.timezone || TZ;
+
         const row = ws.addRow([
           LEAVE_LBL[
             leave.leaveType
           ] || leave.leaveType,
 
-          fmtDate(
-            leave.startDate,
-            TZ
-          ),
+          // fmtDate(
+          //   leave.startDate,
+          //   TZ
+          // ),
 
-          fmtDate(
-            leave.endDate,
-            TZ
-          ),
+          // fmtDate(
+          //   leave.endDate,
+          //   TZ
+          // ),
+fmtDate(
+  leave.startDate,
+  leaveTZ
+),
 
+fmtDate(
+  leave.endDate,
+  leaveTZ
+),
           fmtNum(
             leave.totalDays,
             0
@@ -268,6 +283,7 @@ function buildLeavesSheet(
             leave.decidedAt,
             TZ
           ),
+           leaveTZ,
         ]);
 
         styleRow(row, bg);
@@ -302,13 +318,14 @@ function buildLeavesSheet(
       '',
       '',
       '',
+      '',
     ]);
 
     styleRow(
       row,
       GREY,
       false,
-      9,
+      10,
       '888888'
     );
   }

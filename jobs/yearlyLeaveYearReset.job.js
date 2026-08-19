@@ -334,7 +334,7 @@ multi-branch users
 
 
 
-
+//YearlyLeaveYearReset.js
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const UserLeaveYear = require('../models/UserLeaveYear');
@@ -344,6 +344,7 @@ const Log = require('../models/Log');
 const Tenant = require('../models/Tenant');
 const Branch = require('../models/Branch');
 const { resolveTimezone } = require('../helpers/normalizeDay');
+const { workforceFilter } = require('../helpers/workforce');
 
 const calculateYearlyLeaveReset = require('../helpers/calculateYearlyAnnualReset');
 const calculateYearlySickReset  = require('../helpers/calculateYearlySickReset');
@@ -357,9 +358,9 @@ module.exports = async function yearlyLeaveYearResetJob(job) {
 
   try {
     // ✅ بدون session (عشان performance)
-    const users = await User.find({ isActive: true })
-      .select('_id tenantId branches role')
-      .lean();
+    const users = await User.find({ isActive: true, ...workforceFilter() })
+  .select('_id tenantId branches role')
+  .lean();
 
     if (!users.length) {
       console.log('[LeaveYearReset] No users found');
