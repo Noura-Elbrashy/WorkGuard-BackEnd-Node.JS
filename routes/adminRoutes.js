@@ -40,6 +40,10 @@ adminBulkCloseOpenAttendances,
 
 // const { adminUpdateAttendance } = require("../controllers/attendanceController");
 
+const {
+  getJobScheduling,
+  updateJobScheduling,
+} = require('../controllers/tenantJobScheduling.controller');
 
 const { protect, adminOnly } = require("../middleware/auth");
 
@@ -96,7 +100,25 @@ router.post('/attendance/recalculate-bulk', protect, adminOnly, adminScopeMiddle
 // router.post('/attendance/close-open',       protect, adminOnly, adminScopeMiddleware, adminCloseOpenAttendance);
 router.post('/attendance/close-open-bulk',  protect, adminOnly, adminScopeMiddleware, adminBulkCloseOpenAttendances);
 
+// ===== Job Scheduling =====
 
+// Global + Branch Admin: view only
+router.get(
+  '/job-scheduling',
+  protect,
+  adminOnly,
+  adminScopeMiddleware,
+  getJobScheduling
+);
+
+// Global Admin only: modify
+router.patch(
+  '/job-scheduling',
+  protect,
+  adminOnly,
+  adminScopeMiddleware,
+  updateJobScheduling
+);
 
 // ===== Payroll =====
 // router.get("/total-salaries", protect, adminOnly, adminScopeMiddleware, getTotalSalaries);

@@ -154,4 +154,234 @@ REMOTE_PERMISSION_REVOKED: (p) => {
       'لم يعد بإمكانك استخدام هذا الجهاز للوصول إلى نظام الحضور والانصراف.',
     ].join('\n'),
   }),
+
+
+  // Automated Jobs
+
+JOB_DAILY_ATTENDANCE_SUMMARY_COMPLETED: (p) => ({
+  title: 'اكتمل ملخص الحضور اليومي',
+  message: [
+    'تم الانتهاء من تنفيذ ملخص الحضور اليومي بنجاح.',
+    '',
+    `تاريخ المعالجة: ${p.processingDate}`,
+    `عدد الموظفين الذين تمت معالجتهم: ${p.processedUsers ?? 0}`,
+    `المنطقة الزمنية: ${p.timezone || 'UTC'}`,
+  ].join('\n'),
+}),
+
+JOB_AUTO_PAYROLL_COMPLETED: (p) => ({
+  title: 'اكتمل إنشاء الرواتب تلقائيًا',
+  message: [
+    'تم الانتهاء من إنشاء الرواتب تلقائيًا بنجاح.',
+    '',
+    `فترة الرواتب: ${p.processingPeriod}`,
+    `عدد الموظفين الذين تمت معالجتهم: ${p.processedUsers ?? 0}`,
+    `تم الإنشاء: ${p.generated ?? 0}`,
+    `تم التخطي: ${p.skipped ?? 0}`,
+    `المنطقة الزمنية: ${p.timezone || 'UTC'}`,
+  ].join('\n'),
+}),
+
+JOB_YEARLY_LEAVE_RESET_COMPLETED: (p) => ({
+  title: 'اكتملت إعادة ضبط سنة الإجازات',
+  message: [
+    'تم الانتهاء من إعادة ضبط سنة الإجازات بنجاح.',
+    '',
+    `السنة: ${p.year}`,
+    `عدد الموظفين الذين تمت معالجتهم: ${p.processedUsers ?? 0}`,
+    `المنطقة الزمنية: ${p.timezone || 'UTC'}`,
+  ].join('\n'),
+}),
+
+
+// Attendance
+
+ATTENDANCE_CHECKOUT_WARNING: (p) => ({
+  title: 'مطلوب تسجيل الانصراف',
+  message: [
+    p.attendanceDate
+      ? `لم تقم بتسجيل الانصراف ليوم ${p.attendanceDate}.`
+      : 'لم تقم بتسجيل الانصراف بعد.',
+
+    p.checkInTime
+      ? `وقت تسجيل الحضور: ${p.checkInTime}`
+      : null,
+
+    p.expectedCheckout
+      ? `موعد الانصراف المتوقع: ${p.expectedCheckout}`
+      : null,
+
+    p.warningDeadline
+      ? `يرجى تسجيل الانصراف قبل ${p.warningDeadline}.`
+      : 'يرجى تسجيل الانصراف قبل انتهاء المهلة المسموح بها.',
+
+    '',
+    'إذا لم تقم بتسجيل الانصراف قبل انتهاء المهلة، قد يتم إلغاء سجل حضورك تلقائيًا.',
+  ]
+    .filter(Boolean)
+    .join('\n'),
+}),
+ATTENDANCE_CHECKOUT_REMINDER: (p) => ({
+  title: 'تذكير بتسجيل الانصراف',
+  message: [
+    p.attendanceDate
+      ? `سجل حضورك بتاريخ ${p.attendanceDate} ما زال مفتوحًا.`
+      : 'سجل حضورك ما زال مفتوحًا.',
+
+    p.checkInTime
+      ? `وقت تسجيل الحضور: ${p.checkInTime}`
+      : null,
+
+    p.branchName
+      ? `الفرع: ${p.branchName}`
+      : null,
+
+    '',
+    'يُرجى تسجيل الانصراف في أقرب وقت لتجنب إبطال سجل الحضور تلقائيًا.',
+  ]
+    .filter(Boolean)
+    .join('\n'),
+}),
+
+
+ATTENDANCE_AUTO_INVALIDATED: (p) => ({
+  title: 'تم إبطال سجل الحضور',
+
+  message: [
+    p.attendanceDate
+      ? `تم إبطال سجل حضورك ليوم ${p.attendanceDate} تلقائيًا.`
+      : 'تم إبطال سجل الحضور الخاص بك تلقائيًا.',
+
+    p.branchName
+      ? `الفرع: ${p.branchName}`
+      : null,
+
+    p.checkInTime
+      ? `وقت تسجيل الحضور: ${p.checkInTime}`
+      : null,
+
+    p.checkOutTime
+      ? `وقت تسجيل الانصراف: ${p.checkOutTime}`
+      : null,
+
+    p.reasonLabel
+      ? `السبب: ${p.reasonLabel}`
+      : null,
+
+    p.invalidationTime
+      ? `وقت الإبطال: ${p.invalidationTime}`
+      : null,
+
+    p.timezone
+      ? `المنطقة الزمنية: ${p.timezone}`
+      : null,
+  ]
+    .filter(Boolean)
+    .join('\n'),
+}),
+ATTENDANCE_AUTO_INVALIDATED_ADMIN: (p) => ({
+  title: 'تم إبطال سجل حضور',
+
+  message: [
+    p.employeeName
+      ? `الموظف: ${p.employeeName}`
+      : null,
+
+    p.branchName
+      ? `الفرع: ${p.branchName}`
+      : null,
+
+    p.attendanceDate
+      ? `التاريخ: ${p.attendanceDate}`
+      : null,
+
+    p.checkInTime
+      ? `الحضور: ${p.checkInTime}`
+      : null,
+
+    p.checkOutTime
+      ? `الانصراف: ${p.checkOutTime}`
+      : null,
+
+    p.reasonLabel
+      ? `السبب: ${p.reasonLabel}`
+      : null,
+
+    p.invalidationTime
+      ? `وقت الإبطال: ${p.invalidationTime}`
+      : null,
+
+    p.timezone
+      ? `المنطقة الزمنية: ${p.timezone}`
+      : null,
+  ]
+    .filter(Boolean)
+    .join('\n'),
+}),
+ATTENDANCE_NON_WORKING_DAY_ADMIN: (p) => ({
+  title: 'تم تسجيل حضور في يوم غير مُجدول للعمل',
+  message: [
+    `الموظف: ${p.employeeName}`,
+    p.reasonLabel ? `نوع اليوم: ${p.reasonLabel}` : null,
+    p.checkInTime ? `وقت تسجيل الحضور: ${p.checkInTime}` : null,
+    p.checkOutTime ? `وقت تسجيل الانصراف: ${p.checkOutTime}` : null,
+    p.timezone ? `المنطقة الزمنية: ${p.timezone}` : null,
+    '',
+    'تم تسجيل هذا الحضور خارج جدول العمل المعتاد للموظف، ويحتاج إلى مراجعة من المسؤول.',
+  ]
+    .filter(Boolean)
+    .join('\n'),
+}),
+
+// ATTENDANCE_AUTO_INVALIDATED: (p) => ({
+//   title: 'تم إلغاء صلاحية سجل الحضور',
+//   message: [
+//     p.attendanceDate
+//       ? `تم اعتبار سجل حضورك بتاريخ ${p.attendanceDate} غير صالح تلقائيًا.`
+//       : 'تم اعتبار سجل حضورك غير صالح تلقائيًا.',
+
+//     p.checkInTime
+//       ? `وقت تسجيل الحضور: ${p.checkInTime}`
+//       : null,
+
+//     p.expectedCheckout
+//       ? `موعد الانصراف المتوقع: ${p.expectedCheckout}`
+//       : null,
+
+//     '',
+//     'السبب: لم يتم تسجيل الانصراف قبل الموعد المحدد.',
+//   ]
+//     .filter(Boolean)
+//     .join('\n'),
+// }),
+
+// ATTENDANCE_AUTO_INVALIDATED_ADMIN: (p) => ({
+//   title: 'سجل حضور غير صالح',
+//   message: [
+//     `الموظف: ${p.employeeName}`,
+
+//     p.branchName
+//       ? `الفرع: ${p.branchName}`
+//       : null,
+
+//     p.attendanceDate
+//       ? `التاريخ: ${p.attendanceDate}`
+//       : null,
+
+//     p.checkInTime
+//       ? `وقت تسجيل الحضور: ${p.checkInTime}`
+//       : null,
+
+//     p.expectedCheckout
+//       ? `موعد الانصراف المتوقع: ${p.expectedCheckout}`
+//       : null,
+
+//     '',
+//     'تم اعتبار سجل الحضور غير صالح تلقائيًا لعدم تسجيل الانصراف قبل الموعد المحدد.',
+//   ]
+//     .filter(Boolean)
+//     .join('\n'),
+// }),
+
+
 };

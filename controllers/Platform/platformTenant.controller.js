@@ -912,6 +912,7 @@ exports.getTenant = async (req, res) => {
     subHistory,
     totalEmployees,
     totalAdmins,
+    adminUser,
 ] = await Promise.all([
       Tenant.findById(req.params.id).populate('currentSubscription').lean(),
 
@@ -928,6 +929,14 @@ exports.getTenant = async (req, res) => {
         tenantId: req.params.id,
         role: 'admin'
     }),
+  User.findOne({
+    tenantId: req.params.id,
+    role: 'admin',
+    'adminScope.type': 'GLOBAL',
+  })
+    .sort({ employmentStartDate: 1 }) // أول أدمن (اللي اتعمل وقت إنشاء الشركة)
+    .select('name email phone isActive currentEmploymentStatus employmentStartDate')
+    .lean(),
 
     ]);
 
@@ -946,6 +955,7 @@ branchCount: billing.usage.branches,
          totalEmployees,
    totalAdmins,
         subHistory,
+         adminUser, 
       },
     });
   } catch (err) {

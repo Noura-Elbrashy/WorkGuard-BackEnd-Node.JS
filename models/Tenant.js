@@ -66,7 +66,48 @@ currentSubscription: {
     //   default: 'trial',
     // },
 
+jobSchedulePreferences: {
+  dailyAttendanceSummary: {
+    hour: {
+      type: Number,
+      min: 0,
+      max: 23,
+      default: null,
+    },
+  },
 
+  autoPayroll: {
+    hour: {
+      type: Number,
+      min: 0,
+      max: 23,
+      default: null,
+    },
+  },
+
+  yearlyLeaveReset: {
+    hour: {
+      type: Number,
+      min: 0,
+      max: 23,
+      default: null,
+    },
+  },
+
+  closeOpenAttendances: {
+    gracePeriodMinutes: {
+      type: Number,
+      min: 0,
+      default: null,
+    },
+
+    warningMinutes: {
+      type: Number,
+      min: 0,
+      default: null,
+    },
+  },
+},
 
 
     

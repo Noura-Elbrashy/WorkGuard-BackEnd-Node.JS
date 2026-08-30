@@ -817,7 +817,7 @@ const Department             = require('../../models/Department');
 const User                   = require('../../models/User');
 const mongoose               = require('mongoose');
 const Log                    = require('../../models/Log');
-
+const { resolveTimezone }    = require('../../helpers/normalizeDay');
 const scopeGuard             = require('../../security/scopeGuard');
 const buildPolicyScopeFilter = require('../../security/policyScopeFilter');
 const canManagePolicy        = require('../../security/policyGuard');
@@ -830,7 +830,7 @@ const VALID_SCOPES = ['global', 'branch', 'department', 'role', 'user'];
 ========================================================= */
 exports.createPolicy = async (req, res) => {
   try {
-    const { name, scope, scopeId, rules } = req.body;
+    const { name, scope, scopeId,role, rules } = req.body;
 
     if (!name?.trim())
       return res.status(400).json({ message: 'name is required' });
@@ -838,6 +838,9 @@ exports.createPolicy = async (req, res) => {
       return res.status(400).json({ message: `scope must be one of: ${VALID_SCOPES.join(', ')}` });
     if (scope === 'role' && req.user.adminScope?.type !== 'GLOBAL')
       return res.status(403).json({ message: 'Only GLOBAL admin can create role policies' });
+if (scope === 'role' && !role)
+      return res.status(400).json({ message: 'role is required when scope is role' });
+
     if (scope !== 'global' && !scopeId)
       return res.status(400).json({ message: 'scopeId is required' });
 
@@ -856,13 +859,38 @@ exports.createPolicy = async (req, res) => {
       if (!allowed) return res.status(403).json({ message: 'Department outside your scope' });
     }
 
+
+
+    // ✅ حساب التايم زون الخاص بالسياسة وقت إنشائها — نفس منطق OvertimePolicy بالظبط
+    let tz = req.tenantTimezone;
+    let timezoneSource = 'tenant';
+
+    if (scope === 'branch' && scopeId) {
+      const branchDoc = await Branch.findById(scopeId).select('timezone').lean();
+      if (!branchDoc) return res.status(404).json({ message: 'Branch not found' });
+      tz = resolveTimezone(branchDoc, req.tenant);
+      timezoneSource = 'branch';
+    }
+
+    if (scope === 'user' && scopeId) {
+      const userDoc = await User.findById(scopeId).select('workTimezone').lean();
+      if (!userDoc) return res.status(404).json({ message: 'User not found' });
+      tz = userDoc.workTimezone || req.tenantTimezone;
+      timezoneSource = 'user';
+    }
+
     // ✅ tenantId في الـ duplicate check
-    const existing = await BonusPolicy.findOne({
+    const dupQuery = {
       tenantId: req.tenantId,
       scope,
-      scopeId:  scopeId || null,
       isActive: true,
-    });
+    };
+        if (scope === 'role') {
+      dupQuery.role = role;
+    } else {
+      dupQuery.scopeId = scopeId || null;
+    }
+    const existing = await BonusPolicy.findOne(dupQuery);
     if (existing)
       return res.status(409).json({ message: 'Active BonusPolicy already exists', existingId: existing._id });
 
@@ -887,7 +915,10 @@ exports.createPolicy = async (req, res) => {
 
 
       //scopeId : scope === 'global' ? null : new mongoose.Types.ObjectId(scopeId),
+      role: scope === 'role' ? role : null,
       rules,
+            timezoneSnapshot: { timezone: tz, source: timezoneSource, capturedAt: new Date() },
+
       createdBy: req.user._id,
     });
 
@@ -1103,7 +1134,25 @@ exports.updatePolicy = async (req, res) => {
     if (incoming === current)
       return res.status(200).json({ data: policy, message: 'No changes detected' });
 
+
+        // ✅ إعادة حساب التايم زون وقت كل تعديل (السياسة ممكن الفرع بتاعها يتغيّر تايم زونه)
+    let tz = req.tenantTimezone;
+    let timezoneSource = 'tenant';
+
+    if (policy.scope === 'branch' && policy.scopeId) {
+      const branchDoc = await Branch.findById(policy.scopeId).select('timezone').lean();
+      tz = resolveTimezone(branchDoc, req.tenant);
+      timezoneSource = 'branch';
+    }
+
+    if (policy.scope === 'user' && policy.scopeId) {
+      const userDoc = await User.findById(policy.scopeId).select('workTimezone').lean();
+      tz = userDoc?.workTimezone || req.tenantTimezone;
+      timezoneSource = 'user';
+    }
     Object.assign(policy, req.body);
+        policy.timezoneSnapshot = { timezone: tz, source: timezoneSource, capturedAt: new Date() };
+
     policy.version = (policy.version || 1) + 1;
     await policy.save();
     
@@ -1175,13 +1224,18 @@ exports.activatePolicy = async (req, res) => {
       return res.status(400).json({ message: 'Policy already active' });
 
     // ✅ tenantId في الـ conflict check
-    const conflict = await BonusPolicy.findOne({
+       const conflictQuery = {
       tenantId: req.tenantId,
       _id:      { $ne: policy._id },
       scope:    policy.scope,
-      scopeId:  policy.scopeId,
       isActive: true,
-    });
+    };
+    if (policy.scope === 'role') {
+      conflictQuery.role = policy.role;
+    } else {
+      conflictQuery.scopeId = policy.scopeId;
+    }
+    const conflict = await BonusPolicy.findOne(conflictQuery);
 
     if (conflict)
       return res.status(409).json({ message: `Active BonusPolicy already exists for ${policy.scope}`, conflictId: conflict._id });

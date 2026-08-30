@@ -3,6 +3,7 @@ const Notification = require('../../models/Notification');
 const User = require('../../models/User');
 const { renderNotification, DEFAULT_LOCALE } = require('./locales');
 const { emitToUser } = require('../../sockets/socketManager');
+const { sendPushToUser } = require('./webPush.service');
 
 /* ────────────────────────────────────────────────────────────────
    Helpers
@@ -142,6 +143,20 @@ async function send({
 
   for (const doc of created) {
     emitToUser(String(doc.userId), 'notification:new', formatForSocket(doc));
+
+  // Push مش بلوكينج أبدًا — لو فشل معندوش يوقف باقي الفلو
+  getUnreadCount({ tenantId: doc.tenantId, userId: doc.userId })
+    .then((count) =>
+      sendPushToUser({
+        tenantId: doc.tenantId,
+        userId: doc.userId,
+        title: doc.title,
+        body: doc.message,
+        url: doc.link || '/notifications',
+        badgeCount: count,
+      })
+    )
+    .catch((err) => console.error('sendPushToUser failed:', err));
   }
 
   return created;
@@ -223,6 +238,20 @@ async function sendBatch(items = []) {
  
   for (const doc of created) {
     emitToUser(String(doc.userId), 'notification:new', formatForSocket(doc));
+
+  getUnreadCount({ tenantId: doc.tenantId, userId: doc.userId })
+    .then((count) =>
+      sendPushToUser({
+        tenantId: doc.tenantId,
+        userId: doc.userId,
+        title: doc.title,
+        body: doc.message,
+        url: doc.link || '/notifications',
+        badgeCount: count,
+      })
+    )
+    .catch((err) => console.error('sendPushToUser failed:', err));
+    
   }
  
   return { created, failedCount };

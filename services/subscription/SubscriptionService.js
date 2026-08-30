@@ -499,6 +499,10 @@ await TenantBillingService.getRenewalCalculation(
    targetSlug,
   session,
 );
+
+const { startDate: renewalStartDate, wasCutOff, mode: renewalStartMode } = breakdown.renewal;
+
+
       const isPlanChange = !!oldSubscription && oldSubscription.planSlug !== plan.slug;
       let renewalType = 'renew';
       if (!oldSubscription) renewalType = 'trialConversion';
@@ -526,6 +530,7 @@ const newSubscription = await createSubscriptionFromPlan(
   tenantId,
   plan,
   {
+    startDate: renewalStartDate,
     paymentMethod: options.paymentMethod,
     paymentStatus: options.paymentStatus,
     paidAt: options.paidAt,
@@ -551,6 +556,21 @@ const newSubscription = await createSubscriptionFromPlan(
         { $set: { currentSubscription: newSubscription._id, subscriptionPlan: plan.slug } },
         { session }
       );
+
+      // ✅ STEP 3.5: لو كان الاشتراك اتقطع فعلاً وتم قفل الحسابات — رجّعيها تشتغل
+if (wasCutOff && oldSubscription) {
+  await User.updateMany(
+    { tenantId },
+    { $set: { isActive: true } },
+    { session }
+  );
+
+  await Tenant.updateOne(
+    { _id: tenantId },
+    { $set: { status: 'active' } },
+    { session }
+  );
+}
 
       // ✅ STEP 4: financial renewal record
       const [renewalRecord] = await SubscriptionRenewal.create(
@@ -578,6 +598,7 @@ const newSubscription = await createSubscriptionFromPlan(
 
             renewalType,
             isPlanChange,
+            renewalStartMode,
             previousPlanSlug: oldSubscription?.planSlug || null,
             previousPlanName: oldSubscription
               ? (await SubscriptionPlan.findById(oldSubscription.planId).session(session).lean())?.name || null

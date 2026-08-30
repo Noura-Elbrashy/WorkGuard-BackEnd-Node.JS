@@ -807,18 +807,38 @@ attStats.remoteWorkDays = normalisedDays.filter(d => d.decisionType === 'WORKING
 attStats.onsiteWorkDays = normalisedDays.filter(d => d.decisionType === 'WORKING_DAY' && d.workMode !== 'REMOTE').length;
   roundObject(attStats);
 
+
+    // ✅ لو فيه PayrollRun اتعمل للشهر ده، استخدمي الـ snapshot المحفوظ
+  // وقت الـ generate بدل البيانات الحية — عشان تقارير الشهور القديمة
+  // متتأثرش لو الموظف اتغيّر مرتبه/ساعاته/فروعه بعد كده.
+  // نفس المنطق اللي PayrollRunDetailsPage.jsx بيستخدمه في الفرونت.
+  const snap = payrollRunRaw?.employeeSnapshot || null;
+
+
   const userBasic = {
     id: String(user._id), name: user.name, email: user.email,
      phone: user.phone || null,
   address: user.address || null,
-   role: user.role,
-    salary: user.salary, workStartTime: user.workStartTime, workEndTime: user.workEndTime,
-        workTimezone:     user.workTimezone || null,  
+  role: snap?.role ?? user.role,
+    // salary: user.salary, workStartTime: user.workStartTime, workEndTime: user.workEndTime,
 
-    workingDaysNames: user.workingDaysNames || [], workingHoursPerDay: user.workingHoursPerDay || 8,
-    isNightShift: user.isNightShift || false,
-    branches:    (user.branches    || []).map(b => ({ id: b._id, name: b.name })),
-    departments: (user.departments || []).map(d => ({ id: d._id, name: d.name })),
+     salary: snap?.salary ?? user.salary,
+    workStartTime: snap?.workStartTime ?? user.workStartTime,
+    workEndTime: snap?.workEndTime ?? user.workEndTime,
+       workTimezone:     snap?.workTimezone || user.workTimezone || null,  
+
+    // workingDaysNames: user.workingDaysNames || [], workingHoursPerDay: user.workingHoursPerDay || 8,
+    // isNightShift: user.isNightShift || false,
+    // branches:    (user.branches    || []).map(b => ({ id: b._id, name: b.name })),
+    // departments: (user.departments || []).map(d => ({ id: d._id, name: d.name })),
+
+      workingDaysNames: snap?.workingDaysNames || user.workingDaysNames || [],
+    workingHoursPerDay: snap?.workingHoursPerDay ?? user.workingHoursPerDay ?? 8,
+    isNightShift: snap?.isNightShift ?? user.isNightShift ?? false,
+    branches:    (snap?.branches    || user.branches    || []).map(b => ({ id: b._id, name: b.name })),
+    departments: (snap?.departments || user.departments || []).map(d => ({ id: d._id, name: d.name })),
+    isSnapshotData: !!snap,   // ✅ يفيد الفرونت في عرض ملاحظة "بيانات كما كانت وقت التقرير"
+
     currentStatus: empStatus, 
     currentEmploymentStatus: user.currentEmploymentStatus,
     employmentEndedAt: user.employmentEndedAt || null,
@@ -826,7 +846,15 @@ employmentEndReason: user.employmentEndReason || null,
     employmentStartDate: user.employmentStartDate || null,
     originalEmploymentStartDate: user.originalEmploymentStartDate || null,
     employmentHistory: user.employmentHistory || [],
-    adminScope: user.adminScope ? { type: user.adminScope.type, branches: (user.adminScope.branches || []).map(b => ({ id: b._id, name: b.name })) } : null,
+        adminScope: (snap?.adminScope ?? user.adminScope)
+      ? {
+          type: (snap?.adminScope ?? user.adminScope).type,
+          branches: ((snap?.adminScope ?? user.adminScope).branches || []).map(b => ({ id: b._id, name: b.name })),
+        }
+      : null,
+    requiredWorkingDays: snap?.requiredWorkingDays ?? user.requiredWorkingDays ?? null,
+
+    // adminScope: user.adminScope ? { type: user.adminScope.type, branches: (user.adminScope.branches || []).map(b => ({ id: b._id, name: b.name })) } : null,
   };
  // ── Feedback summary ─────────────────────────────────────
   const allFeedback = normaliseFeedback(feedbackRaw);
@@ -888,8 +916,9 @@ bonusPolicies:
   ),
   
   allowedTransitMinutes:
-  user.allowedTransitMinutes ?? null,
-     timezone: tz,
+  snap?.allowedTransitMinutes ?? user.allowedTransitMinutes ?? null,
+  // user.allowedTransitMinutes ?? null,
+  //    timezone: tz,
   };
 }
 

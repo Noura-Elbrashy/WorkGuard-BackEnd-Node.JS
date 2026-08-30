@@ -254,7 +254,7 @@
 
 const mongoose    = require('mongoose');
 const BonusPolicy = require('../../models/BonusPolicy');
-
+const { getSafeTimezone } = require('../normalizeDay');
 
 const toObjectId = (val) => {
   if (!val) return null;
@@ -304,7 +304,9 @@ async function getEffectiveBonusPolicy({ tenantId, userId, role, departmentId, b
   const query = { isActive: true, $or: conditions };
   if (tenantId) query.tenantId = tenantId;
 
-  const policies = await BonusPolicy.find(query).select('name scope scopeId role rules isActive version')
+  const policies = await BonusPolicy.find(query)
+  .select('name scope scopeId role rules isActive version timezoneSnapshot')
+
     .lean();
 // const policies = await BonusPolicy.find(query)
 //   .select(`
@@ -350,8 +352,10 @@ if (scope === 'role') return String(p.role) === String(role);
       if (scope === 'global')     return true;
       return false;
     });
-    if (policy) { policy._resolvedScope = scope;
-      
+    if (policy) { 
+      policy._resolvedScope = scope;
+      policy._timezone = getSafeTimezone(policy.timezoneSnapshot?.timezone, 'UTC');
+     policy._timezoneSource = policy.timezoneSnapshot?.source || 'tenant';
 
       //  console.log('[getEffectiveBonusPolicy] Resolved:', {
       //   name: policy.name, scope: policy.scope, scopeId: policy.scopeId,

@@ -158,5 +158,231 @@ REMOTE_PERMISSION_REVOKED: (p) => {
     ].join('\n'),
   }),
 
+// Automated Jobs
 
+JOB_DAILY_ATTENDANCE_SUMMARY_COMPLETED: (p) => ({
+  title: 'Daily Attendance Summary Completed',
+  message: [
+    'The daily attendance summary has been completed successfully.',
+    '',
+    `Processing date: ${p.processingDate}`,
+    `Employees processed: ${p.processedUsers ?? 0}`,
+    `Timezone: ${p.timezone || 'UTC'}`,
+  ].join('\n'),
+}),
+
+JOB_AUTO_PAYROLL_COMPLETED: (p) => ({
+  title: 'Automatic Payroll Completed',
+  message: [
+    'Automatic payroll generation has been completed successfully.',
+    '',
+    `Payroll period: ${p.processingPeriod}`,
+    `Employees processed: ${p.processedUsers ?? 0}`,
+    `Generated: ${p.generated ?? 0}`,
+    `Skipped: ${p.skipped ?? 0}`,
+    `Timezone: ${p.timezone || 'UTC'}`,
+  ].join('\n'),
+}),
+
+JOB_YEARLY_LEAVE_RESET_COMPLETED: (p) => ({
+  title: 'Yearly Leave Reset Completed',
+  message: [
+    'The yearly leave reset has been completed successfully.',
+    '',
+    `Year: ${p.year}`,
+    `Employees processed: ${p.processedUsers ?? 0}`,
+    `Timezone: ${p.timezone || 'UTC'}`,
+  ].join('\n'),
+}),
+
+
+// Attendance
+
+ATTENDANCE_CHECKOUT_WARNING: (p) => ({
+  title: 'Check-out Required',
+  message: [
+    p.attendanceDate
+      ? `You have not checked out for ${p.attendanceDate}.`
+      : 'You have not checked out yet.',
+
+    p.checkInTime
+      ? `Check-in time: ${p.checkInTime}`
+      : null,
+
+    p.expectedCheckout
+      ? `Expected checkout: ${p.expectedCheckout}`
+      : null,
+
+    p.warningDeadline
+      ? `Please check out before ${p.warningDeadline}.`
+      : 'Please check out before the allowed deadline.',
+
+    '',
+    'If you do not check out before the deadline, your attendance record may be automatically invalidated.',
+  ]
+    .filter(Boolean)
+    .join('\n'),
+}),
+
+ATTENDANCE_CHECKOUT_REMINDER: (p) => ({
+  title: 'Check-out Reminder',
+  message: [
+    p.attendanceDate
+      ? `Your attendance record for ${p.attendanceDate} is still open.`
+      : 'Your attendance record is still open.',
+
+    p.checkInTime
+      ? `Check-in time: ${p.checkInTime}`
+      : null,
+
+    p.branchName
+      ? `Branch: ${p.branchName}`
+      : null,
+
+    '',
+    'Please record your check-out as soon as possible to avoid automatic attendance invalidation.',
+  ]
+    .filter(Boolean)
+    .join('\n'),
+}),
+
+
+ATTENDANCE_AUTO_INVALIDATED: (p) => ({
+  title: 'Attendance Record Invalidated',
+
+  message: [
+    p.attendanceDate
+      ? `Your attendance record for ${p.attendanceDate} was automatically invalidated.`
+      : 'Your attendance record was automatically invalidated.',
+
+    p.branchName
+      ? `Branch: ${p.branchName}`
+      : null,
+
+    p.checkInTime
+      ? `Check-in time: ${p.checkInTime}`
+      : null,
+
+    p.checkOutTime
+      ? `Check-out time: ${p.checkOutTime}`
+      : null,
+
+    p.reasonLabel
+      ? `Reason: ${p.reasonLabel}`
+      : null,
+
+    p.invalidationTime
+      ? `Invalidated at: ${p.invalidationTime}`
+      : null,
+
+    p.timezone
+      ? `Timezone: ${p.timezone}`
+      : null,
+  ]
+    .filter(Boolean)
+    .join('\n'),
+}),
+
+ATTENDANCE_AUTO_INVALIDATED_ADMIN: (p) => ({
+  title: 'Attendance Record Invalidated',
+
+  message: [
+    p.employeeName
+      ? `Employee: ${p.employeeName}`
+      : null,
+
+    p.branchName
+      ? `Branch: ${p.branchName}`
+      : null,
+
+    p.attendanceDate
+      ? `Date: ${p.attendanceDate}`
+      : null,
+
+    p.checkInTime
+      ? `Check-in: ${p.checkInTime}`
+      : null,
+
+    p.checkOutTime
+      ? `Check-out: ${p.checkOutTime}`
+      : null,
+
+    p.reasonLabel
+      ? `Reason: ${p.reasonLabel}`
+      : null,
+
+    p.invalidationTime
+      ? `Invalidated at: ${p.invalidationTime}`
+      : null,
+
+    p.timezone
+      ? `Timezone: ${p.timezone}`
+      : null,
+  ]
+    .filter(Boolean)
+    .join('\n'),
+}),
+
+ATTENDANCE_NON_WORKING_DAY_ADMIN: (p) => ({
+  title: 'Attendance Recorded on Non-Working Day',
+  message: [
+    `Employee: ${p.employeeName}`,
+    p.reasonLabel ? `Day type: ${p.reasonLabel}` : null,
+    p.checkInTime  ? `Check-in: ${p.checkInTime}`   : null,
+    p.checkOutTime ? `Check-out: ${p.checkOutTime}` : null,
+    p.timezone ? `Timezone: ${p.timezone}` : null,
+    '',
+    'This attendance was recorded outside the employee\'s regular schedule and needs admin review.',
+  ].filter(Boolean).join('\n'),
+}),
+
+// ATTENDANCE_AUTO_INVALIDATED: (p) => ({
+//   title: 'Attendance Record Invalidated',
+//   message: [
+//     p.attendanceDate
+//       ? `Your attendance record for ${p.attendanceDate} was automatically invalidated.`
+//       : 'Your attendance record was automatically invalidated.',
+
+//     p.checkInTime
+//       ? `Check-in time: ${p.checkInTime}`
+//       : null,
+
+//     p.expectedCheckout
+//       ? `Expected checkout: ${p.expectedCheckout}`
+//       : null,
+
+//     '',
+//     'Reason: No check-out was recorded before the allowed deadline.',
+//   ]
+//     .filter(Boolean)
+//     .join('\n'),
+// }),
+
+// ATTENDANCE_AUTO_INVALIDATED_ADMIN: (p) => ({
+//   title: 'Attendance Record Invalidated',
+//   message: [
+//     `Employee: ${p.employeeName}`,
+
+//     p.branchName
+//       ? `Branch: ${p.branchName}`
+//       : null,
+
+//     p.attendanceDate
+//       ? `Date: ${p.attendanceDate}`
+//       : null,
+
+//     p.checkInTime
+//       ? `Check-in time: ${p.checkInTime}`
+//       : null,
+
+//     p.expectedCheckout
+//       ? `Expected checkout: ${p.expectedCheckout}`
+//       : null,
+
+//     '',
+//     'The attendance record was automatically invalidated because no check-out was recorded before the allowed deadline.',
+//   ]
+//     .filter(Boolean)
+//     .join('\n'),
+// }),
 };

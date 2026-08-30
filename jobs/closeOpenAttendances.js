@@ -1077,7 +1077,7 @@
 
 /**
 
-
+// jobs/closeOpenAttendances.js
 "attendanceAutomationNote2": "يتم فحص سجلات الحضور المفتوحة بدون تسجيل انصراف تلقائيًا كل ساعة، وقد يتم إبطالها بعد انتهاء فترة السماح المحددة وفقًا لجدول العمل والمنطقة الزمنية الخاصة بالموظف.",
 
 "attendanceAutomationNote3": "قد يتلقى الموظفون تحذيرات تلقائية قبل إبطال سجل الحضور في حال عدم تسجيل الانصراف قبل انتهاء فترة السماح."
@@ -1091,6 +1091,9 @@
 const Attendance            = require('../models/Attendance');
 const Log                   = require('../models/Log');
 const { sendAlert }         = require('../config/nodemailer');
+const AttendanceNotificationService =
+  require('../services/notifications/attendanceNotification.service');
+
 const recalculateDayForUser = require('../helpers/recalculateDayForUser');
 const User                  = require('../models/User');
 const { normalizeDay, resolveTimezone, getDayBoundaries,getTimezoneOffsetMinutes } = require('../helpers/normalizeDay');
@@ -1098,7 +1101,16 @@ const Tenant                = require('../models/Tenant');
 const Branch                = require('../models/Branch');
 
 // ── Grace period بعد نهاية الشفت قبل الـ invalidation (default: 60 دقيقة) ──
-const GRACE_PERIOD_MINUTES = Number(process.env.CLOSE_ATTENDANCE_GRACE_MINUTES || 60);
+// const GRACE_PERIOD_MINUTES = Number(process.env.CLOSE_ATTENDANCE_GRACE_MINUTES || 60);
+
+
+const DEFAULT_GRACE_PERIOD_MINUTES = Number(
+  process.env.CLOSE_ATTENDANCE_GRACE_MINUTES || 300
+);
+
+const DEFAULT_WARN_BEFORE_MINUTES = Number(
+  process.env.CLOSE_ATTENDANCE_WARN_MINUTES || 60
+);
 
 /* ============================================================
    closeOpenAttendances Job
@@ -1157,23 +1169,86 @@ module.exports = async function closeOpenAttendances(job) {
 
     // ── 2. فلتر حسب timezone كل record ───────────────────────
     const openRecords = [];
-
+const tenantCache = new Map();
     for (const record of candidates) {
+      const tenantKey = String(record.tenantId || 'global');
+
+if (!tenantCache.has(tenantKey)) {
+  const tenant = record.tenantId
+    ? await Tenant.findById(record.tenantId)
+        .select('timezone jobSchedulePreferences')
+        .lean()
+    : null;
+
+  tenantCache.set(tenantKey, tenant);
+}
+
+const tenant = tenantCache.get(tenantKey);
+
       try {
         if (!record.user) continue;
 
-        // ✅ timezone: فرع أولوية أعلى ثم شركة
-        const [tenant, branchDoc] = await Promise.all([
-          record.tenantId ? Tenant.findById(record.tenantId).select('timezone').lean() : null,
-          record.branch?._id ? Branch.findById(record.branch._id).select('timezone').lean() : null,
-        ]);
-        // const tz = resolveTimezone(branchDoc, tenant);
+        /// ✅ timezone priority:
+// User Work Timezone → Branch → Tenant → UTC
+
+
+//         const [tenant, branchDoc] = await Promise.all([
+//           record.tenantId ? Tenant.findById(record.tenantId).select('timezone').lean() : null,
+//           record.branch?._id ? Branch.findById(record.branch._id).select('timezone').lean() : null,
+//         ]);
+       
+
+// const tenantTZ = resolveTimezone(branchDoc, tenant);
+//      const shiftTZ =
+//   record.user?.workTimezone ||
+//   tenantTZ;
+
+
+
+const branchDoc = record.branch || null;
 
 const tenantTZ = resolveTimezone(branchDoc, tenant);
-     const shiftTZ =
+
+const shiftTZ =
   record.user?.workTimezone ||
   tenantTZ;
 
+
+
+// ------------------------------------------------------
+// Close attendance settings
+// Tenant-specific settings override server defaults.
+// If the tenant has not configured a value,
+// fall back to the corresponding .env value.
+// ------------------------------------------------------
+
+const closeAttendanceSettings =
+  tenant?.jobSchedulePreferences?.closeOpenAttendances;
+
+  const rawGracePeriodMinutes =
+  closeAttendanceSettings?.gracePeriodMinutes;
+
+const rawWarnBeforeMinutes =
+  closeAttendanceSettings?.warningMinutes;
+
+const gracePeriodMinutes =
+  rawGracePeriodMinutes != null &&
+  Number.isFinite(Number(rawGracePeriodMinutes)) &&
+  Number(rawGracePeriodMinutes) >= 0
+    ? Number(rawGracePeriodMinutes)
+    : DEFAULT_GRACE_PERIOD_MINUTES;
+
+const warnBeforeMinutes =
+  rawWarnBeforeMinutes != null &&
+  Number.isFinite(Number(rawWarnBeforeMinutes)) &&
+  Number(rawWarnBeforeMinutes) >= 0 &&
+  Number(rawWarnBeforeMinutes) <= gracePeriodMinutes
+    ? Number(rawWarnBeforeMinutes)
+    : Math.min(
+        DEFAULT_WARN_BEFORE_MINUTES,
+        gracePeriodMinutes
+      );
+  
         const user          = record.user;
         const workEndTime   = user?.workEndTime   || '18:00';
         const workStartTime = user?.workStartTime || '09:00';
@@ -1186,10 +1261,10 @@ const tenantTZ = resolveTimezone(branchDoc, tenant);
         // مثال Cairo UTC+3: checkIn = 2026-04-05T06:00:00Z (= 9am Cairo)
         //   queryStart = 2026-04-04T21:00:00Z (= midnight Cairo)
         //   endHour=17 → expectedCheckout = queryStart + 17h = 2026-04-05T14:00:00Z (= 5pm Cairo ✅)
-        const checkIn = new Date(record.checkInTime);
+        // const checkIn = new Date(record.checkInTime);
 
 
-        const { queryStart } = getDayBoundaries(checkIn, shiftTZ);
+        // const { queryStart } = getDayBoundaries(checkIn, shiftTZ);
 
        
 
@@ -1218,15 +1293,105 @@ const expectedCheckout = new Date(
         // expectedCheckout + grace < now → invalidate
         // بيشمل: أمس، من أسبوع، نايت شيفت خلص
         // بيحمي: overtime (لو خرج checkOutTime موجود)، شفت لسه شغّالة
-        const expectedWithGrace = new Date(
-          expectedCheckout.getTime() + GRACE_PERIOD_MINUTES * 60 * 1000
+        // const expectedWithGrace = new Date(
+        //   expectedCheckout.getTime() + GRACE_PERIOD_MINUTES * 60 * 1000
+        // );
+
+const expectedWithGrace = new Date(
+  expectedCheckout.getTime() +
+  gracePeriodMinutes * 60 * 1000
+);
+
+
+const warnFrom = new Date(
+  expectedCheckout.getTime() +
+  (gracePeriodMinutes - warnBeforeMinutes) * 60 * 1000
+);
+
+const warnUntil = expectedWithGrace;
+
+
+
+
+        // ── Checkout Reminder window (بديل الـ setTimeout غير الموثوق) ──
+        const reminderAfterMinutes = Number(
+          process.env.CHECKOUT_REMINDER_AFTER_MINUTES || 30
         );
+
+        const reminderAt = new Date(
+          expectedCheckout.getTime() + reminderAfterMinutes * 60000
+        );
+
+        // نافذة الساعة اللي الـ job هيشتغل فيها بعد كده (نفس الـ hourly cron)
+        const reminderWindowEnd = new Date(reminderAt.getTime() + 60 * 60000);
+
+        if (now >= reminderAt && now < reminderWindowEnd && now < warnFrom) {
+          const alreadyReminded = await Log.exists({
+            tenantId: record.tenantId,
+            action:   'attendance_checkout_reminder',
+            'metadata.attendanceId': record._id.toString(),
+          });
+
+          if (!alreadyReminded) {
+            console.log(`[CloseAttendances] REMINDER for ${record._id}`);
+
+            const sinceCheckInMin = record.checkInTime
+              ? Math.floor((now - new Date(record.checkInTime)) / 60000)
+              : null;
+
+            await AttendanceNotificationService
+              .sendCheckoutReminderToEmployee({
+                employee: record.user,
+                tenantId: record.tenantId,
+                branch: record.branch,
+                attendanceId: record._id,
+
+                attendanceDate: record.checkInTime
+                  ? normalizeDay(record.checkInTime, shiftTZ).toISOString().slice(0, 10)
+                  : null,
+
+                checkInTime: record.checkInTime
+                  ? new Date(record.checkInTime).toLocaleTimeString('en-GB', {
+                      hour: '2-digit', minute: '2-digit', timeZone: shiftTZ,
+                    })
+                  : null,
+
+                sinceCheckInMin,
+                timezone: shiftTZ,
+              })
+              .catch((err) => {
+                console.warn(
+                  `[CloseAttendances] Reminder notification failed for ${record._id}:`,
+                  err?.message
+                );
+              });
+
+            await Log.create({
+              tenantId: record.tenantId,
+              userId:   String(record.user._id),
+              action:   'attendance_checkout_reminder',
+              status:   'info',
+              reason:   'Checkout reminder sent — employee still open',
+              metadata: {
+                attendanceId: record._id.toString(),
+                expectedCheckout: expectedCheckout.toISOString(),
+              },
+            }).catch(() => {});
+          } else {
+            console.log(`[CloseAttendances] REMINDER already sent for ${record._id} — skipping`);
+          }
+
+          continue;   // متكملش لباقي الفحوصات في نفس الدورة
+        }
+
 
 
         // ── Warning window: لو بين grace/2 و grace → ابعت warning ──
-const WARN_BEFORE_MINUTES = Number(process.env.CLOSE_ATTENDANCE_WARN_MINUTES || 60);
-const warnFrom = new Date(expectedCheckout.getTime() + (GRACE_PERIOD_MINUTES - WARN_BEFORE_MINUTES) * 60 * 1000);
-const warnUntil = expectedWithGrace;
+// const WARN_BEFORE_MINUTES = Number(process.env.CLOSE_ATTENDANCE_WARN_MINUTES || 60);
+// const warnFrom = new Date(expectedCheckout.getTime() + (GRACE_PERIOD_MINUTES - WARN_BEFORE_MINUTES) * 60 * 1000);
+// const warnUntil = expectedWithGrace;
+
+
 
 // لو في الـ warning window → ابعت تحذير بس ما تـ invalidateش
 // لو في الـ warning window → تحقق إن Warning مش اتبعت قبل كده
@@ -1252,6 +1417,56 @@ if (now >= warnFrom && now < warnUntil) {
         record.tenantId,
       ).catch(() => {});
     }
+
+
+
+    await AttendanceNotificationService
+  .sendCheckoutWarningToEmployee({
+    employee: record.user,
+    tenantId: record.tenantId,
+    branch: record.branch,
+    attendanceId: record._id,
+
+    attendanceDate: record.checkInTime
+      ? normalizeDay(
+          record.checkInTime,
+          record._resolvedTz ||
+            record.user?.workTimezone ||
+            'UTC'
+        ).toISOString().slice(0, 10)
+      : null,
+
+    checkInTime: record.checkInTime
+      ? new Date(record.checkInTime).toLocaleTimeString('en-GB', {
+          hour: '2-digit',
+          minute: '2-digit',
+          timeZone:
+            record._resolvedTz ||
+            record.user?.workTimezone ||
+            'UTC',
+        })
+      : null,
+
+    expectedCheckout: expectedCheckout
+      ? new Date(expectedCheckout).toLocaleTimeString('en-GB', {
+          hour: '2-digit',
+          minute: '2-digit',
+          timeZone:
+            record._resolvedTz ||
+            record.user?.workTimezone ||
+            'UTC',
+        })
+      : null,
+ warningDeadline: warnUntil.toISOString(),   
+  timezone: record._resolvedTz,
+    // invalidationTime: warnUntil.toISOString(),
+  })
+  .catch((err) => {
+    console.warn(
+      `[CloseAttendances] Employee warning notification failed for ${record._id}:`,
+      err?.message
+    );
+  });
 
     await Log.create({
       tenantId: record.tenantId,
@@ -1308,14 +1523,69 @@ if (now >= warnFrom && now < warnUntil) {
       record.invalidated        = true;
       record.invalidatedAt      = now;
       record.invalidatedBy      = 'system_job_closeOpenAttendances';
-      record.invalidationReason = 'auto_invalidated_no_checkout';
+      record.invalidatedReason  = 'auto_invalidated_no_checkout';
       record.autoInvalidated    = true;
       record.reviewRequired     = true;
       record.notes              = (record.notes || '') +
         `\n[System] Auto-invalidated at ${now.toISOString()} — no check-out recorded before end of day.`;
       record.durationMinutes    = record.durationMinutes || 0;
-      await record.save();
+      // await record.save();
 
+
+
+
+    // notification
+// await AttendanceNotificationService
+//   .sendAutoInvalidatedToEmployee({
+//     employee: record.user,
+//     tenantId: record.tenantId,
+//     branch: record.branch,
+//     attendanceId: record._id,
+
+//     attendanceDate: record.checkInTime
+//       ? normalizeDay(
+//           record.checkInTime,
+//           record._resolvedTz ||
+//             record.user?.workTimezone ||
+//             'UTC'
+//         ).toISOString().slice(0, 10)
+//       : null,
+
+//     checkInTime: record.checkInTime
+//       ? new Date(record.checkInTime).toLocaleTimeString('en-GB', {
+//           hour: '2-digit',
+//           minute: '2-digit',
+//           timeZone:
+//             record._resolvedTz ||
+//             record.user?.workTimezone ||
+//             'UTC',
+//         })
+//       : null,
+
+//     expectedCheckout: record._expectedCheckout
+//       ? new Date(record._expectedCheckout).toLocaleTimeString('en-GB', {
+//           hour: '2-digit',
+//           minute: '2-digit',
+//           timeZone:
+//             record._resolvedTz ||
+//             record.user?.workTimezone ||
+//             'UTC',
+//         })
+//       : null,
+
+//     invalidationTime: now.toISOString(),
+
+//     reason: 'AUTO_INVALIDATED_NO_CHECKOUT',
+//   })
+//   .catch((err) => {
+//     console.warn(
+//       `[CloseAttendances] Employee notification failed for ${record._id}:`,
+//       err?.message
+//     );
+//   });
+
+
+   
       const userIdStr = String(record.user._id || record.user);
       const tenantId  = record.tenantId;
       const mapKey    = `${userIdStr}:${String(tenantId || '')}`;
@@ -1343,6 +1613,37 @@ if (now >= warnFrom && now < warnUntil) {
       if (branchId) entry.branches.add(branchId);
     }
 
+
+
+
+    
+// bulk write واحد بدل N
+await Attendance.bulkWrite(
+  validRecords.map(r => ({
+    updateOne: {
+      filter: { _id: r._id },
+      update: {
+        $set: {
+          invalidated: r.invalidated,
+          invalidatedAt: r.invalidatedAt,
+          invalidatedBy: r.invalidatedBy,
+          invalidatedReason: r.invalidatedReason, 
+          autoInvalidated: r.autoInvalidated,
+          reviewRequired: r.reviewRequired,
+          notes: r.notes,
+          durationMinutes: r.durationMinutes,
+        },
+      },
+    },
+  }))
+);
+
+// إشعار الموظفين — نداء واحد بدل N
+await AttendanceNotificationService
+  .sendAutoInvalidatedToEmployeesBatch(validRecords)
+  .catch(err => console.warn('[CloseAttendances] Employee batch notify failed:', err.message));
+
+  
     // ── 4. Recalculate days ──────────────────────────────────────
     for (const { userIdStr, tenantId, days } of affectedUsersMap.values()) {
       for (const dayMs of days) {
@@ -1391,76 +1692,43 @@ if (now >= warnFrom && now < warnUntil) {
       },
     }).catch(() => {});
 
-    // ── 6. Notify admins per tenant ──────────────────────────────
-    try {
-      const tenantMap = new Map();
+    // // ── 6. Notify admins per tenant ──────────────────────────────
+    
 
-      for (const record of validRecords) {
-        const tenantId = String(record.tenantId || '');
-        const branchId = record.branch?._id ? String(record.branch._id) : null;
+ // ── 6. Notify admins about auto-invalidated attendances ───────
 
-        if (!tenantMap.has(tenantId)) {
-          tenantMap.set(tenantId, { tenantId: record.tenantId, branches: new Set(), records: [] });
-        }
+try {
+  const tenantRecordsMap = new Map();
 
-        const entry = tenantMap.get(tenantId);
-        if (branchId) entry.branches.add(branchId);
-        entry.records.push(record);
-      }
+  for (const record of validRecords) {
+    const tenantKey = String(record.tenantId || '');
 
-      for (const { tenantId, branches, records } of tenantMap.values()) {
-        const branchIds = [...branches];
-
-        const [globalAdmins, branchAdmins] = await Promise.all([
-          User.find({
-            tenantId,
-            role:              'admin',
-            'adminScope.type': 'GLOBAL',
-            isActive:          true,
-          }).select('email name tenantId').lean(),
-
-          User.find({
-            tenantId,
-            role:                  'admin',
-            'adminScope.type':     'BRANCH',
-            'adminScope.branches': { $in: branchIds },
-            isActive:              true,
-          }).select('email name tenantId adminScope').lean(),
-        ]);
-
-        const emailJobs = [];
-
-        // ✅ Global admins — يشوفوا كل حاجة
-        for (const admin of globalAdmins) {
-          if (!admin.email) continue;
-          emailJobs.push({ email: admin.email, tenantId: admin.tenantId, count: records.length, records });
-        }
-
-        // ✅ Branch admins — يشوفوا فروعهم بس
-        for (const admin of branchAdmins) {
-          if (!admin.email) continue;
-          const adminBranches   = new Set((admin.adminScope?.branches || []).map(String));
-          const relevantRecords = records.filter(r => r.branch?._id && adminBranches.has(String(r.branch._id)));
-          if (!relevantRecords.length) continue;
-          emailJobs.push({ email: admin.email, tenantId: admin.tenantId, count: relevantRecords.length, records: relevantRecords });
-        }
-
-        await Promise.allSettled(
-          emailJobs.map(({ email, tenantId: tid, count, records: recs }) =>
-            sendAlert(
-              email,
-              'Attendance Invalidation Report — Action Required',
-              buildEmailHtml({ count, records: recs }),
-              true,
-              tid,
-            )
-          )
-        );
-      }
-
-    } catch (mailErr) {
-      console.warn('[CloseAttendances] Failed to send admin emails:', mailErr?.message);
+    if (!tenantRecordsMap.has(tenantKey)) {
+      tenantRecordsMap.set(tenantKey, {
+        tenantId: record.tenantId,
+        records: [],
+      });
     }
+
+    tenantRecordsMap.get(tenantKey).records.push(record);
+  }
+
+  await Promise.allSettled(
+    [...tenantRecordsMap.values()].map(
+      ({ tenantId, records }) =>
+        AttendanceNotificationService
+          .sendAutoInvalidatedToAdminsBatch({
+            tenantId,
+            records,
+          })
+    )
+  );
+} catch (notificationErr) {
+  console.warn(
+    '[CloseAttendances] Admin notification failed:',
+    notificationErr?.message
+  );
+}
 
   } catch (error) {
     console.error('[CloseAttendances] Job failed:', error.message);

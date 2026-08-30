@@ -61,9 +61,83 @@ function isDayEligibleForHistoricalAttendanceImport(user, date) {
   return new Date(date).getTime() < new Date(user.employmentStartDate).getTime();
 }
 
+
+// ✅ يحدد هل الموظف كان داخل فترة توظيف خلال أي جزء من الشهر المطلوب.
+// مهم للـ Payroll:
+// - موظف Active طوال الشهر → يدخل.
+// - موظف اتفصل في نص الشهر → يدخل في هذا الشهر.
+// - موظف اتفصل قبل بداية الشهر → لا يدخل.
+// - موظف اتوظف في نص الشهر → يدخل في هذا الشهر.
+// - Rehire خلال الشهر → يدخل.
+// - لا نعتمد على currentEmploymentStatus أو isActive هنا.
+//   employmentHistory هو مصدر الحقيقة التاريخي.
+
+function isInsideEmploymentMonth(
+  user,
+  year,
+  month,
+  normalizeDay,
+  fallbackTZ
+) {
+  const periods = getEmploymentPeriods(user);
+
+  // بداية الشهر
+  const monthStart = normalizeDay(
+    new Date(Date.UTC(year, month - 1, 1)),
+    fallbackTZ
+  );
+
+  // بداية الشهر التالي — exclusive
+  const nextMonthStart = normalizeDay(
+    new Date(Date.UTC(year, month, 1)),
+    fallbackTZ
+  );
+
+  return periods.some((p) => {
+    if (!p.start) return false;
+
+    const startDay = normalizeDay(
+      p.start,
+      p.startTimezoneSnapshot || fallbackTZ
+    );
+
+    const endDay = p.end
+      ? normalizeDay(
+          p.end,
+          p.endTimezoneSnapshot || fallbackTZ
+        )
+      : null;
+
+    if (!startDay) return false;
+
+    /*
+     * يوجد overlap بين فترة التوظيف والشهر
+     * إذا:
+     *
+     * start < nextMonthStart
+     * AND
+     * end >= monthStart
+     *
+     * لو end = null → الفترة ما زالت مفتوحة.
+     */
+    const startsBeforeMonthEnds =
+      startDay.getTime() < nextMonthStart.getTime();
+
+    const endsAfterMonthStarts =
+      !endDay ||
+      endDay.getTime() >= monthStart.getTime();
+
+    return (
+      startsBeforeMonthEnds &&
+      endsAfterMonthStarts
+    );
+  });
+}
+
 module.exports = {
   getEmploymentPeriods,
   isInsideEmployment,
   isMonthEligibleForHistoricalImport,
   isDayEligibleForHistoricalAttendanceImport,
+  isInsideEmploymentMonth,
 };

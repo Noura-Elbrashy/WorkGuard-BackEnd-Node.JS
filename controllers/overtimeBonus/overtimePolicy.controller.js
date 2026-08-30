@@ -1889,7 +1889,7 @@ policy.timezoneSnapshot = {
 };
 
 
-    policy.version = (policy.version || 1) + 1;
+    // policy.version = (policy.version || 1) + 1;
     await policy.save();
 
     // console.log('POLICY UPDATED SUCCESS');

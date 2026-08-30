@@ -233,21 +233,21 @@ effectiveTo: {
   default: null,
 },
 
-//     timezoneSnapshot: {
-//   timezone: String,
-//   source: {
-//     type: String,
-//     enum: [
-//       'tenant',
-//       'branch',
-//       'user'
-//     ]
-//   },
-//   capturedAt: {
-//     type: Date,
-//     default: Date.now
-//   }
-// },
+    timezoneSnapshot: {
+  timezone: String,
+  source: {
+    type: String,
+    enum: [
+      'tenant',
+      'branch',
+      'user'
+    ]
+  },
+  capturedAt: {
+    type: Date,
+    default: Date.now
+  }
+},
     // -----------------------------------------------
     // 🗒️ Audit
     // -----------------------------------------------

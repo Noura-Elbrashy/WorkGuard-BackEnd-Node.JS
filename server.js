@@ -195,7 +195,7 @@ const platformTenant = require ('./routes/Platform/platformTenant.routes')
 const subscriptionPlan =require ('./routes/Platform/subscriptionPlan.routes')
 
 const subscriptionRenewalRoutes = require('./routes/Platform/subscriptionRenewal');
-
+const pushRoutes = require('./routes/push.routes');
 
 const { corsOriginValidator } = require("./config/cors");
 
@@ -333,6 +333,7 @@ app.use(
 app.use('/api', protect,checkTenantActive,tenantGuard,tenantContext);
 
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/push', pushRoutes); 
 
 app.use('/api/subscription-status', subscriptionStatusRoutes);
 app.use('/api/users', userRoutes);

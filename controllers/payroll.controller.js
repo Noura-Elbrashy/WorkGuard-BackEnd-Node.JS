@@ -1577,7 +1577,11 @@ monthEnd.setUTCDate(monthEnd.getUTCDate() + 1); // exclusive
           employmentHistory: {
             $elemMatch: {
               status:  { $ne: 'active' },
-              endDate: { $gte: monthStart, $lte: monthEnd },
+              endDate: {
+  $gte: monthStart,
+  $lt: monthEnd
+},
+              // endDate: { $gte: monthStart, $lte: monthEnd },
             },
           },
         },
@@ -1762,7 +1766,8 @@ const tenantTz = req.tenantTimezone;
 
     // ✅ snapshot للموظف وقت الجنريت — مش بيتغير لو بيانات الموظف اتغيرت
     const userSnap = await User.findById(userId)
-      .select('name email phone role salary workStartTime workEndTime workingDaysNames workingHoursPerDay requiredWorkingDays isNightShift employmentStartDate employmentHistory branches departments adminScope')
+      
+      .select('name email phone role salary workStartTime workEndTime workingDaysNames workingHoursPerDay requiredWorkingDays isNightShift workTimezone allowedTransitMinutes employmentStartDate employmentHistory branches departments adminScope')
       .populate('branches',    'name')
       .populate('departments', 'name')
       .lean();
@@ -1779,6 +1784,8 @@ const tenantTz = req.tenantTimezone;
       workingHoursPerDay: userSnap.workingHoursPerDay,
       requiredWorkingDays:userSnap.requiredWorkingDays,
       isNightShift:       userSnap.isNightShift,
+       workTimezone:        userSnap.workTimezone || null,
+      allowedTransitMinutes: userSnap.allowedTransitMinutes ?? null,
       employmentStartDate:userSnap.employmentStartDate,
       employmentHistory:  userSnap.employmentHistory,
       branches:           (userSnap.branches || []).map(b => ({ _id: b._id, name: b.name })),
@@ -1873,7 +1880,7 @@ exports.bulkGeneratePayroll = async    (req, res) => {
     const userQuery = await buildUserQuery(req, { branchId, departmentId, year: y, month: m });
 
     const [users, totalUsers] = await Promise.all([
-      User.find(userQuery).select('_id tenantId name email phone role salary workStartTime workEndTime workingDaysNames workingHoursPerDay requiredWorkingDays isNightShift employmentStartDate employmentHistory branches departments adminScope')
+      User.find(userQuery).select('_id tenantId name email phone role salary workStartTime workEndTime workingDaysNames workingHoursPerDay requiredWorkingDays isNightShift workTimezone allowedTransitMinutes employmentStartDate employmentHistory branches departments adminScope')
       .populate('branches', 'name')
        .populate('departments', 'name').skip(skip).limit(limitNum).lean(),
       User.countDocuments(userQuery),
@@ -2005,6 +2012,8 @@ const isSingleBranch = user.branches?.length === 1;
   workingHoursPerDay: user.workingHoursPerDay,
   requiredWorkingDays: user.requiredWorkingDays,
   isNightShift: user.isNightShift,
+  workTimezone: user.workTimezone || null,
+  allowedTransitMinutes: user.allowedTransitMinutes ?? null,
   employmentStartDate: user.employmentStartDate,
   employmentHistory: user.employmentHistory,
   branches: (user.branches || []).map(b => ({

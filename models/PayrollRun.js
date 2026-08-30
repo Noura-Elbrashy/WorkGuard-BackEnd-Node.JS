@@ -33,6 +33,8 @@ employeeSnapshot: {
   workingHoursPerDay:  Number,
   requiredWorkingDays: Number,
   isNightShift:        Boolean,
+  allowedTransitMinutes: Number,
+  workTimezone: String,
   employmentStartDate: Date,
   employmentHistory:   [mongoose.Schema.Types.Mixed],
   branches:    [{ _id: mongoose.Schema.Types.ObjectId, name: String }],

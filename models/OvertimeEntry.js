@@ -207,11 +207,7 @@ OvertimeEntrySchema.index({
   status: 1,
   date: -1
 });
-OvertimeEntrySchema.index({
-  tenantId: 1,
-  status: 1,
-  date: -1
-});
+
 OvertimeEntrySchema.index({tenantId: 1, date:-1 })
 // للـ payroll: جيب الـ approved فقط
 OvertimeEntrySchema.index({ tenantId: 1,user: 1, date: 1, status: 1 });

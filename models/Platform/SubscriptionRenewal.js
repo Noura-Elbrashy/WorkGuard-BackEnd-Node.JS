@@ -55,6 +55,15 @@ const SubscriptionRenewalSchema = new mongoose.Schema(
       required: true,
     },
 
+
+// ✅ جديد — للتقارير/الدعم الفني: هل بدأنا من تاريخ إعادة تفعيل، ولا حافظنا على الأيام المتبقية؟
+renewalStartMode: {
+  type: String,
+  enum: ['initial', 'carryOver', 'reactivation'],
+  default: null,
+},
+
+
     isPlanChange: { type: Boolean, default: false },
     previousPlanSlug: { type: String, default: null },
     previousPlanName: { type: String, default: null }, // ✅ للتقارير بدون Join إضافي

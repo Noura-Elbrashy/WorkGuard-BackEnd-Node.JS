@@ -6715,7 +6715,7 @@
    ✅ المنطق الأصلي محفوظ 100%
    ============================================================ */
 
-const { scheduleCheckoutReminder } = require('../jobs/cronJobs');
+// const { scheduleCheckoutReminder } = require('../jobs/cronJobs');
 const RemotePermission =require('../models/RemotePermission')
 const recalculateDayForUser           = require('../helpers/recalculateDayForUser');
 const DailyAttendanceSummary          = require('../models/DailyAttendanceSummary');
@@ -6738,6 +6738,8 @@ const { buildDateRange } = require('../helpers/buildDateRange');
 const webAuthnService = require('../services/webAuthn.service');
 
 const DeviceNotificationService = require('../services/notifications/locales/deviceNotification.service');
+
+const AttendanceNotificationService =require('../services/notifications/attendanceNotification.service');
 
 const cache                           = require('../services/cacheService');
 const cacheKeys                       = require('../services/cacheKeys');
@@ -6966,6 +6968,8 @@ exports.checkIn = async (req, res) => {
   const userId  = req.user?._id;
 
   let createdAttendance          = null;
+  let invalidatedPreviousAttendance = null;
+
   let notifyUser_missingCheckout = false;
 
   try {
@@ -7150,8 +7154,12 @@ if (!force) {
   openAttendance.invalidated = true;
   openAttendance.invalidatedAt = now;
   openAttendance.invalidatedBy = 'system';
-
+  openAttendance.invalidatedReason =
+  'OPEN_ATTENDANCE_REPLACED';
   await openAttendance.save({ session });
+
+  invalidatedPreviousAttendance = openAttendance;
+
 
   notifyUser_missingCheckout = true;
 }
@@ -7229,12 +7237,51 @@ const isFirstCheckIn = !lastCompletedAttendance;
       ).catch(() => {});
     }
 
+
+    // ─────────────────────────────
+// Previous attendance invalidation notification
+// ─────────────────────────────
+if (invalidatedPreviousAttendance) {
+   AttendanceNotificationService.sendAttendanceInvalidated({
+      tenantId: req.tenantId,
+      employee: user,
+      branch: invalidatedPreviousAttendance.branch,
+      attendanceId: invalidatedPreviousAttendance._id,
+      record: invalidatedPreviousAttendance,
+
+      attendanceDate: _localDateStr(
+        invalidatedPreviousAttendance.checkInTime,
+        shiftTZ
+      ),
+
+      checkInTime:
+        invalidatedPreviousAttendance.checkInTime,
+
+      invalidationTime: now,
+
+      reason: 'OPEN_ATTENDANCE_REPLACED',
+
+      timezone: shiftTZ,
+    })
+    .catch(err => {
+      console.warn(
+        '[CheckIn] Failed to send previous attendance invalidation notification:',
+        err.message
+      );
+    });
+}
+
     // ─────────────────────────────
     // Post-processing
     // ─────────────────────────────
+    // if (createdAttendance) {
+    //   await recalculateDayForUser(userId, req.tenantId, createdAttendance.checkInTime, null);
+    //   await scheduleCheckoutReminder(createdAttendance._id, userId);
+    //   await _invalidateUserCache(userId, _localDateStr(createdAttendance.checkInTime, tz), req.tenantId);
+    // }
+
     if (createdAttendance) {
       await recalculateDayForUser(userId, req.tenantId, createdAttendance.checkInTime, null);
-      await scheduleCheckoutReminder(createdAttendance._id, userId);
       await _invalidateUserCache(userId, _localDateStr(createdAttendance.checkInTime, tz), req.tenantId);
     }
 

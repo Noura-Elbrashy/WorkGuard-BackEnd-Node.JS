@@ -3,6 +3,7 @@ const Tenant = require('../../models/Tenant');
 const SubscriptionChargeService = require('./SubscriptionChargeService');
 const {
   computeRenewalBreakdown,
+  resolveRenewalStart,   
 } = require('./BillingCalculator');
 const UsageService = require('./UsageService');
 const SubscriptionPlan = require('../../models/Platform/SubscriptionPlan');
@@ -66,29 +67,12 @@ static async getRenewalCalculation(
     session = null,
 ) {
 
-    const [
-        usage,
-        pending,
-        plan,
-    ] = await Promise.all([
-
-        UsageService.getUsageSnapshot(
-            tenantId,
-        ),
-
-        this.getPendingSummary(
-            tenantId,
-            session,
-        ),
-
-        SubscriptionPlan.findOne({
-            slug: planSlug,
-            isActive: true,
-        })
-            .session(session)
-            .lean(),
-
-    ]);
+     const [usage, pending, plan, oldSubscription] = await Promise.all([
+    UsageService.getUsageSnapshot(tenantId),
+    this.getPendingSummary(tenantId, session),
+    SubscriptionPlan.findOne({ slug: planSlug, isActive: true }).session(session).lean(),
+    getCurrentSubscription(tenantId, session),   
+  ]);
 
     if (!plan) {
         throw new Error(
@@ -120,6 +104,14 @@ static async getRenewalCalculation(
     breakdown.totalAmount +=
         pending.total;
 
+
+          // ✅ جديد — تاريخ بداية/نهاية الاشتراك الجديد بمنطق الـ carry-over
+  const { startDate, wasCutOff, mode } = resolveRenewalStart(oldSubscription);
+  const endDate = new Date(startDate.getTime() + plan.durationDays * 86_400_000);
+
+breakdown.renewal = { startDate, endDate, wasCutOff, mode };
+
+
         breakdown.summary = {
 
     planPrice:
@@ -147,7 +139,8 @@ static async getRenewalCalculation(
         pending,
 
         breakdown,
-
+        
+        oldSubscription,
     };
 
 }

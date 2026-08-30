@@ -1202,6 +1202,13 @@ const tz = reportContext.timezone;
       continue;
     }
 
+        // ✅ لو فيه PayrollRun اتعمل للشهر ده، استخدمي الـ snapshot المحفوظ
+    // وقت الـ generate بدل بيانات الموظف الحية — عشان تقارير الشهور
+    // القديمة (فردية أو جماعية) متتأثرش لو الموظف اتغيّر فرعه/مرتبه/
+    // ساعاته بعد كده. نفس المنطق المطبّق في buildUserReportData.js.
+    const snap = runRaw?.employeeSnapshot || null;
+
+
     /* Build attendance stats from daily records */
     // const attStats = emptyAttendanceStats();
     // for (const d of days) accumulateDayIntoStats(attStats, d);
@@ -1215,18 +1222,23 @@ const tz = reportContext.timezone;
 
 // const normalisedDays =
 //   normaliseDays(days, tz);
-const attendanceTz =
-  user.workTimezone || tz;
+// const attendanceTz =
+//   user.workTimezone || tz;
 
-const normalisedDays =
-  normaliseDays(days, attendanceTz);
+// const normalisedDays =
+//   normaliseDays(days, attendanceTz);
 
 
-const attStats = emptyAttendanceStats();
+// const attStats = emptyAttendanceStats();
 
-for (const d of normalisedDays)
-  accumulateDayIntoStats(attStats, d);
+// for (const d of normalisedDays)
+//   accumulateDayIntoStats(attStats, d);
+   
+    const attendanceTz = snap?.workTimezone || user.workTimezone || tz;
+    const normalisedDays = normaliseDays(days, attendanceTz);
 
+    const attStats = emptyAttendanceStats();
+    for (const d of normalisedDays) accumulateDayIntoStats(attStats, d);
 attStats.remoteWorkDays =
   normalisedDays.filter(
     d =>
@@ -1245,7 +1257,8 @@ attStats.onsiteWorkDays =
     const payroll       = normaliseStoredPayroll(runRaw);
     const payrollStatus = payrollStatusMap.get(uid) || 'not_generated';
 
-    const branchList = (user.branches || []).map(b => ({
+    // const branchList = (user.branches || []).map(b => ({
+      const branchList = (snap?.branches || user.branches || []).map(b => ({
       id:       String(b._id),
       name:     b.name,
       timezone: b.timezone || null,
@@ -1253,11 +1266,13 @@ attStats.onsiteWorkDays =
 
     employees.push({
       userId:           uid,
-      name:             user.name,
+       name:             snap?.name || user.name,
       email:            user.email,
       
       branches:         branchList,
-      departments:      (user.departments || []).map(d => ({ id: String(d._id), name: d.name })),
+      // departments:      (user.departments || []).map(d => ({ id: String(d._id), name: d.name })),
+      departments:      (snap?.departments || user.departments || []).map(d => ({ id: String(d._id), name: d.name })),
+
       branchCount:      branchList.length,
 
       // ✅ display helpers
@@ -1267,9 +1282,15 @@ fullBranchNames:
 primaryBranch:
   branchList[0]?.name || null,
 
-workTimezone:
-  user.workTimezone || tz,
-  
+// workTimezone:
+//   user.workTimezone || tz,
+   workTimezone:     snap?.workTimezone || user.workTimezone || tz,
+      workStartTime:    snap?.workStartTime || user.workStartTime || null,
+      workEndTime:      snap?.workEndTime   || user.workEndTime   || null,
+      workingDaysNames: snap?.workingDaysNames || user.workingDaysNames || [],
+      isNightShift:     snap?.isNightShift ?? user.isNightShift ?? false,
+      isSnapshotData:   !!snap,   // ✅ للفرونت — يعرض ملاحظة "بيانات مجمّدة"
+ 
       isMultiBranch:    branchList.length > 1,
       employmentStatus: user.currentEmploymentStatus,
       employmentStatusLabel: formatEmploymentStatus(user.currentEmploymentStatus),

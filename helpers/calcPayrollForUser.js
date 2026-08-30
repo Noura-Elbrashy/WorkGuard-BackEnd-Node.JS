@@ -1509,12 +1509,13 @@ const effectiveDeptId = isMultiDepartmentUser
 
 
 // const tenant = await Tenant.findById(tenantId).select('timezone').lean();
-// const tenantTZ = resolveTimezone(null, tenant);
 
 
 // const tz = user.workTimezone || tenantTZ;
 
 const tenant = await Tenant.findById(tenantId).select('timezone').lean();
+
+ const tenantTZ = resolveTimezone(null, tenant);
 
 // ✅ لو الموظف في فرع واحد بس، نجيب توقيته ونراعيه — نفس منطق resolveTimezone الموحّد
 const isSingleBranchUser = Array.isArray(user.branches) && user.branches.length === 1;
@@ -1940,6 +1941,17 @@ historicalOvertimeAmount += Number(summary.historicalImport.overtimeAmount || 0)
     // ✅ TZ السياسة من الـ snapshot نفسه (اتحفظ في attendancePolicySnapshot)
     // let policyTZ = snap.timezone || tz;
 let policyTZ = snap.timezone || 'UTC';
+
+
+      // ✅ اسم الفرع بيتحسب مرة واحدة هنا وقت الـ calc نفسه، ويتحفظ
+      // ثابت جوه policyTimeline — عشان تقارير الشهور القديمة تفضل
+      // عارضة اسم الفرع زي ما كان وقتها، حتى لو الفرع اتغيّر اسمه بعد كده
+      let branchNameSnapshot = null;
+      if (snap?.scope === 'branch' && snap?.scopeId) {
+        const branchDoc = await Branch.findById(snap.scopeId).select('name').lean();
+        branchNameSnapshot = branchDoc?.name || null;
+      }
+
 // if (snap?.scope === 'branch' && summary?.branch) {
 //   const branchDoc = await Branch.findById(summary.branch).select('timezone').lean();
 //  policyTZ = resolveTimezone(branchDoc, { timezone: tz });
@@ -1985,7 +1997,8 @@ let policyTZ = snap.timezone || 'UTC';
            version: snap.version,
            effectiveFrom: snap.effectiveFrom || currentDate,
          effectiveTo: snap.effectiveTo || null,
-            scope: snap.scope, scopeId: snap.scopeId, role: snap.role, from: currentDate, to: currentDate, grace: snap.grace, rates: snap.rates, absence: snap.absence,
+            scope: snap.scope, scopeId: snap.scopeId, role: snap.role,
+            branchName: branchNameSnapshot, from: currentDate, to: currentDate, grace: snap.grace, rates: snap.rates, absence: snap.absence,
           gap: {
     minutes: snap.grace?.gapMinutes || 0,
     rate: snap.rates?.gapPerMinute || 0
@@ -2315,7 +2328,14 @@ if (entry.policySnapshot) {
   isMultiDepartmentUser,  
   });
 
-  
+    // ✅ اسم الفرع بيتحسب مرة واحدة هنا (لو السياسة scope='branch')، ويتحفظ
+  // ثابت جوه كل bonusSnapshot — نفس مبدأ سياسة الحضور بالظبط
+  let bonusBranchName = null;
+  if (bonusPolicy?.scope === 'branch' && bonusPolicy?.scopeId) {
+    const bonusBranchDoc = await Branch.findById(bonusPolicy.scopeId).select('name').lean();
+    bonusBranchName = bonusBranchDoc?.name || null;
+  }
+
   let bonusPolicySnapshot = null;
   if (bonusPolicy) {
     bonusPolicySnapshot = { policyId: bonusPolicy._id, name: bonusPolicy.name, version: bonusPolicy.version, scope: bonusPolicy.scope, scopeId: bonusPolicy.scopeId, resolvedScope: bonusPolicy._resolvedScope, capturedAt: normalizeDay(new Date(), tz) };
@@ -2357,7 +2377,7 @@ if (qualifies) {
     scopeId: bonusPolicy.scopeId || null,
 
     role: bonusPolicy.role || null,
-
+    branchName: bonusBranchName,
     effectiveFrom:
       bonusPolicy.effectiveFrom || null,
 
@@ -2483,7 +2503,7 @@ if (qualifies) {
   scopeId: bonusPolicy.scopeId || null,
 
   role: bonusPolicy.role || null,
-
+  branchName: bonusBranchName,
   effectiveFrom:
     bonusPolicy.effectiveFrom || null,
 

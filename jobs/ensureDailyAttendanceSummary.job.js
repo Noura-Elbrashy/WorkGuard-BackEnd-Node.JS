@@ -1,335 +1,153 @@
-// const User = require('../models/User');
-// const Log = require('../models/Log');
-// const getHolidaysMap = require('../helpers/getHolidaysMap');
-// const recalculateDayForUser = require('../helpers/recalculateDayForUser');
-
-// module.exports = async function ensureDailyAttendanceSummary(job) {
-//   try {
-//     // 1️⃣ احسب يوم أمس
-//     const targetDate = new Date();
-//     targetDate.setDate(targetDate.getDate() - 1);
-//     targetDate.setHours(0, 0, 0, 0);
-
-//     const isoDate = targetDate.toISOString().split('T')[0];
-//     console.log(`[EnsureSummary] Running for ${isoDate}`);
-
-//     // 2️⃣ هات كل الموظفين الفعالين
-//     const users = await User.find({ isActive: true })
-//       .select('_id branch workingDaysNames')
-//       .lean();
-
-//     if (!users.length) return;
-
-//     // 3️⃣ حضّر الهوليداي لكل فرع
-//     const holidaysByBranch = new Map();
-
-//     for (const user of users) {
-//       const branchId = user.branch || 'global';
-
-//       if (!holidaysByBranch.has(branchId)) {
-//         const holidays = await getHolidaysMap({
-//           startDate: targetDate,
-//           endDate: targetDate,
-//           branchId: user.branch
-//         });
-//         holidaysByBranch.set(branchId, holidays);
-//       }
-//     }
-
-//     let recalculated = 0;
-
-//     // 4️⃣ لف على الموظفين
-//     for (const user of users) {
-//       const weekday = targetDate.toLocaleString('en-US', { weekday: 'long' });
-
-//       // مش يوم شغل
-//       if (
-//         Array.isArray(user.workingDaysNames) &&
-//         !user.workingDaysNames.includes(weekday)
-//       ) {
-//         continue;
-//       }
-
-//       const holidays = holidaysByBranch.get(user.branch || 'global');
-//       if (holidays && holidays.has(isoDate)) {
-//         continue;
-//       }
-
-//       // 5️⃣ احسب اليوم (Absent لو مفيش حاجة)
-//       await recalculateDayForUser(user._id, targetDate);
-//       recalculated++;
-//     }
-
-//     // 6️⃣ لوج
-//     await Log.create({
-//       action: 'ensure_daily_attendance_summary',
-//       status: 'success',
-//       reason: 'Ensured daily summary for previous day',
-//       metadata: {
-//         date: isoDate,
-//         recalculatedUsers: recalculated
-//       }
-//     });
-
-//     console.log(`[EnsureSummary] Done for ${isoDate}, users=${recalculated}`);
-//   } catch (err) {
-//     console.error('[EnsureSummary] Failed:', err.message);
-//     await Log.create({
-//       action: 'ensure_daily_attendance_summary',
-//       status: 'error',
-//       reason: err.message,
-//       metadata: { stack: err.stack }
-//     });
-//     throw err;
-//   }
-// };
-
-
-//-------------------------------------------------------------------------------------------------
 
 
 
 
 
+// /*
+// آخر كل يوم:
+
+// تتأكد إن attendance summary اتحسب
+// حتى لو مفيش checkout
+// أو jobs فاتت
+// أو attendance اتعدلت
+
+// "attendanceAutomationNote1": "يتم إعادة احتساب ملخصات الحضور تلقائيًا يوميًا الساعة 12:05 صباحًا بتوقيت UTC بناءً على المنطقة الزمنية الخاصة بكل موظف وجدول العمل والعطلات وسجلات الحضور.",
 
 
 
+// //en
 
+// "attendanceAutomationNote1": "Attendance summaries are automatically recalculated daily at 12:05 AM UTC based on each employee's timezone, work schedule, holidays, and attendance activity.",
 
+// */
 
-
-
-// jobs/ensureDailyAttendanceSummary.job.js
-// ✅ tenantId بنجيبه من كل user — الـ job بيشتغل على كل الشركات
-
-// const User                  = require('../models/User');
-// const Log                   = require('../models/Log');
-// const getHolidaysMap        = require('../helpers/getHolidaysMap');
-// const recalculateDayForUser = require('../helpers/recalculateDayForUser');
-
-// module.exports = async function ensureDailyAttendanceSummary(job) {
-//   try {
-//     const targetDate = new Date();
-//     targetDate.setDate(targetDate.getDate() - 1);
-//     targetDate.setHours(0, 0, 0, 0);
-
-//     const isoDate = targetDate.toISOString().split('T')[0];
-//     console.log(`[EnsureSummary] Running for ${isoDate}`);
-
-//     // ✅ بنجيب tenantId مع كل user
-//     const users = await User.find({ isActive: true })
-//       .select('_id branch workingDaysNames tenantId')
-//       .lean();
-
-//     if (!users.length) return;
-
-//     // holidays cache per branch+tenant
-//     // key: `${branchId}:${tenantId}`
-//     const holidaysByBranch = new Map();
-
-//     for (const user of users) {
-//       const branchId = user.branch || 'global';
-//       const tenantId = user.tenantId;
-//       const cacheKey = `${branchId}:${String(tenantId || '')}`;
-
-//       if (!holidaysByBranch.has(cacheKey)) {
-//         // ✅ tenantId ممرر لـ getHolidaysMap
-//         const holidays = await getHolidaysMap({
-//           startDate: targetDate,
-//           endDate:   targetDate,
-//           branchId:  user.branch,
-//           tenantId,
-//         });
-//         holidaysByBranch.set(cacheKey, holidays);
-//       }
-//     }
-
-//     let recalculated = 0;
-
-//     for (const user of users) {
-//       const weekday  = targetDate.toLocaleString('en-US', { weekday: 'long' });
-//       const tenantId = user.tenantId;
-//       const cacheKey = `${user.branch || 'global'}:${String(tenantId || '')}`;
-
-//       if (Array.isArray(user.workingDaysNames) && !user.workingDaysNames.includes(weekday))
-//         continue;
-
-//       const holidays = holidaysByBranch.get(cacheKey);
-//       if (holidays?.has(isoDate)) continue;
-
-//       // ✅ tenantId ممرر لـ recalculateDayForUser
-//       await recalculateDayForUser(user._id, tenantId, targetDate);
-//       recalculated++;
-//     }
-
-//     // global system log — بدون tenantId
-//     await Log.create({
-//       action:   'ensure_daily_attendance_summary',
-//       status:   'success',
-//       reason:   'Ensured daily summary for previous day',
-//       metadata: { date: isoDate, recalculatedUsers: recalculated },
-//     });
-
-//     console.log(`[EnsureSummary] Done for ${isoDate}, users=${recalculated}`);
-
-//   } catch (err) {
-//     console.error('[EnsureSummary] Failed:', err.message);
-//     await Log.create({
-//       action:   'ensure_daily_attendance_summary',
-//       status:   'error',
-//       reason:   err.message,
-//       metadata: { stack: err.stack },
-//     });
-//     throw err;
-//   }
-// };
-
-// jobs/ensureDailyAttendanceSummary.job.js
-// ✅ tenantId بنجيبه من كل user — الـ job بيشتغل على كل الشركات
-// ✅ الـ log بيتعمل per-tenant مش global
-
-// const user                  = require('../models/User');
-// const Log                   = require('../models/Log');
+// // jobs/ensureDailyAttendanceSummary.job.js
+// const User   = require('../models/User');
+// const Log    = require('../models/Log');
 // const Tenant = require('../models/Tenant');
 // const Branch = require('../models/Branch');
 
 // const getHolidaysMap        = require('../helpers/getHolidaysMap');
 // const recalculateDayForUser = require('../helpers/recalculateDayForUser');
-// const { normalizeDay,resolveTimezone  } = require('../helpers/normalizeDay');
+// const { normalizeDay, resolveTimezone } = require('../helpers/normalizeDay');
+// const { workforceFilter } = require('../helpers/workforce');
 // module.exports = async function ensureDailyAttendanceSummary(job) {
-//   // ✅ برا الـ try عشان تكون متاحة في الـ catch
 //   let users = [];
 
 //   try {
-//     // const targetDate = new Date();
-//     // targetDate.setDate(targetDate.getDate() - 1);
-//     // targetDate.setHours(0, 0, 0, 0);
+//     console.log('[EnsureSummary] Job started');
 
-//     // const isoDate = targetDate.toISOString().split('T')[0];
+//    users = await User.find({ isActive: true, ...workforceFilter() })
+//   .select('_id branches workingDaysNames tenantId')
+//   .lean();
 
-//     // const targetDate = normalizeDay(new Date(), 'UTC');
+//     if (!users.length) {
+//       console.log('[EnsureSummary] No active users found');
+//       return;
+//     }
 
-
-
-// //     const tenant = await Tenant.findById(User.tenantId).select('timezone').lean();
-
-// // const tz = tenant?.timezone || 'UTC';
-
-// // const targetDate = normalizeDay(new Date(), tz);
-// targetDate.setUTCDate(targetDate.getUTCDate() - 1);
-
-
-// const isoDate = targetDate.toISOString().slice(0, 10);
-
-//     console.log(`[EnsureSummary] Running for ${isoDate}`);
-
-
-//     // ✅ بنجيب tenantId مع كل user
-//     users = await user.find({ isActive: true })
-    
-//       .select('_id branch workingDaysNames tenantId')
-//       .lean();
-
-//     if (!users.length) return;
-
-//     // holidays cache per branch+tenant
-//     // key: `${branchId}:${tenantId}`
-//     const holidaysByBranch = new Map();
+//     const holidaysCache = new Map();
+//     const recalculatedPerTenant = new Map();
 
 //     for (const user of users) {
-
-//        const [tenant, branch] = await Promise.all([
-//     user.tenantId ? Tenant.findById(user.tenantId).select('timezone').lean() : null,
-//     user.branches?.[0] ? Branch.findById(user.branches[0]).select('timezone').lean() : null,
-//   ]);
-
-//   const tz = resolveTimezone(branch, tenant);
-
-//   const targetDate = normalizeDay(new Date(), tz);
-//   targetDate.setUTCDate(targetDate.getUTCDate() - 1);
-
-//   const isoDate = targetDate.toISOString().slice(0, 10);
-
-
-//       const branchId = user.branch || user.branches?.[0]|| 'global';
 //       const tenantId = user.tenantId;
-//       const cacheKey = `${branchId}:${String(tenantId || '')}`;
 
-//       if (!holidaysByBranch.has(cacheKey)) {
-//         // ✅ tenantId ممرر لـ getHolidaysMap
-//         const holidays = await getHolidaysMap({
-//           startDate: targetDate,
-//           endDate:   targetDate,
-//           branchId:  user.branches,
-//           tenantId,
+//       try {
+//         // ✅ timezone
+//         const [tenant, branch] = await Promise.all([
+//           tenantId ? Tenant.findById(tenantId).select('timezone').lean() : null,
+//           user.branches?.[0]
+//             ? Branch.findById(user.branches[0]).select('timezone').lean()
+//             : null,
+//         ]);
+
+//         const tz = resolveTimezone(branch, tenant);
+
+//         // ✅ اليوم
+//         const targetDate = normalizeDay(new Date(), tz);
+//         targetDate.setUTCDate(targetDate.getUTCDate() - 1);
+
+//         const isoDate = targetDate.toISOString().slice(0, 10);
+
+//         const weekday = targetDate.toLocaleDateString('en-US', {
+//           weekday: 'long',
+//           timeZone: tz
 //         });
-//         holidaysByBranch.set(cacheKey, holidays);
+
+//         const branchId = user.branches?.[0] || 'global';
+//         const cacheKey = `${branchId}:${tenantId}`;
+
+//         // ✅ holidays cache
+//         if (!holidaysCache.has(cacheKey)) {
+//           const holidays = await getHolidaysMap({
+//             startDate: targetDate,
+//             endDate: targetDate,
+//             branchId,
+//             tenantId,
+//           });
+//           holidaysCache.set(cacheKey, holidays);
+//         }
+
+//         const holidays = holidaysCache.get(cacheKey);
+
+//         // ❌ skip: مش يوم شغل
+//         if (Array.isArray(user.workingDaysNames) && !user.workingDaysNames.includes(weekday)) {
+//           continue;
+//         }
+
+//         // ❌ skip: holiday
+//         if (holidays?.has(isoDate)) {
+//           continue;
+//         }
+
+//         // ✅ recalc
+//        // await recalculateDayForUser(user._id, tenantId, targetDate, tz);
+//        await recalculateDayForUser(user._id, tenantId, targetDate);
+       
+//         const tid = String(tenantId || '');
+//         recalculatedPerTenant.set(tid, (recalculatedPerTenant.get(tid) || 0) + 1);
+
+//       } catch (userErr) {
+//         console.error(`[EnsureSummary] Failed for user ${user._id}:`, userErr.message);
+
+//         // ✅ error log per user
+//         await Log.create({
+//           tenantId,
+//           userId: user._id,
+//           action: 'ensure_daily_attendance_summary',
+//           status: 'error',
+//           reason: userErr.message,
+//         }).catch(() => {});
 //       }
 //     }
 
-//     // ✅ نتابع عدد الـ recalculated per tenant
-//     const recalculatedPerTenant = new Map(); // tenantId → count
+//     const total = [...recalculatedPerTenant.values()].reduce((a, b) => a + b, 0);
 
-//     for (const user of users) {
-//       //const weekday  = targetDate.toLocaleString('en-US', { weekday: 'long' });
+//     console.log(`[EnsureSummary] Done, users=${total}`);
 
-// // ✅ بعد — UTC consistent
-// const weekday = targetDate.toLocaleDateString('en-US', {
-//   weekday: 'long',
-//   timeZone: tz
-// });
-//       const tenantId = user.tenantId;
-//       const cacheKey = `${user.branches || 'global'}:${String(tenantId || '')}`;
-
-//       if (Array.isArray(user.workingDaysNames) && !user.workingDaysNames.includes(weekday))
-//         continue;
-
-//       const holidays = holidaysByBranch.get(cacheKey);
-//       if (holidays?.has(isoDate)) continue;
-
-//       // ✅ tenantId ممرر لـ recalculateDayForUser
-//       await recalculateDayForUser(user._id, tenantId, targetDate,tz);
-
-//       // ✅ count per tenant
-//       const tid = String(tenantId || '');
-//       recalculatedPerTenant.set(tid, (recalculatedPerTenant.get(tid) || 0) + 1);
-//     }
-
-//     const totalRecalculated = [...recalculatedPerTenant.values()].reduce((a, b) => a + b, 0);
-//     console.log(`[EnsureSummary] Done for ${isoDate}, users=${totalRecalculated}`);
-
-//     // ✅ log per tenant بدل global log واحد
+//     // ✅ success logs per tenant (مش spam)
 //     await Promise.allSettled(
 //       [...recalculatedPerTenant.entries()].map(([tenantId, count]) =>
 //         Log.create({
 //           tenantId,
-//           action:   'ensure_daily_attendance_summary',
-//           status:   'success',
-//           reason:   'Ensured daily summary for previous day',
-//           metadata: { date: isoDate, recalculatedUsers: count },
+//           action: 'ensure_daily_attendance_summary',
+//           status: 'success',
+//           metadata: {
+//             recalculatedUsers: count,
+//           }
 //         })
 //       )
 //     );
 
 //   } catch (err) {
-//     console.error('[EnsureSummary] Failed:', err.message);
+//     console.error('[EnsureSummary] Job failed:', err.message);
 
-//     // ✅ log الـ error per tenant — لو users اتجابوا قبل الـ error
-//     const tenantIds = [...new Set(users.map(u => String(u.tenantId)).filter(Boolean))];
-
-//     if (tenantIds.length) {
-//       await Promise.allSettled(
-//         tenantIds.map(tenantId =>
-//           Log.create({
-//             tenantId,
-//             action:   'ensure_daily_attendance_summary',
-//             status:   'error',
-//             reason:   err.message,
-//             metadata: { stack: err.stack },
-//           })
-//         )
-//       );
-//     }
+//     // ✅ global error log
+//     await Log.create({
+//       action: 'ensure_daily_attendance_summary',
+//       status: 'error',
+//       reason: err.message,
+//     }).catch(() => {});
 
 //     throw err;
 //   }
@@ -341,152 +159,1110 @@
 
 
 
-/*
-آخر كل يوم:
-
-تتأكد إن attendance summary اتحسب
-حتى لو مفيش checkout
-أو jobs فاتت
-أو attendance اتعدلت
-
-"attendanceAutomationNote1": "يتم إعادة احتساب ملخصات الحضور تلقائيًا يوميًا الساعة 12:05 صباحًا بتوقيت UTC بناءً على المنطقة الزمنية الخاصة بكل موظف وجدول العمل والعطلات وسجلات الحضور.",
 
 
 
-//en
 
-"attendanceAutomationNote1": "Attendance summaries are automatically recalculated daily at 12:05 AM UTC based on each employee's timezone, work schedule, holidays, and attendance activity.",
 
-*/
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 // jobs/ensureDailyAttendanceSummary.job.js
-const User   = require('../models/User');
-const Log    = require('../models/Log');
+
+const User = require('../models/User');
+const Log = require('../models/Log');
 const Tenant = require('../models/Tenant');
-const Branch = require('../models/Branch');
 
-const getHolidaysMap        = require('../helpers/getHolidaysMap');
-const recalculateDayForUser = require('../helpers/recalculateDayForUser');
-const { normalizeDay, resolveTimezone } = require('../helpers/normalizeDay');
-const { workforceFilter } = require('../helpers/workforce');
-module.exports = async function ensureDailyAttendanceSummary(job) {
-  let users = [];
+const recalculateDayForUser =
+  require('../helpers/recalculateDayForUser');
 
+const JobNotificationService =
+  require('../services/notifications/jobs/jobNotification.service');
+
+const {
+  normalizeDay,
+} = require('../helpers/normalizeDay');
+
+const {
+  isJobDueNow,
+} = require('../helpers/tenantJobScheduling');
+
+const {
+  workforceFilter,
+} = require('../helpers/workforce');
+
+
+/* ============================================================
+   Configuration
+============================================================ */
+
+/**
+ * Prevent the daily summary job from creating an excessive
+ * number of simultaneous DB operations.
+ *
+ * Can be overridden with:
+ *
+ * SUMMARY_RECALC_CONCURRENCY=10
+ */
+const RECONCILE_CONCURRENCY = Math.max(
+  1,
+  Number(
+    process.env.SUMMARY_RECALC_CONCURRENCY || 10
+  )
+);
+
+
+/* ============================================================
+   Concurrency Helper
+============================================================ */
+
+/**
+ * Run async tasks with bounded concurrency.
+ *
+ * Why?
+ * - Avoid Promise.all() over hundreds/thousands of employees.
+ * - Protect MongoDB connection pool.
+ * - Keep CPU / memory usage predictable.
+ * - Still process employees in parallel.
+ */
+async function runWithConcurrency(
+  items,
+  concurrency,
+  worker
+) {
+  if (!items.length) {
+    return [];
+  }
+
+  const results = new Array(items.length);
+
+  let cursor = 0;
+
+  async function runner() {
+    while (true) {
+      const index = cursor++;
+
+      if (index >= items.length) {
+        return;
+      }
+
+      try {
+        results[index] = await worker(
+          items[index],
+          index
+        );
+      } catch (err) {
+        results[index] = {
+          success: false,
+          error: err,
+        };
+      }
+    }
+  }
+
+  const workerCount = Math.min(
+    concurrency,
+    items.length
+  );
+
+  await Promise.all(
+    Array.from(
+      { length: workerCount },
+      () => runner()
+    )
+  );
+
+  return results;
+}
+
+
+/* ============================================================
+   Main Job
+============================================================ */
+
+module.exports = async function ensureDailyAttendanceSummary() {
   try {
-    console.log('[EnsureSummary] Job started');
+    const now = new Date();
 
-   users = await User.find({ isActive: true, ...workforceFilter() })
-  .select('_id branches workingDaysNames tenantId')
-  .lean();
+    console.log(
+      `[EnsureSummary] Job started at ${now.toISOString()}`
+    );
+
+
+    /* ========================================================
+       1. Load eligible users once
+       
+       IMPORTANT:
+       The job only decides WHO belongs to the workforce.
+
+       It does NOT decide:
+       - employment status for target date
+       - working day
+       - holiday
+       - leave
+       - absence
+       - attendance status
+
+       Those decisions belong to recalculateDayForUser().
+    ======================================================== */
+
+    const users = await User.find({
+      isActive: true,
+      ...workforceFilter(),
+    })
+      .select(
+        '_id tenantId'
+      )
+      .lean();
+
 
     if (!users.length) {
-      console.log('[EnsureSummary] No active users found');
+      console.log(
+        '[EnsureSummary] No active users found'
+      );
+
       return;
     }
 
-    const holidaysCache = new Map();
-    const recalculatedPerTenant = new Map();
+
+    /* ========================================================
+       2. Load all tenant scheduling data once
+       
+       Avoid querying Tenant once per employee.
+    ======================================================== */
+
+    const tenantIds = [
+      ...new Set(
+        users
+          .map(user =>
+            user.tenantId
+              ? String(user.tenantId)
+              : null
+          )
+          .filter(Boolean)
+      ),
+    ];
+
+
+    const tenantDocs = tenantIds.length
+      ? await Tenant.find({
+          _id: {
+            $in: tenantIds,
+          },
+        })
+          .select(
+            '_id timezone jobSchedulePreferences'
+          )
+          .lean()
+      : [];
+
+
+    const tenantCache = new Map(
+      tenantDocs.map(tenant => [
+        String(tenant._id),
+        tenant,
+      ])
+    );
+
+
+    /* ========================================================
+       3. Group users by Tenant
+       
+       This gives us:
+       
+       Tenant A → employees
+       Tenant B → employees
+       Tenant C → employees
+       
+       Scheduling is evaluated ONCE per tenant,
+       not once per employee.
+    ======================================================== */
+
+    const usersByTenant = new Map();
 
     for (const user of users) {
-      const tenantId = user.tenantId;
+      const tenantKey =
+        String(user.tenantId || 'global');
 
-      try {
-        // ✅ timezone
-        const [tenant, branch] = await Promise.all([
-          tenantId ? Tenant.findById(tenantId).select('timezone').lean() : null,
-          user.branches?.[0]
-            ? Branch.findById(user.branches[0]).select('timezone').lean()
-            : null,
-        ]);
+      if (!usersByTenant.has(tenantKey)) {
+        usersByTenant.set(
+          tenantKey,
+          []
+        );
+      }
 
-        const tz = resolveTimezone(branch, tenant);
+      usersByTenant
+        .get(tenantKey)
+        .push(user);
+    }
 
-        // ✅ اليوم
-        const targetDate = normalizeDay(new Date(), tz);
-        targetDate.setUTCDate(targetDate.getUTCDate() - 1);
 
-        const isoDate = targetDate.toISOString().slice(0, 10);
+    /* ========================================================
+       4. Resolve which Tenants are due
+       
+       Scheduling belongs to Tenant.
+       
+       Therefore:
+       
+       Tenant due?
+          ↓
+       YES
+          ↓
+       process all eligible workforce users
+       
+       Tenant not due?
+          ↓
+       skip entire Tenant
+    ======================================================== */
 
-        const weekday = targetDate.toLocaleDateString('en-US', {
-          weekday: 'long',
-          timeZone: tz
+    const dueTenants = [];
+
+
+    for (const [
+      tenantKey,
+      tenantUsers,
+    ] of usersByTenant) {
+
+      const tenant =
+        tenantCache.get(tenantKey) || null;
+
+      const timezone =
+        tenant?.timezone || 'UTC';
+
+
+      const due =
+        isJobDueNow({
+          tenant,
+          jobKey:
+            'dailyAttendanceSummary',
+          timezone,
+          now,
         });
 
-        const branchId = user.branches?.[0] || 'global';
-        const cacheKey = `${branchId}:${tenantId}`;
 
-        // ✅ holidays cache
-        if (!holidaysCache.has(cacheKey)) {
-          const holidays = await getHolidaysMap({
-            startDate: targetDate,
-            endDate: targetDate,
-            branchId,
-            tenantId,
-          });
-          holidaysCache.set(cacheKey, holidays);
-        }
+      console.log(
+        `[EnsureSummary][TENANT] ` +
+        `tenant=${tenantKey} ` +
+        `due=${due} ` +
+        `timezone=${timezone} ` +
+        `users=${tenantUsers.length}`
+      );
 
-        const holidays = holidaysCache.get(cacheKey);
 
-        // ❌ skip: مش يوم شغل
-        if (Array.isArray(user.workingDaysNames) && !user.workingDaysNames.includes(weekday)) {
-          continue;
-        }
+      if (!due) {
+        continue;
+      }
 
-        // ❌ skip: holiday
-        if (holidays?.has(isoDate)) {
-          continue;
-        }
 
-        // ✅ recalc
-       // await recalculateDayForUser(user._id, tenantId, targetDate, tz);
-       await recalculateDayForUser(user._id, tenantId, targetDate);
+      /* ======================================================
+         Calculate target date ONCE per Tenant
+         
+         Tenant timezone controls the calendar day.
+      ====================================================== */
+
+      const targetDate =
+        normalizeDay(
+          now,
+          timezone
+        );
+
+      targetDate.setUTCDate(
+        targetDate.getUTCDate() - 1
+      );
+
+
+      const processingDate =
+        targetDate
+          .toISOString()
+          .slice(0, 10);
+
+
+      dueTenants.push({
+        tenantKey,
+        tenantId:
+          tenant?._id || null,
+        timezone,
+        processingDate,
+        targetDate,
+        users:
+          tenantUsers,
+      });
+    }
+
+
+    /* ========================================================
+       5. Nothing due
+    ======================================================== */
+
+    if (!dueTenants.length) {
+      console.log(
+        '[EnsureSummary] No tenants are due'
+      );
+
+      return;
+    }
+
+
+    /* ========================================================
+       6. Flatten due employees
        
-        const tid = String(tenantId || '');
-        recalculatedPerTenant.set(tid, (recalculatedPerTenant.get(tid) || 0) + 1);
+       Each employee is an independent recalculation.
+       
+       IMPORTANT:
+       NO employment filter
+       NO working-day filter
+       NO holiday filter
+       
+       recalculateDayForUser() owns all of that logic.
+    ======================================================== */
 
-      } catch (userErr) {
-        console.error(`[EnsureSummary] Failed for user ${user._id}:`, userErr.message);
+    const workItems = [];
 
-        // ✅ error log per user
-        await Log.create({
-          tenantId,
-          userId: user._id,
-          action: 'ensure_daily_attendance_summary',
-          status: 'error',
-          reason: userErr.message,
-        }).catch(() => {});
+    for (const tenantContext of dueTenants) {
+
+      for (
+        const user of tenantContext.users
+      ) {
+
+        workItems.push({
+          user,
+          tenantId:
+            tenantContext.tenantId,
+          tenantKey:
+            tenantContext.tenantKey,
+          processingDate:
+            tenantContext.processingDate,
+          targetDate:
+            tenantContext.targetDate,
+          timezone:
+            tenantContext.timezone,
+        });
       }
     }
 
-    const total = [...recalculatedPerTenant.values()].reduce((a, b) => a + b, 0);
 
-    console.log(`[EnsureSummary] Done, users=${total}`);
+    console.log(
+      `[EnsureSummary] ` +
+      `Due tenants=${dueTenants.length} ` +
+      `Employees queued=${workItems.length} ` +
+      `concurrency=${RECONCILE_CONCURRENCY}`
+    );
 
-    // ✅ success logs per tenant (مش spam)
-    await Promise.allSettled(
-      [...recalculatedPerTenant.entries()].map(([tenantId, count]) =>
-        Log.create({
-          tenantId,
-          action: 'ensure_daily_attendance_summary',
-          status: 'success',
-          metadata: {
-            recalculatedUsers: count,
+
+    /* ========================================================
+       7. Recalculate employees
+       
+       Bounded concurrency:
+       High performance without flooding MongoDB.
+    ======================================================== */
+
+    const recalculatedPerTenant =
+      new Map();
+
+    const failedPerTenant =
+      new Map();
+
+    const results =
+      await runWithConcurrency(
+        workItems,
+        RECONCILE_CONCURRENCY,
+        async item => {
+
+          const {
+            user,
+            tenantId,
+            tenantKey,
+            targetDate,
+          } = item;
+
+
+          console.log(
+            `[EnsureSummary][PROCESS] ` +
+            `tenant=${tenantKey} ` +
+            `user=${user._id} ` +
+            `date=${item.processingDate}`
+          );
+
+
+          try {
+
+            const result =
+              await recalculateDayForUser(
+                user._id,
+                tenantId,
+                targetDate
+              );
+
+
+            /*
+             * VIEW_CONTROL users are intentionally ignored
+             * by recalculateDayForUser().
+             */
+            if (
+              result?.skipped === true
+            ) {
+
+              console.log(
+                `[EnsureSummary][SKIP] ` +
+                `tenant=${tenantKey} ` +
+                `user=${user._id} ` +
+                `reason=${result.reason}`
+              );
+
+
+              return {
+                success: true,
+                counted: false,
+                skipped: true,
+                reason:
+                  result.reason,
+              };
+            }
+
+
+            recalculatedPerTenant.set(
+              tenantKey,
+              (
+                recalculatedPerTenant
+                  .get(tenantKey) || 0
+              ) + 1
+            );
+
+
+            return {
+              success: true,
+              counted: true,
+            };
+
+          } catch (userErr) {
+
+            failedPerTenant.set(
+              tenantKey,
+              (
+                failedPerTenant
+                  .get(tenantKey) || 0
+              ) + 1
+            );
+
+
+            console.error(
+              `[EnsureSummary] ` +
+              `Failed for user ${user._id}:`,
+              userErr?.message ||
+              userErr
+            );
+
+
+            await Log.create({
+              tenantId,
+              userId:
+                user._id,
+              action:
+                'ensure_daily_attendance_summary',
+              status: 'error',
+              reason:
+                userErr?.message ||
+                String(userErr),
+              metadata: {
+                processingDate:
+                  item.processingDate,
+              },
+            }).catch(() => {});
+
+
+            return {
+              success: false,
+              counted: false,
+              error: userErr,
+            };
           }
-        })
+        }
+      );
+
+
+    /* ========================================================
+       8. Summary statistics
+    ======================================================== */
+
+    const totalProcessed =
+      [...recalculatedPerTenant.values()]
+        .reduce(
+          (sum, count) =>
+            sum + count,
+          0
+        );
+
+
+    const totalFailed =
+      [...failedPerTenant.values()]
+        .reduce(
+          (sum, count) =>
+            sum + count,
+          0
+        );
+
+
+    const totalSkipped =
+      results.filter(
+        result =>
+          result?.skipped === true
+      ).length;
+
+
+    console.log(
+      `[EnsureSummary] Done ` +
+      `processed=${totalProcessed} ` +
+      `skipped=${totalSkipped} ` +
+      `failed=${totalFailed}`
+    );
+
+
+    /* ========================================================
+       9. Tenant completion logs + notifications
+       
+       One notification per due Tenant.
+    ======================================================== */
+
+    await Promise.allSettled(
+      dueTenants.map(
+        async ({
+          tenantId,
+          tenantKey,
+          processingDate,
+          timezone,
+        }) => {
+
+          const processedUsers =
+            recalculatedPerTenant
+              .get(tenantKey) || 0;
+
+          const failedUsers =
+            failedPerTenant
+              .get(tenantKey) || 0;
+
+
+          await Log.create({
+            tenantId,
+            action:
+              'ensure_daily_attendance_summary',
+            status:
+              failedUsers > 0
+                ? 'warning'
+                : 'success',
+
+            metadata: {
+              recalculatedUsers:
+                processedUsers,
+
+              failedUsers,
+
+              processingDate,
+
+              timezone,
+            },
+          }).catch(() => {});
+
+
+          await JobNotificationService
+            .sendDailyAttendanceSummaryCompleted({
+              tenantId,
+              processingDate,
+              processedUsers,
+              timezone,
+            })
+            .catch(err => {
+
+              console.warn(
+                `[EnsureSummary] ` +
+                `Completion notification failed ` +
+                `for tenant=${tenantKey}:`,
+                err?.message ||
+                err
+              );
+            });
+        }
       )
     );
 
-  } catch (err) {
-    console.error('[EnsureSummary] Job failed:', err.message);
 
-    // ✅ global error log
+  } catch (err) {
+
+    console.error(
+      '[EnsureSummary] Job failed:',
+      err?.message ||
+      err
+    );
+
+
     await Log.create({
-      action: 'ensure_daily_attendance_summary',
+      action:
+        'ensure_daily_attendance_summary',
       status: 'error',
-      reason: err.message,
+      reason:
+        err?.message ||
+        String(err),
     }).catch(() => {});
+
 
     throw err;
   }
 };
+
+
+
+
+
+// // // jobs/ensureDailyAttendanceSummary.job.js
+// const User = require('../models/User');
+// const Log = require('../models/Log');
+// const Tenant = require('../models/Tenant');
+// const Branch = require('../models/Branch');
+
+// const getHolidaysMap = require('../helpers/getHolidaysMap');
+// const recalculateDayForUser = require('../helpers/recalculateDayForUser');
+// const JobNotificationService =
+//   require('../services/notifications/jobs/jobNotification.service');
+
+
+// const {
+//   normalizeDay,
+//   resolveTimezone,
+// } = require('../helpers/normalizeDay');
+
+// const {
+//   isJobDueNow,
+// } = require('../helpers/tenantJobScheduling');
+
+// const {
+//   workforceFilter,
+// } = require('../helpers/workforce');
+// const {
+//   getEmploymentPeriods,
+//   isInsideEmployment,
+// } = require('../helpers/employmentPeriods');
+
+// module.exports = async function ensureDailyAttendanceSummary(job) {
+//   try {
+//     const now = new Date();
+
+//     console.log(
+//       `[EnsureSummary] Job started at ${now.toISOString()}`
+//     );
+
+//     const users = await User.find({
+//       isActive: true,
+//       ...workforceFilter(),
+//     })
+//       .select(
+//   '_id branches workingDaysNames tenantId ' +
+//   'employmentHistory employmentStartDate employmentEndedAt ' +
+//   'workTimezone'
+// )
+//       .lean();
+
+//     if (!users.length) {
+//       console.log('[EnsureSummary] No active users found');
+//       return;
+//     }
+
+//     const tenantCache = new Map();
+//     const branchCache = new Map();
+//     const scheduleCache = new Map();
+//     const holidaysCache = new Map();
+
+//     const recalculatedPerTenant = new Map();
+//     const dueTenants = new Map();
+
+//     for (const user of users) {
+//       const tenantId = user.tenantId;
+
+//       try {
+//         const tenantKey = String(tenantId || 'global');
+
+//         /*
+//          * ------------------------------------------------------
+//          * Tenant cache
+//          * ------------------------------------------------------
+//          */
+//         if (!tenantCache.has(tenantKey)) {
+//           const tenant = tenantId
+//             ? await Tenant.findById(tenantId)
+//                 .select(
+//                   'timezone jobSchedulePreferences'
+//                 )
+//                 .lean()
+//             : null;
+
+//           tenantCache.set(tenantKey, tenant);
+//         }
+
+//         const tenant = tenantCache.get(tenantKey);
+
+//         /*
+//          * ------------------------------------------------------
+//          * Scheduling
+//          *
+//          * Schedule preference belongs to Tenant.
+//          * Therefore the configured hour is interpreted using
+//          * Tenant timezone.
+//          *
+//          * If no customization exists:
+//          *   original 03:00 UTC behavior is preserved.
+//          * ------------------------------------------------------
+//          */
+
+//         if (!scheduleCache.has(tenantKey)) {
+//           const timezone =
+//             tenant?.timezone || 'UTC';
+
+//           const due = isJobDueNow({
+//             tenant,
+//             jobKey: 'dailyAttendanceSummary',
+//             timezone,
+//             now,
+//           });
+
+//           scheduleCache.set(
+//             tenantKey,
+//             {
+//               due,
+//               timezone,
+//             }
+//           );
+//         }
+
+//        const { due } = scheduleCache.get(tenantKey);
+
+//        console.log(
+//   `[EnsureSummary][DEBUG] tenant=${tenantKey} due=${due} ` +
+//   `timezone=${scheduleCache.get(tenantKey).timezone} ` +
+//   `now=${now.toISOString()}`
+// );
+
+
+//        if (!due) {
+// console.log(
+//     `[EnsureSummary][SKIP] user=${user._id} reason=JOB_NOT_DUE`
+//   );
+//           continue;
+//         }
+
+
+   
+
+//         /* 
+//  * ------------------------------------------------------
+//  * Attendance Processing Context
+//  *
+//  * The job is scheduled and processed at Tenant level.
+//  * Tenant timezone determines:
+//  *   - execution schedule
+//  *   - processing calendar date
+//  *   - weekday
+//  *   - employment-date evaluation
+//  *   - holiday-date normalization
+//  *
+//  * Branch is used only as a Holiday scope/context.
+//  * It must NOT affect the Job execution time or
+//  * processing date.
+//  * ------------------------------------------------------
+//  */
+
+//         const branchId =
+//           user.branches?.[0]
+//             ? String(user.branches[0])
+//             : null;
+
+//         const branchKey = `${tenantKey}:${branchId || 'global'}`;
+
+//         // if (
+//         //   branchId &&
+//         //   !branchCache.has(branchKey)
+//         // ) {
+//         //   const branch = await Branch.findById(branchId)
+//         //     .select('timezone')
+//         //     .lean();
+
+//         //   branchCache.set(branchKey, branch);
+//         // }
+
+//         // const branch =
+//         //   branchId
+//         //     ? branchCache.get(branchKey)
+//         //     : null;
+
+//         // const businessTimezone =
+//         //   resolveTimezone(
+//         //     branch,
+//         //     tenant
+//         //   );
+
+
+//         const processingTimezone =
+//   tenant?.timezone || 'UTC';
+
+//         /*
+//          * ------------------------------------------------------
+//          * Previous business day
+//          * ------------------------------------------------------
+//          */
+
+//         const targetDate = normalizeDay(
+//           now,
+//           processingTimezone
+//           // businessTimezone
+//         );
+
+//         targetDate.setUTCDate(
+//           targetDate.getUTCDate() - 1
+//         );
+
+//         const isoDate =
+//           targetDate.toISOString().slice(0, 10);
+
+//          dueTenants.set(tenantKey, {
+//   tenantId,
+//   processingDate: isoDate,
+//   timezone: processingTimezone,
+// });
+
+// const weekday =
+//   targetDate.toLocaleDateString(
+//     'en-US',
+//     {
+//       weekday: 'long',
+//       timeZone: processingTimezone,
+//     }
+//   );
+
+//         // const weekday =
+//         //   targetDate.toLocaleDateString(
+//         //     'en-US',
+//         //     {
+//         //       weekday: 'long',
+//         //       timeZone: businessTimezone,
+//         //     }
+//         //   );
+
+
+
+//           /* 
+//  * ------------------------------------------------------
+//  * Employment period
+//  *
+//  * لا نعالج الموظف إذا كان خارج فترة التوظيف
+//  * في اليوم المطلوب.
+//  *
+//  * مهم:
+//  * - isActive لا علاقة له هنا.
+//  * - workforceParticipation لا يكفي هنا.
+//  * - currentEmploymentStatus لا نستخدمه وحده.
+//  * - employmentHistory هو مصدر الحقيقة التاريخي.
+//  * ------------------------------------------------------
+//  */
+
+// const employmentPeriods = getEmploymentPeriods(user);
+// const employedOnTargetDate =
+//   isInsideEmployment(
+//     employmentPeriods,
+//     targetDate,
+//     normalizeDay,
+//     processingTimezone
+//   );
+// // const employedOnTargetDate = isInsideEmployment(
+// //   employmentPeriods,
+// //   targetDate,
+// //   normalizeDay,
+// //   businessTimezone
+// // );
+
+// if (!employedOnTargetDate) {
+//   continue;
+// }
+
+//         /*
+//          * ------------------------------------------------------
+//          * Holidays cache
+//          * ------------------------------------------------------
+//          */
+
+//         const holidayCacheKey =
+//   `${branchKey}:${isoDate}`;
+
+//         if (
+//           !holidaysCache.has(
+//             holidayCacheKey
+//           )
+//         ) {
+//     const holidays = await getHolidaysMap({
+//   startDate: targetDate,
+//   endDate: targetDate,
+//   branchId: branchId || null,
+//   tenantId,
+//   timezone: processingTimezone,
+// });
+
+//           holidaysCache.set(
+//             holidayCacheKey,
+//             holidays
+//           );
+//         }
+
+//         const holidays =
+//           holidaysCache.get(
+//             holidayCacheKey
+//           );
+
+//         /*
+//          * ------------------------------------------------------
+//          * Working day
+//          * ------------------------------------------------------
+//          */
+
+//         if (
+//           Array.isArray(
+//             user.workingDaysNames
+//           ) &&
+//           !user.workingDaysNames.includes(
+//             weekday
+//           )
+//         ) {
+//           continue;
+//         }
+
+//         /*
+//          * ------------------------------------------------------
+//          * Holiday
+//          * ------------------------------------------------------
+//          */
+
+//         if (
+//           holidays?.has(isoDate)
+//         ) {
+//           continue;
+//         }
+
+//         /*
+//          * ------------------------------------------------------
+//          * Recalculate
+//          * ------------------------------------------------------
+//          */
+
+//         await recalculateDayForUser(
+//           user._id,
+//           tenantId,
+//           targetDate
+//         );
+
+//         const tid =
+//           String(tenantId || '');
+
+//         recalculatedPerTenant.set(
+//           tid,
+//           (
+//             recalculatedPerTenant.get(tid) || 0
+//           ) + 1
+//         );
+
+//       } catch (userErr) {
+//         console.error(
+//           `[EnsureSummary] Failed for user ${user._id}:`,
+//           userErr.message
+//         );
+
+//         await Log.create({
+//           tenantId,
+//           userId: user._id,
+//           action:
+//             'ensure_daily_attendance_summary',
+//           status: 'error',
+//           reason: userErr.message,
+//         }).catch(() => {});
+//       }
+//     }
+
+//     const total =
+//       [
+//         ...recalculatedPerTenant.values(),
+//       ].reduce(
+//         (a, b) => a + b,
+//         0
+//       );
+
+//     console.log(
+//       `[EnsureSummary] Done, users=${total}`
+//     );
+
+
+
+
+//   await Promise.allSettled(
+//   [...dueTenants.values()].map(
+//     async ({
+//       tenantId,
+//       processingDate,
+//       timezone,
+//     }) => {
+//       const tid = String(tenantId || '');
+
+//       const count =
+//         recalculatedPerTenant.get(tid) || 0;
+
+//       await Log.create({
+//         tenantId,
+//         action:
+//           'ensure_daily_attendance_summary',
+//         status: 'success',
+//         metadata: {
+//           recalculatedUsers: count,
+//           processingDate,
+//           timezone,
+//         },
+//       });
+
+//       await JobNotificationService
+//         .sendDailyAttendanceSummaryCompleted({
+//           tenantId,
+//           processingDate,
+//           processedUsers: count,
+//           timezone,
+//         });
+//     }
+//   )
+// );
+
+//   } catch (err) {
+//     console.error(
+//       '[EnsureSummary] Job failed:',
+//       err.message
+//     );
+
+//     await Log.create({
+//       action:
+//         'ensure_daily_attendance_summary',
+//       status: 'error',
+//       reason: err.message,
+//     }).catch(() => {});
+
+//     throw err;
+//   }
+// };

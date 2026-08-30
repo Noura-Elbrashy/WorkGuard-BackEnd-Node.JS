@@ -25,13 +25,17 @@ const LOG_ACTIONS = [
 'yearlySickReset',
 'adminOverrideDay',
 
-
+'process_activation_email_queue',
 'admin_bulk_recalculate_day',
 'admin_recalculate_day',
 'admin_bulk_close_open_attendances',
 'admin_close_open_attendance',
-
-
+'bulkImportBillingPermanentlyFailed',
+'expireSubscription',
+'subscriptionGraceStarted',
+'subscriptionReminderSent',
+'suspendSubscription',
+'update_job_schedule',
 'ensure_daily_attendance_summary',
 'auto_recalculate_day_after_invalidate',
   // Absence / Leave
@@ -61,7 +65,8 @@ const LOG_ACTIONS = [
   // Daily recalculation
   'daily_recalculate_user_day',
   'daily_recalculate_error',
-
+'bulkImportBillingFailed',
+'bulkImportEmployees',
   //branch
   'createBranch',
   // Device / Biometrics / Security
@@ -160,7 +165,8 @@ const LOG_ACTIONS = [
 'bulkApprovePayroll',
 
 'bulkImportEmployees',
-
+'update_job_schedule_preference',
+'payrollManualAdjustment',
 ];
 
 const logSchema = new mongoose.Schema({

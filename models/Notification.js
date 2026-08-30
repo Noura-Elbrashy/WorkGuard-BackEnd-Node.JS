@@ -42,9 +42,10 @@ const notificationSchema = new Schema(
         "Holiday",
         "RemotePermission",
         "Device",
-
-        
+        "AutomatedJob",
         "Attendance",
+
+
         "Employee",
         "Shift",
         "Announcement",
