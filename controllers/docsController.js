@@ -3,6 +3,27 @@ const cache = require('../services/cacheService');
 const keys = require('../services/cacheKeys');
 const jwt = require('jsonwebtoken');
 
+// exports.createSSOToken = async (req, res) => {
+//   try {
+//     const ssoToken = crypto.randomBytes(32).toString('hex');
+
+//     await cache.set(
+//       keys.docsSSO(ssoToken),
+//       {
+//         user: req.user
+//       },
+//       60 // دقيقة واحدة
+//     );
+
+//     res.json({ ssoToken });
+
+//   } catch (err) {
+//     res.status(500).json({
+//       message: 'Failed to create SSO token'
+//     });
+//   }
+// };
+
 exports.createSSOToken = async (req, res) => {
   try {
     const ssoToken = crypto.randomBytes(32).toString('hex');
@@ -12,12 +33,22 @@ exports.createSSOToken = async (req, res) => {
       {
         user: req.user
       },
-      60 // دقيقة واحدة
+      60
     );
 
-    res.json({ ssoToken });
+    const redirectPath =
+      req.user?.role === 'admin'
+        ? '/admin/employee-management'
+        : '/employee/welcome';
+
+    res.json({
+      ssoToken,
+      redirectPath
+    });
 
   } catch (err) {
+    console.error('[createSSOToken]', err);
+
     res.status(500).json({
       message: 'Failed to create SSO token'
     });
@@ -46,7 +77,8 @@ exports.exchangeSSOToken = async (req, res) => {
       {
         id: data.user.id,
         role: data.user.role,
-        adminScope: data.user.adminScope
+        adminScope: data.user.adminScope,
+         workforceParticipation: data.user.workforceParticipation
       },
       process.env.JWT_SECRET,
       {
