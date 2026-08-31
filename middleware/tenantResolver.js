@@ -85,6 +85,15 @@ const Tenant = require('../models/Tenant');
 
 module.exports = async (req, res, next) => {
   try {
+
+
+   
+   // Docs SSO exchange does not require tenant resolution.
+// The one-time SSO token identifies the authenticated user/tenant.
+if (req.originalUrl.split('?')[0] === '/api/docs/exchange') {
+  return next();
+}
+
     // Platform routes لا تحتاج Tenant
     if (req.path.startsWith('/platform')) {
       return next();
