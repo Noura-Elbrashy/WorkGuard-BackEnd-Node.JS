@@ -3408,6 +3408,7 @@ function isoDate(d) {
 }
 
 
+
 /* ============================================================
    SUBMIT LEAVE
    ============================================================ */
@@ -3416,6 +3417,8 @@ exports.submitLeave = async (req, res) => {
     const userId = req.user._id;
     const { leaveType, startDate, endDate, reason, branchId } = req.body;
 
+
+    
     if (!leaveType || !startDate || !endDate || !branchId)
       return res.status(400).json({ message: 'Missing required fields' });
 
@@ -3519,11 +3522,19 @@ const tz = resolveTimezone(branchDoc, req.tenant);
 
     const yearDoc = await UserLeaveYear.findOne({ tenantId: req.tenantId, user: userId, year: leaveYear }).lean();
 
+    if (!yearDoc) {
+  return res.status(400).json({
+    message: 'Leave balance is not initialized for this year. Please contact HR.'
+  });
+}
+
     if (leaveType === 'annual') {
       const remaining = (yearDoc?.annual.total ?? policy.annualDays) - (yearDoc?.annual.usedPaid ?? 0);
       if (remaining <= 0)
         return res.status(400).json({ message: 'Annual leave balance exhausted. Choose unpaid leave.' });
     }
+
+    
     if (leaveType === 'sick') {
       const remaining = (yearDoc?.sick.total ?? policy.sickDays) - (yearDoc?.sick.usedPaid ?? 0);
       if (remaining <= 0)
