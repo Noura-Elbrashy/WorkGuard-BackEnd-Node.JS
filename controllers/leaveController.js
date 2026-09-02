@@ -4572,6 +4572,15 @@ const branch = leave.branch
   : null;
 
 const branchName = branch?.name || "—";
+const leaveTypeLabelMap = {
+  annual: 'Annual Leave',
+  sick: 'Sick Leave',
+  unpaid: 'Unpaid Leave',
+};
+
+const leaveTypeLabel =
+  leaveTypeLabelMap[leave.leaveType] || leave.leaveType;
+
 /* ─── Update leave ─── */
     leave.status          = 'rejected';
     leave.decision        = 'rejected';
@@ -4605,14 +4614,14 @@ const tzRaw =
 const tzLabel = tzRaw.replace('_', ' ');
 
 const effectiveDates = leave.metadata?.effectiveDates || [];
-const leaveTypeLabelMap = {
-  annual: 'Annual Leave',
-  sick: 'Sick Leave',
-  unpaid: 'Unpaid Leave',
-};
+// const leaveTypeLabelMap = {
+//   annual: 'Annual Leave',
+//   sick: 'Sick Leave',
+//   unpaid: 'Unpaid Leave',
+// };
 
-const leaveTypeLabel =
-  leaveTypeLabelMap[leave.leaveType] || leave.leaveType;
+// const leaveTypeLabel =
+//   leaveTypeLabelMap[leave.leaveType] || leave.leaveType;
 
 const startFormatted = effectiveDates.length
   ? formatDateWithTZ(effectiveDates[0], tzRaw)
