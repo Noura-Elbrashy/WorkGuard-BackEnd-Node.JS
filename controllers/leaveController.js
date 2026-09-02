@@ -4572,6 +4572,17 @@ const branch = leave.branch
   : null;
 
 const branchName = branch?.name || "—";
+
+const tzRaw =
+  leave.metadata?.timezoneSnapshot?.timezone || tz;
+
+const tzLabel = tzRaw.replace('_', ' ');
+
+
+const effectiveDates =
+  leave.metadata?.effectiveDates || [];
+
+
 const leaveTypeLabelMap = {
   annual: 'Annual Leave',
   sick: 'Sick Leave',
@@ -4580,6 +4591,17 @@ const leaveTypeLabelMap = {
 
 const leaveTypeLabel =
   leaveTypeLabelMap[leave.leaveType] || leave.leaveType;
+
+  const startFormatted = effectiveDates.length
+  ? formatDateWithTZ(effectiveDates[0], tzRaw)
+  : formatDateWithTZ(leave.startDate, tzRaw);
+
+const endFormatted = effectiveDates.length
+  ? formatDateWithTZ(
+      effectiveDates[effectiveDates.length - 1],
+      tzRaw
+    )
+  : formatDateWithTZ(leave.endDate, tzRaw);
 
 /* ─── Update leave ─── */
     leave.status          = 'rejected';
@@ -4608,12 +4630,12 @@ const leaveTypeLabel =
 
 
 
-const tzRaw =
-  leave.metadata?.timezoneSnapshot?.timezone || tz;
+// const tzRaw =
+//   leave.metadata?.timezoneSnapshot?.timezone || tz;
 
-const tzLabel = tzRaw.replace('_', ' ');
+// const tzLabel = tzRaw.replace('_', ' ');
 
-const effectiveDates = leave.metadata?.effectiveDates || [];
+// const effectiveDates = leave.metadata?.effectiveDates || [];
 // const leaveTypeLabelMap = {
 //   annual: 'Annual Leave',
 //   sick: 'Sick Leave',
@@ -4623,16 +4645,7 @@ const effectiveDates = leave.metadata?.effectiveDates || [];
 // const leaveTypeLabel =
 //   leaveTypeLabelMap[leave.leaveType] || leave.leaveType;
 
-const startFormatted = effectiveDates.length
-  ? formatDateWithTZ(effectiveDates[0], tzRaw)
-  : formatDateWithTZ(leave.startDate, tzRaw);
 
-const endFormatted = effectiveDates.length
-  ? formatDateWithTZ(
-      effectiveDates[effectiveDates.length - 1],
-      tzRaw
-    )
-  : formatDateWithTZ(leave.endDate, tzRaw);
 
 
       await sendAlert(user.email, 'Leave Request Rejected',
@@ -4742,7 +4755,6 @@ exports.cancelLeave = async (req, res) => {
 
 const branchName = branch?.name || "—";
 
-    assertCanManageLeave(req, leave);
 
     const actorUser = await User.findOne({
       _id: actorId,
@@ -4759,6 +4771,13 @@ const branchName = branch?.name || "—";
        PENDING — أي طرف يقدر يلغي
     ══════════════════════════════════════ */
     if (leave.status === 'pending') {
+       const isOwner =
+    String(leave.user) === String(actorId);
+
+  if (!isAdmin && !isOwner) {
+    throw new Error('Not authorized');
+  }
+  
       if (dryRun) {
         await session.abortTransaction();
         session.endSession();
@@ -4839,6 +4858,7 @@ try {
         'Approved leave can only be cancelled by an administrator. Please contact HR.'
       );
     }
+    assertCanManageLeave(req, leave);
 
     if (leave.status !== 'approved') {
       throw new Error(
