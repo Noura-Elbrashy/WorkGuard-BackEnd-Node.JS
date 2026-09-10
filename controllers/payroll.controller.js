@@ -1812,7 +1812,12 @@ const tenantTz = req.tenantTimezone;
       netSalaryBeforeAdjustment: payroll.netSalary,
       manualAdjustment: { amount: 0, reason: null, appliedBy: null, appliedAt: null },
       details: payroll.details,
-      policyTimeline: enrichedPolicies, audit: { source: payroll.audit.source },
+      policyTimeline: enrichedPolicies,
+       audit: { 
+        source: payroll.audit.source,
+          daily: payroll.audit.daily,
+
+        },
       employeeSnapshot,
     };
 
@@ -2045,7 +2050,10 @@ const run = await PayrollRun.create({
           manualAdjustment:    { amount: 0, reason: null, appliedBy: null, appliedAt: null },
           details:             payroll.details,
           policyTimeline:      enrichedPolicies,
-          audit:               { source: payroll.audit?.source },
+          audit:               { source: payroll.audit?.source,
+           daily: payroll.audit?.daily || [],
+
+           },
             employeeSnapshot,
      timezone: tenantTz,
        generatedAt: normalizeDay(new Date(), tenantTz),

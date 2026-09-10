@@ -3503,7 +3503,7 @@ const tz = resolveTimezone(branchDoc, req.tenant);
 
     const days = iterateDatesInclusive(sDate, eDate);
 
-    const holidays = await getHolidaysMap({ startDate: sDate, endDate: eDate, branchId, tenantId: req.tenantId });
+    const holidays = await getHolidaysMap({ startDate: sDate, endDate: eDate, branchId, userId, tenantId: req.tenantId ,timezone: tz, });
 
     const effectiveDays = days.filter(d => {
       const iso = isoDate(d);
@@ -4102,11 +4102,13 @@ nextDay.setUTCDate(nextDay.getUTCDate() + 1);
     const unpaidDatesSet = new Set(Array.isArray(meta.unpaidDates) ? meta.unpaidDates : []);
 
     const holidays = await getHolidaysMap({
-      startDate: leave.startDate,
-      endDate:   leave.endDate,
-      branchId:  leave.branch,
-      tenantId:  req.tenantId
-    });
+  startDate: leave.startDate,
+  endDate: leave.endDate,
+  branchId: leave.branch,
+  userId: leave.user,
+  tenantId: req.tenantId,
+  timezone: tz,
+});
 
     const breakdown = days.map(d => {
       const iso     = d.iso;
@@ -4337,7 +4339,11 @@ if (futureDays.length === 0) {
       
     //  branchId,
       branchId: resolvedBranchId,
-      tenantId: req.tenantId });
+        userId: user._id,
+
+      tenantId: req.tenantId,
+      timezone: tz,
+ });
 
     const daysToApply =  futureDays.filter(d => {
       const iso = isoDate(d);

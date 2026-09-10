@@ -745,6 +745,12 @@ if (!tz || !isValidTimezone(tz)) {
   const leaveYearRaw  = includeLeaveBalance ? results[qi++] : null;
 const feedbackRaw   = includeFeedback     ? results[qi++] : [];  
 
+
+const reportOvertime =
+  payrollRunRaw?.overtime?.breakdown?.length
+    ? payrollRunRaw.overtime.breakdown
+    : overtimeRaw;
+
   let payrollStatus = 'not_generated';
   if (payrollRunRaw) payrollStatus = payrollRunRaw.status;
 
@@ -880,8 +886,30 @@ employmentEndReason: user.employmentEndReason || null,
 //   payrollRunRaw?.bonus?.policyTimeline
 // );
 
+function normaliseAttendancePolicyTimeline(policies = []) {
+  return policies.map(p => ({
+    ...p,
+
+    effectiveFrom:
+      p.effectiveFrom ??
+      p.from ??
+      null,
+
+    effectiveTo:
+      p.effectiveTo ??
+      p.to ??
+      null,
+  }));
+}
+
+const attendancePolicySource =
+  payrollRunRaw?.audit?.policies?.length
+    ? payrollRunRaw.audit.policies
+    : payrollRunRaw?.policyTimeline || [];
+
   return {
     userBasic,
+    timezone: tz,
     period:         { type: 'month', year: y, month: m },
     payrollStatus,
     payrollRun:     normalisePayrollRun(payrollRunRaw),
@@ -890,12 +918,22 @@ employmentEndReason: user.employmentEndReason || null,
     // ✅ في الـ return
 days: normalisedDays,  // ← بدل normaliseDays(daysRaw, tz)
     leaves:         normaliseLeaves(leavesRaw),
-    overtime:       normaliseOvertime(overtimeRaw),
+    // overtime:       normaliseOvertime(overtimeRaw),
+    overtime:       normaliseOvertime(reportOvertime),
+
     leaveBalance:   normaliseLeaveBalance(leaveYearRaw),
      feedback:        feedbackSummary, 
+// attendancePolicies:
+//   await enrichPoliciesWithBranchNames(
+//     payrollRunRaw?.policyTimeline || [],
+//     tenantId
+//   ),
+
 attendancePolicies:
   await enrichPoliciesWithBranchNames(
-    payrollRunRaw?.policyTimeline || [],
+    normaliseAttendancePolicyTimeline(
+      attendancePolicySource
+    ),
     tenantId
   ),
   // overtimePolicies,

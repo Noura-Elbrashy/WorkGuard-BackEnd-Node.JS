@@ -624,21 +624,39 @@ function buildAttendanceSheet(
   const t = attendanceStats || {};
 
   ws.columns = [
-    { width: 20 },
-    { width: 18 },
-    { width: 18 },
-    { width: 18 },
-    { width: 18 },
-    { width: 22 },
-    { width: 12 },
-    { width: 12 },
-    { width: 12 },
-    { width: 12 },
-    { width: 55 },
-    { width: 12 },
-    { width: 18 },
-    { width: 35 },
-  ];
+  { width: 14 }, // Date
+  { width: 10 }, // Day
+  { width: 18 }, // Status
+
+  { width: 34 }, // Check In
+  { width: 34 }, // Check Out
+
+  { width: 28 }, // Deductions
+  { width: 15 }, // Break Time
+  { width: 15 }, // OT In
+  { width: 15 }, // OT Out
+
+  { width: 12 }, // Mode
+  { width: 58 }, // Branch / Notes
+];
+
+  // ws.columns = [
+  //   { width: 14 },
+  //   { width: 10 },
+  //   { width: 18 },
+  //   { width:  34 },
+  //   { width:  34 },
+    
+  //   { width: 22 },
+  //   { width: 12 },
+  //   { width: 12 },
+  //   { width: 12 },
+  //   { width: 12 },
+  //   { width: 55 },
+  //   { width: 12 },
+  //   { width: 18 },
+  //   { width: 35 },
+  // ];
 
   titleRow(
     ws,
@@ -843,27 +861,424 @@ function buildAttendanceSheet(
     a.date.localeCompare(b.date)
   );
 
+
+  /* ============================================================
+   AUTO ROW HEIGHT
+   يحسب الأسطر الفعلية تقريبًا بعد الـ wrap داخل Excel
+============================================================ */
+
+// const estimateWrappedLines = (
+//   value,
+//   columnWidth,
+//   charsPerWidthUnit = 1
+// ) => {
+//   if (value == null || value === '') return 1;
+
+//   const text = String(value);
+
+//   const lines = text.split('\n');
+
+//   const charsPerLine = Math.max(
+//     8,
+//     Math.floor(columnWidth * charsPerWidthUnit)
+//   );
+
+//   return lines.reduce((total, line) => {
+//     if (!line) return total + 1;
+
+//     return total +
+//       Math.max(
+//         1,
+//         Math.ceil(line.length / charsPerLine)
+//       );
+//   }, 0);
+// };
+
+// const getAutoRowHeight = ({
+//   checkIn,
+//   checkOut,
+//   deductions,
+//   notes,
+// }) => {
+
+//   const lineCounts = [
+//     estimateWrappedLines(checkIn, 34),
+//     estimateWrappedLines(checkOut, 34),
+//     estimateWrappedLines(deductions, 24),
+//     estimateWrappedLines(notes, 58),
+//   ];
+
+//   const lines = Math.max(
+//     ...lineCounts,
+//     1
+//   );
+
+//   // 15–16 تقريبًا لكل سطر عند font 8.5
+//   return Math.min(
+//     420,
+//     Math.max(
+//       20,
+//       lines * 16
+//     )
+//   );
+// };
+
+
+const RECORD_SEPARATOR = '\n\n';
+
+
   sortedDays.forEach(day => {
     const bg =
       DAY_FILL[
         day.decisionType
       ] || WHITE;
 
-    const notes = [
-      ...(day.adminNotes || []),
+//      const attendanceRecordNotes =
+//   (day.attendanceRecords || [])
+//     .flatMap(record => [
+//       ...(record.notes || []),
+//       ...(record.adminNotes || []),
+//     ])
+//     .filter(Boolean);
 
-      day.adminOverride
-        ? `Override: ${day.adminOverride.decision}`
-        : null,
+// const branchNames =
+//   (day.branchesVisited || [])
+//     .map(branch => branch.name)
+//     .filter(Boolean);
 
-      (day.branchesVisited || [])
-        .map(branch => branch.name)
-        .join(', '),
+//     const notes = [
+//         branchNames.length
+//     ? `Branches: ${branchNames.join(', ')}`
+//     : null,
+
+//   ...attendanceRecordNotes,
+
+//       ...(day.adminNotes || []),
+
+//       day.adminOverride
+//         ? `Override: ${day.adminOverride.decision}`
+//         : null,
+
+//   ...(day.transits || []).map(tr =>
+//     tr.deductionMinutes
+//       ? `Transit ${tr.fromBranchName || ''} → ${tr.toBranchName || ''} (${tr.deductionMinutes}m)`
+//       : null
+//   ),
+//       // (day.branchesVisited || [])
+//       //   .map(branch => branch.name)
+//       //   .join(', '),
+//     ]
+//       .filter(Boolean)
+//       .join(' | ');
+
+/* ============================================================
+   ATTENDANCE RECORDS
+   كل سجلات اليوم — مش أول Check-In / آخر Check-Out فقط
+============================================================ */
+
+const attendanceRecords =
+  Array.isArray(day.attendanceRecords)
+    ? day.attendanceRecords
+    : [];
+
+/* ------------------------------------------------------------
+   CHECK-IN DISPLAY
+------------------------------------------------------------ */
+
+// const checkInLines = attendanceRecords
+//   .map(record => {
+//     const tz =
+//       record.branchTimezone ||
+//       day.shiftTimezone ||
+//       TZ;
+
+//     const branch =
+//       record.branchName
+//         ? ` — ${record.branchName}`
+//         : '';
+
+//     const invalidated =
+//       record.invalidated
+//         ? ` — INVALIDATED${
+//             record.invalidatedReason
+//               ? `: ${record.invalidatedReason}`
+//               : ''
+//           }`
+//         : '';
+
+//     if (!record.checkInTime) {
+//       return `No Check-in${branch}${invalidated}`;
+//     }
+
+//     return (
+//       `${fmtTime(record.checkInTime, tz)}` +
+//       `${branch}` +
+//       `${invalidated}`
+//     );
+//   })
+//   .filter(Boolean);
+
+// /* ------------------------------------------------------------
+//    CHECK-OUT DISPLAY
+// ------------------------------------------------------------ */
+
+// const checkOutLines = attendanceRecords
+//   .map(record => {
+//     const tz =
+//       record.branchTimezone ||
+//       day.shiftTimezone ||
+//       TZ;
+
+//     const branch =
+//       record.branchName
+//         ? ` — ${record.branchName}`
+//         : '';
+
+//     const invalidated =
+//       record.invalidated
+//         ? ` — INVALIDATED${
+//             record.invalidatedReason
+//               ? `: ${record.invalidatedReason}`
+//               : ''
+//           }`
+//         : '';
+
+//     if (!record.checkOutTime) {
+//       return `No Check-out${branch}${invalidated}`;
+//     }
+
+//     return (
+//       `${fmtTime(record.checkOutTime, tz)}` +
+//       `${branch}` +
+//       `${invalidated}`
+//     );
+//   })
+//   .filter(Boolean);
+
+
+/* ============================================================
+   ATTENDANCE RECORD DISPLAY
+   ------------------------------------------------------------
+   القاعدة:
+   - كل سجل يظهر لوحده.
+   - INVALIDATED يظهر على نفس السجل.
+   - سبب الـ invalidation يظهر مرة واحدة فقط في Check In.
+   - Check Out يوضح INVALIDATED فقط بدون تكرار السبب.
+============================================================ */
+
+/* ------------------------------------------------------------
+   CHECK-IN DISPLAY
+------------------------------------------------------------ */
+const checkInLines = attendanceRecords
+  .map(record => {
+    const tz =
+      record.branchTimezone ||
+      day.shiftTimezone ||
+      TZ;
+
+    const branch =
+      record.branchName
+        ? ` • ${record.branchName}`
+        : '';
+
+    const invalidatedLabel =
+      record.invalidated
+        ? ' • INVALIDATED'
+        : '';
+
+    const reasonLine =
+      record.invalidated &&
+      record.invalidatedReason
+        ? `Reason: ${record.invalidatedReason}`
+        : null;
+
+    const recordNotes = [
+      ...(Array.isArray(record.notes)
+        ? record.notes
+        : record.notes
+          ? [String(record.notes)]
+          : []),
+
+      ...(Array.isArray(record.adminNotes)
+        ? record.adminNotes
+        : record.adminNotes
+          ? [String(record.adminNotes)]
+          : []),
+    ]
+      .filter(Boolean);
+
+    const time = record.checkInTime
+      ? fmtTime(record.checkInTime, tz)
+      : 'No Check-in';
+
+    return [
+      `${time}${branch}${invalidatedLabel}`,
+      reasonLine,
+      ...recordNotes.map(note => `Note: ${note}`),
     ]
       .filter(Boolean)
-      .join(' | ');
+      .join('\n');
+  })
+  .filter(Boolean);
 
 
+/* ------------------------------------------------------------
+   CHECK-OUT DISPLAY
+------------------------------------------------------------ */
+
+const checkOutLines = attendanceRecords
+  .map(record => {
+    const tz =
+      record.branchTimezone ||
+      day.shiftTimezone ||
+      TZ;
+
+    const branch =
+      record.branchName
+        ? ` • ${record.branchName}`
+        : '';
+
+    const invalidatedLabel =
+      record.invalidated
+        ? ' • INVALIDATED'
+        : '';
+
+    const time = record.checkOutTime
+      ? fmtTime(record.checkOutTime, tz)
+      : 'No Check-out';
+
+    return (
+      `${time}${branch}${invalidatedLabel}`
+    );
+  })
+  .filter(Boolean);
+
+
+  const checkInDisplay =
+  checkInLines.length
+    ? checkInLines.join(RECORD_SEPARATOR)
+    : '—';
+
+const checkOutDisplay =
+  checkOutLines.length
+    ? checkOutLines.join(RECORD_SEPARATOR)
+    : '—';
+
+/* ------------------------------------------------------------
+   RECORD NOTES
+   تظهر مرة واحدة فقط في Branch / Notes
+------------------------------------------------------------ */
+
+// const attendanceRecordNotes =
+//   attendanceRecords
+//     .flatMap(record => [
+//       ...(Array.isArray(record.notes)
+//         ? record.notes
+//         : record.notes
+//           ? [String(record.notes)]
+//           : []),
+
+//       ...(Array.isArray(record.adminNotes)
+//         ? record.adminNotes
+//         : record.adminNotes
+//           ? [String(record.adminNotes)]
+//           : []),
+//     ])
+//     .filter(Boolean);
+
+/* ------------------------------------------------------------
+   BRANCHES VISITED
+------------------------------------------------------------ */
+
+const branchNames =
+  (day.branchesVisited || [])
+    .map(branch => branch.name)
+    .filter(Boolean);
+
+/* ------------------------------------------------------------
+   DAY NOTES
+------------------------------------------------------------ */
+
+// const dayAdminNotes =
+//   Array.isArray(day.adminNotes)
+//     ? day.adminNotes
+//     : day.adminNotes
+//       ? [String(day.adminNotes)]
+//       : [];
+const dayAdminNotes =
+  Array.isArray(day.adminNotes)
+    ? day.adminNotes
+    : day.adminNotes
+      ? [String(day.adminNotes)]
+      : [];
+/* ------------------------------------------------------------
+   TRANSIT
+------------------------------------------------------------ */
+
+const transitNotes =
+  (day.transits || [])
+    .map(transit => {
+
+      if (!transit) {
+        return null;
+      }
+
+      const from =
+        transit.fromBranchName || '';
+
+      const to =
+        transit.toBranchName || '';
+
+      const actual =
+        Number(transit.gapMinutes || 0);
+
+      const deducted =
+        Number(transit.deductionMinutes || 0);
+
+      const allowed =
+        Math.max(
+          0,
+          actual - deducted
+        );
+
+      if (deducted <= 0) {
+        return (
+          `Transit ${from} → ${to}: ` +
+          `${fmtMin(actual)} ` +
+          `(Actual ${fmtMin(actual)}, ` +
+          `Allowed ${fmtMin(allowed)})`
+        );
+      }
+
+      return (
+        `Transit ${from} → ${to}: ` +
+        `${fmtMin(deducted)} deducted ` +
+        `(Actual ${fmtMin(actual)}, ` +
+        `Allowed ${fmtMin(allowed)})`
+      );
+    })
+    .filter(Boolean);
+
+/* ------------------------------------------------------------
+   FINAL NOTES
+   كل معلومة عامة تظهر مرة واحدة فقط
+------------------------------------------------------------ */
+
+const notesLines = [
+  branchNames.length
+    ? `Branches: ${branchNames.join(', ')}`
+    : null,
+
+  // ...attendanceRecordNotes,
+
+  ...dayAdminNotes,
+
+  day.adminOverride
+    ? `Override: ${day.adminOverride.decision}`
+    : null,
+
+  ...transitNotes,
+].filter(Boolean);
  
 const status = renderDayStatus(day);
     // const status =
@@ -906,90 +1321,209 @@ const status = renderDayStatus(day);
       .filter(Boolean)
       .join('\n');
 
+    // const row = ws.addRow([
+    //   day.date,
+
+    //   (day.weekday || '').slice(
+    //     0,
+    //     3
+    //   ),
+
+    //   status,
+
+    //   fmtTime(
+    //     day.firstCheckInTime,
+    //     day.firstCheckInTimezone ||
+    //       day.shiftTimezone ||
+    //       TZ
+    //   ),
+
+    //   fmtTime(
+    //     day.lastCheckOutTime,
+    //     day.lastCheckOutTimezone ||
+    //       day.shiftTimezone ||
+    //       TZ
+    //   ),
+
+    //   deductions || '—',
+
+    //   day.totalGapMinutes
+    //     ? fmtMin(day.totalGapMinutes)
+    //     : '',
+
+    //   day.earlyArrivalMinutes
+    //     ? fmtMin(
+    //         day.earlyArrivalMinutes
+    //       )
+    //     : '',
+
+    //   day.lateDepartureMinutes
+    //     ? fmtMin(
+    //         day.lateDepartureMinutes
+    //       )
+    //     : '',
+
+    //   day.workMode === 'REMOTE'
+    //     ? 'Remote'
+    //     : 'Onsite',
+
+    //   notes,
+    // ]);
+
+
     const row = ws.addRow([
-      day.date,
+  day.date,
 
-      (day.weekday || '').slice(
-        0,
-        3
-      ),
+  (day.weekday || '').slice(
+    0,
+    3
+  ),
 
-      status,
+  status,
 
-      fmtTime(
-        day.firstCheckInTime,
-        day.firstCheckInTimezone ||
-          day.shiftTimezone ||
-          TZ
-      ),
+  checkInDisplay,
 
-      fmtTime(
-        day.lastCheckOutTime,
-        day.lastCheckOutTimezone ||
-          day.shiftTimezone ||
-          TZ
-      ),
+checkOutDisplay,
 
-      deductions || '—',
+  // checkInLines.length
+  //   ? checkInLines.join('\n')
+  //   : '—',
 
-      day.totalGapMinutes
-        ? fmtMin(day.totalGapMinutes)
-        : '',
+  // checkOutLines.length
+  //   ? checkOutLines.join('\n')
+  //   : '—',
 
-      day.earlyArrivalMinutes
-        ? fmtMin(
-            day.earlyArrivalMinutes
-          )
-        : '',
+  deductions || '—',
 
-      day.lateDepartureMinutes
-        ? fmtMin(
-            day.lateDepartureMinutes
-          )
-        : '',
+  day.totalGapMinutes
+    ? fmtMin(day.totalGapMinutes)
+    : '—',
 
-      day.workMode === 'REMOTE'
-        ? 'Remote'
-        : 'Onsite',
+  day.earlyArrivalMinutes
+    ? fmtMin(
+        day.earlyArrivalMinutes
+      )
+    : '—',
 
-      notes,
-    ]);
+  day.lateDepartureMinutes
+    ? fmtMin(
+        day.lateDepartureMinutes
+      )
+    : '—',
 
-    row.height = deductions
-      ? Math.max(
-          16,
-          deductions.split('\n')
-            .length * 14
-        )
-      : 16;
+  day.workMode === 'REMOTE'
+    ? 'Remote'
+    : 'Onsite',
+
+  notesLines.length
+    ? notesLines.join('\n')
+    : '—',
+]);
+
+    // row.height = deductions
+    //   ? Math.max(
+    //       16,
+    //       deductions.split('\n')
+    //         .length * 14
+    //     )
+    //   : 16;
+    /* ============================================================
+   AUTO ROW HEIGHT
+============================================================ */
+
+const countDisplayLines = value =>
+  String(value || '—').split('\n').length;
+
+const lineCount = Math.max(
+  countDisplayLines(checkInDisplay),
+  countDisplayLines(checkOutDisplay),
+  countDisplayLines(deductions),
+  countDisplayLines(notesLines.join('\n')),
+  1
+);
+
+row.height = Math.min(
+  420,
+  Math.max(
+    22,
+    lineCount * 18
+  )
+);
+
+// row.height = getAutoRowHeight({
+//   checkIn: checkInLines.join('\n'),
+//   checkOut: checkOutLines.join('\n'),
+//   deductions,
+//   notes: notesLines.join('\n'),
+// });
+    // row.eachCell(
+    //   { includeEmpty: true },
+    //   cell => {
+    //     cell.fill = fill(bg);
+
+    //     cell.font = {
+    //       size: 8.5,
+    //     };
+
+    //     cell.alignment = center();
+
+    //     cell.border =
+    //       hairBorder();
+    //   }
+    // );
+
+    // row.getCell(6).alignment = {
+    //   horizontal: 'left',
+    //   vertical: 'middle',
+    //   wrapText: true,
+    // };
+
+    // row.getCell(11).alignment =
+    //   {
+    //     horizontal: 'left',
+    //     vertical: 'middle',
+    //   };
+
 
     row.eachCell(
-      { includeEmpty: true },
-      cell => {
-        cell.fill = fill(bg);
+  { includeEmpty: true },
+  cell => {
+    cell.fill = fill(bg);
 
-        cell.font = {
-          size: 8.5,
-        };
-
-        cell.alignment = center();
-
-        cell.border =
-          hairBorder();
-      }
-    );
-
-    row.getCell(6).alignment = {
-      horizontal: 'left',
-      vertical: 'middle',
-      wrapText: true,
+    cell.font = {
+      size: 8.5,
     };
 
-    row.getCell(11).alignment =
-      {
-        horizontal: 'left',
-        vertical: 'middle',
-      };
+    cell.alignment = center();
+
+    cell.border =
+      hairBorder();
+  }
+);
+
+row.getCell(4).alignment = {
+  horizontal: 'left',
+  vertical: 'top',
+  wrapText: true,
+};
+
+row.getCell(5).alignment = {
+  horizontal: 'left',
+  vertical: 'top',
+  wrapText: true,
+};
+
+row.getCell(6).alignment = {
+  horizontal: 'left',
+  vertical: 'top',
+  wrapText: true,
+};
+
+row.getCell(11).alignment = {
+  horizontal: 'left',
+  vertical: 'top',
+  wrapText: true,
+};
   });
 
   /*

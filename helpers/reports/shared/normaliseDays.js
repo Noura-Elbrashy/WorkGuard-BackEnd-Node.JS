@@ -93,6 +93,35 @@ const weekday = WEEKDAYS[dateObj.getUTCDay()];
     }
   : null,
 
+  attendanceRecords: (
+  d.attendanceRecords ||
+  d.attendanceRecordsSnapshot ||
+  []
+).map(r => ({
+  id: r.id || r._id || null,
+
+  checkInTime: r.checkInTime || null,
+  checkOutTime: r.checkOutTime || null,
+
+  branchId: r.branchId || null,
+  branchName: r.branchName || null,
+  branchTimezone: r.branchTimezone || null,
+  // ✅ ملاحظات السجل نفسه
+  notes: r.notes || null,
+ adminNotes: Array.isArray(r.adminNotes)
+    ? r.adminNotes
+    : r.adminNotes
+      ? [String(r.adminNotes)]
+      : [],
+        // ✅ حالة السجل وقت الـ snapshot
+
+  invalidated: !!r.invalidated,
+  invalidatedReason:
+    r.invalidatedReason || null,
+
+  adminOverride:
+    r.adminOverride || null,
+})),
       branchesVisited: (d.branchesVisited || []).map(b => ({ id: b.branch, name: b.name })),
       attendanceCount: d.attendanceCount || 0, allInvalid: d.allInvalid || false, payrollLocked: d.payrollLocked || false,
     };

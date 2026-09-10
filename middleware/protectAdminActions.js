@@ -1,6 +1,6 @@
 const mongoose = require('mongoose');
 const User = require('../models/User');
-
+const Attendance = require('../models/Attendance');
 module.exports = async function protectAdminActions(req, res, next) {
   try {
     const currentUser = req.user;
@@ -10,14 +10,76 @@ module.exports = async function protectAdminActions(req, res, next) {
     const tenantId = req.tenantId;
 
     // 🧠 استخرج الـ target user من أي مكان
-    const targetUserId =
-      req.params.userId ||
-      req.params.id ||
-      req.body.userId ||
-      req.body.user ||
-      req.query.userId ||
-      req.query.user ||
-      null;
+    // const targetUserId =
+    //   req.params.userId ||
+    //   req.params.id ||
+    //   req.body.userId ||
+    //   req.body.user ||
+    //   req.query.userId ||
+    //   req.query.user ||
+    //   null;
+/* ============================================================
+   Resolve target user safely
+   IMPORTANT:
+   /attendance/attendance/:id
+   req.params.id = Attendance ID
+   وليس User ID
+============================================================ */
+
+let targetUserId =
+  req.params.userId ||
+  req.body.userId ||
+  req.body.user ||
+  req.query.userId ||
+  req.query.user ||
+  null;
+
+/* ============================================================
+   Attendance Edit special case
+   لا يؤثر على أي route آخر يستخدم params.id كـ User ID
+============================================================ */
+
+const isAttendanceEdit =
+  req.method === 'PATCH' &&
+  req.route?.path === '/attendance/:id';
+
+if (isAttendanceEdit && req.params.id) {
+
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(400).json({
+      message: 'Invalid attendance record id'
+    });
+  }
+
+  const attendance = await Attendance.findOne({
+    _id: req.params.id,
+    tenantId
+  })
+    .select('user')
+    .lean();
+
+  if (!attendance) {
+    return res.status(404).json({
+      message: 'Attendance record not found'
+    });
+  }
+
+  if (!attendance.user) {
+    return res.status(404).json({
+      message: 'Related user not found'
+    });
+  }
+
+  targetUserId = attendance.user;
+}
+
+/* ============================================================
+   Existing behavior for all other routes
+============================================================ */
+
+if (!targetUserId && req.params.id) {
+  targetUserId = req.params.id;
+}
 
     // لو مفيش target خلاص
     if (!targetUserId) return next();
@@ -40,12 +102,18 @@ module.exports = async function protectAdminActions(req, res, next) {
       isAdmin && currentUser.adminScope?.type === 'GLOBAL';
 
     // 🔥 1. منع أي self action للـ Branch Admin
-    if (isBranchAdmin && isSelfAction) {
-      return res.status(403).json({
-        message: 'Branch admin cannot perform actions on themselves',
-      });
-    }
-
+    // if (isBranchAdmin && isSelfAction) {
+    //   return res.status(403).json({
+    //     message: 'Branch admin cannot perform actions on themselves',
+    //   });
+    // }
+if (isBranchAdmin && isSelfAction) {
+  return res.status(403).json({
+    message: isAttendanceEdit
+      ? 'Branch admin cannot modify their own attendance'
+      : 'Branch admin cannot perform actions on themselves',
+  });
+}
     // 🔥 2. لو Global Admin → تمام
     if (isGlobalAdmin) return next();
 

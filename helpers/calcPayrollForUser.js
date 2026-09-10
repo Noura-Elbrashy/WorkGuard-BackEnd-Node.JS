@@ -1417,6 +1417,8 @@ const mongoose = require('mongoose');
 
 const User                   = require('../models/User');
 const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
+const Attendance = require('../models/Attendance');
+
 const OvertimeEntry          = require('../models/OvertimeEntry');
 const getHolidaysMap         = require('../helpers/getHolidaysMap');
 
@@ -1431,6 +1433,7 @@ const calcExpectedWorkingDays = require('./calcExpectedWorkingDays');
 
 const Branch = require('../models/Branch');
 const Tenant = require('../models/Tenant');
+
 /* ============================================================
    🔁 Decision Resolver — SOURCE OF TRUTH
 ============================================================ */
@@ -1603,6 +1606,46 @@ date: { $gte: startDate, $lt: endDate },
   if (tenantId) summaryQuery.tenantId = tenantId;
 
   const summaries = await DailyAttendanceSummary.find(summaryQuery).lean();
+
+  const attendanceIds = [
+  ...new Set(
+    summaries.flatMap(s =>
+      Array.isArray(s.records)
+        ? s.records.map(id => String(id))
+        : []
+    )
+  )
+];
+
+const attendanceRecords = attendanceIds.length
+  ? await Attendance.find({
+      tenantId,
+      user: userId,
+      _id: { $in: attendanceIds }
+    })
+      .select(`
+        _id
+        branch
+        checkInTime
+        checkOutTime
+        notes
+        adminNotes
+        workMode
+        invalidated
+        invalidatedReason
+        invalidatedAt
+        adminOverride
+      `)
+      .populate('branch', 'name timezone')
+      .lean()
+  : [];
+
+const attendanceById = new Map(
+  attendanceRecords.map(record => [
+    String(record._id),
+    record
+  ])
+);
 
 // const dynamicBranchId =
 //    summaries?.find(s => s.branch)?.branch || effectiveBranchId || null;
@@ -1821,6 +1864,48 @@ const currentDate = normalizeDay(
     const summary     = summaryMap.get(dayTs);
 
 
+
+
+
+    // ============================================================
+// 📌 Daily date-specific OT / Bonus
+// Display only — does NOT affect any payroll calculation.
+// ============================================================
+const dayData = overtimeMap.get(dayTs) || { ot: [], bonus: [] };
+
+const dayOT = dayData.ot;
+const dayBonus = dayData.bonus;
+
+const dayOTTotal = dayOT.reduce(
+  (sum, e) => sum + Number(e.amount || 0),
+  0
+);
+
+const dayBonusTotal = dayBonus.reduce(
+  (sum, e) => sum + Number(e.amount || 0),
+  0
+);
+
+const attachDailyOvertimeBonus = (row) => {
+  row.overtime = {
+    total: Number(dayOTTotal.toFixed(2)),
+    entries: dayOT
+  };
+
+  row.bonus = {
+    total: Number(dayBonusTotal.toFixed(2)),
+    entries: dayBonus
+  };
+
+  row.hasOvertime = dayOT.length > 0;
+  row.hasBonus = dayBonus.length > 0;
+
+  return row;
+};
+
+
+
+
     // ✅ فحص فترة التوظيف — أولوية على أي حاجة تانية
     const employedToday = isInsideEmployment(employmentPeriods, currentDate, normalizeDay, tz);
 
@@ -1947,10 +2032,19 @@ let policyTZ = snap.timezone || 'UTC';
       // ثابت جوه policyTimeline — عشان تقارير الشهور القديمة تفضل
       // عارضة اسم الفرع زي ما كان وقتها، حتى لو الفرع اتغيّر اسمه بعد كده
       let branchNameSnapshot = null;
-      if (snap?.scope === 'branch' && snap?.scopeId) {
-        const branchDoc = await Branch.findById(snap.scopeId).select('name').lean();
-        branchNameSnapshot = branchDoc?.name || null;
-      }
+
+if (snap?.scope === 'branch' && snap?.scopeId) {
+  const matchedBranch = (summary.branchesVisited || []).find(
+    b => String(b.branch) === String(snap.scopeId)
+  );
+
+  branchNameSnapshot = matchedBranch?.name || null;
+}
+
+      // if (snap?.scope === 'branch' && snap?.scopeId) {
+      //   const branchDoc = await Branch.findById(snap.scopeId).select('name').lean();
+      //   branchNameSnapshot = branchDoc?.name || null;
+      // }
 
 // if (snap?.scope === 'branch' && summary?.branch) {
 //   const branchDoc = await Branch.findById(summary.branch).select('timezone').lean();
@@ -2026,12 +2120,147 @@ let policyTZ = snap.timezone || 'UTC';
       }
     }
 
-    const row = {
-      date: currentDate, decisionType: decision,
-      deductions: { late: 0, earlyLeave: 0, transit: 0, absence: 0 }, total: 0,
-      workMode:        summary.workMode === 'REMOTE' ? 'REMOTE' : 'ONSITE',
-      nonWorkingReason: decision === 'NON_WORKING_DAY' ? (summary.nonWorkingReason || 'WEEKLY_OFF') : null,
-    };
+    // const row = {
+    //   date: currentDate, decisionType: decision,
+    //   deductions: { late: 0, earlyLeave: 0, transit: 0, absence: 0 }, total: 0,
+    //   workMode:        summary.workMode === 'REMOTE' ? 'REMOTE' : 'ONSITE',
+    //   nonWorkingReason: decision === 'NON_WORKING_DAY' ? (summary.nonWorkingReason || 'WEEKLY_OFF') : null,
+    // };
+
+
+const row = attachDailyOvertimeBonus({
+  date: currentDate,
+  decisionType: decision,
+
+  hasCheckIn: !!summary.hasCheckIn,
+  hasCheckOut: !!summary.hasCheckOut,
+
+  firstCheckInTime: summary.firstCheckInTime || null,
+  lastCheckOutTime: summary.lastCheckOutTime || null,
+
+  firstCheckInTimezone: summary.firstCheckInTimezone || null,
+  lastCheckOutTimezone: summary.lastCheckOutTimezone || null,
+  shiftTimezone: summary.shiftTimezone || null,
+
+  // ✅ Branches visited during this day
+  branchesVisited:
+    (summary.branchesVisited || []).map(branch => ({
+      id: branch.branch || null,
+      name: branch.name || null,
+      timezone: branch.timezone || null,
+    })),
+
+  // ✅ Transit details
+  transits:
+    (summary.transits || []).map(transit => ({
+      fromBranchName: transit.fromBranchName || null,
+      toBranchName: transit.toBranchName || null,
+      gapMinutes: Number(transit.gapMinutes || 0),
+      threshold: Number(transit.threshold || 0),
+      deductionMinutes: Number(transit.deductionMinutes || 0),
+      paid: transit.paid ?? false,
+    })),
+
+  // ✅ Snapshot of notes belonging to individual Attendance records
+ attendanceRecords:
+  (summary.records || [])
+    .map(recordId =>
+      attendanceById.get(String(recordId))
+    )
+    .filter(Boolean)
+    .map(record => ({
+      id: String(record._id),
+
+      checkInTime: record.checkInTime || null,
+      checkOutTime: record.checkOutTime || null,
+
+      branchId: record.branch?._id
+        ? String(record.branch._id)
+        : record.branch
+          ? String(record.branch)
+          : null,
+
+      branchName:
+        record.branch?.name || null,
+
+      branchTimezone:
+        record.branch?.timezone || null,
+
+      workMode:
+        record.workMode || 'ONSITE',
+
+      notes:
+        Array.isArray(record.notes)
+          ? record.notes
+          : [],
+
+      adminNotes:
+        Array.isArray(record.adminNotes)
+          ? record.adminNotes
+          : [],
+
+      invalidated:
+        !!record.invalidated,
+
+      invalidatedReason:
+        record.invalidatedReason || null,
+      invalidatedAt:
+        record.invalidatedAt || null,
+      adminOverride:
+        record.adminOverride || null,
+    })),
+
+// ── Attendance deduction minutes snapshot ──
+totalLateMinutes:
+  Number(summary.totalLateMinutes || 0),
+
+totalEarlyLeaveMinutes:
+  Number(summary.totalEarlyLeaveMinutes || 0),
+
+totalTransitDeductionMinutes:
+  Number(summary.totalTransitDeductionMinutes || 0),
+  // ── Break / gap snapshot ──
+totalGapMinutes:
+  Number(summary.totalGapMinutes || 0),
+totalGapDeductionMinutes:
+  Number(summary.totalGapDeductionMinutes || 0),
+gaps:
+  summary.gaps || [],
+
+  // Attendance details snapshot
+  earlyArrivalMinutes: Number(summary.earlyArrivalMinutes || 0),
+  lateDepartureMinutes: Number(summary.lateDepartureMinutes || 0),
+
+  breakTime: {
+    minutes: Number(summary.totalGapMinutes || 0),
+    gaps: summary.gaps || [],
+  },
+
+
+// ── Notes snapshot ──
+adminNotes:
+  summary.adminNotes || [],
+  notes: summary.adminNotes || [],
+
+  deductions: {
+    late: 0,
+    earlyLeave: 0,
+    transit: 0,
+    absence: 0,
+    gap: 0,
+    notEmployed: 0,
+    total: 0,
+  },
+
+  total: 0,
+
+  workMode: summary.workMode === 'REMOTE' ? 'REMOTE' : 'ONSITE',
+
+  nonWorkingReason:
+    decision === 'NON_WORKING_DAY'
+      ? (summary.nonWorkingReason || 'WEEKLY_OFF')
+      : null,
+});
 
     /* ===== Absence / Unpaid Leave ===== */
     if (decision === 'ABSENT_NO_PERMISSION' || decision === 'LEAVE_UNPAID') {
@@ -2144,30 +2373,30 @@ row.gap = gapMinutes > 0 ? {
 // && e.type === 'EXCEPTIONAL'
 // );
 
-const dayData = overtimeMap.get(dayTs) || { ot: [], bonus: [] };
+// const dayData = overtimeMap.get(dayTs) || { ot: [], bonus: [] };
 
-const dayOT = dayData.ot;
-const dayBonus = dayData.bonus;
+// const dayOT = dayData.ot;
+// const dayBonus = dayData.bonus;
 
 
-// 🧮 totals
-const dayOTTotal = dayOT.reduce((sum, e) => sum + (e.amount || 0), 0);
-const dayBonusTotal = dayBonus.reduce((sum, e) => sum + (e.amount || 0), 0);
+// // 🧮 totals
+// const dayOTTotal = dayOT.reduce((sum, e) => sum + (e.amount || 0), 0);
+// const dayBonusTotal = dayBonus.reduce((sum, e) => sum + (e.amount || 0), 0);
 
-// ✨ ضيفيهم للـ row
-row.overtime = {
-  total: Number(dayOTTotal.toFixed(2)),
-  entries: dayOT
-};
+// // ✨ ضيفيهم للـ row
+// row.overtime = {
+//   total: Number(dayOTTotal.toFixed(2)),
+//   entries: dayOT
+// };
 
-row.bonus = {
-  total: Number(dayBonusTotal.toFixed(2)),
-  entries: dayBonus
-};
+// row.bonus = {
+//   total: Number(dayBonusTotal.toFixed(2)),
+//   entries: dayBonus
+// };
 
-// 🚩 flags (مهمين للفرونت)
-row.hasOvertime = dayOT.length > 0;
-row.hasBonus = dayBonus.length > 0;
+// // 🚩 flags (مهمين للفرونت)
+// row.hasOvertime = dayOT.length > 0;
+// row.hasBonus = dayBonus.length > 0;
 
     dailyBreakdown.push(row);
   }

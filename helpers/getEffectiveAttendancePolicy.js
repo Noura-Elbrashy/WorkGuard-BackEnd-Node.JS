@@ -946,6 +946,9 @@ date = summaryDate;
  // result.capturedAt = normalizeDay(new Date(), tz);
 
   result.scopeName           = scopeName;
+result.name = winningPolicy?.name || null;
+result.effectiveFrom = winningPolicy?.effectiveFrom || null;
+result.effectiveTo = winningPolicy?.effectiveTo || null;
 
   policyCache.set(cacheKey, { data: result, expiresAt: Date.now() + POLICY_TTL });
   return result;

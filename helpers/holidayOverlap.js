@@ -1,55 +1,6 @@
 
 // const Holiday = require('../models/Holiday');
-
-
-// exports.checkHolidayOverlap = async ({
-//   startDate,
-//   endDate,
-//   scope,
-//   branch,
-//   user,
-//   excludeId = null,
-//   mode = 'create',      // create | update | activate
-//   context = 'single'    // single | plan
-// }) => {
-//   const query = {
-//     scope,
-//     startDate: { $lte: endDate },
-//     endDate: { $gte: startDate }
-//   };
-
-//   if (mode === 'activate') {
-//     query.status = 'active';
-//   } else if (mode === 'create' || mode === 'update') {
-//     query.status =
-//       context === 'plan'
-//         ? ['active']
-//         : ['active', 'draft'];
-//   }
-
-//   if (scope === 'branch') {
-//     query.branch = branch;
-//   }
-
-//   if (scope === 'user') {
-//     query.user = user;
-//   }
-
-//   if (excludeId) {
-//     query._id = { $ne: excludeId };
-//   }
-
-//   return Holiday.exists(query);
-// };
- 
-
-
-// helpers/holidayOverlap.js
-// ✅ tenantId مطلوب — overlap check داخل نفس الشركة بس
-
-
-
-// const Holiday = require('../models/Holiday');
+// const { normalizeDay, isValidTimezone } = require('../helpers/normalizeDay');
 
 // exports.checkHolidayOverlap = async ({
 //   tenantId,
@@ -59,16 +10,37 @@
 //   branch,
 //   user,
 //   excludeId = null,
-//   mode      = 'create',
-//   context   = 'single',
+//   mode = 'create',
+//   context = 'single',
+//   timezone = null
 // }) => {
 //   if (!tenantId) throw new Error('[checkHolidayOverlap] tenantId is required');
+
+// // if (!isValidTimezone(timezone)) {
+// //   timezone = 'UTC';
+// // }
+
+// if (!isValidTimezone(timezone)) {
+//   throw new Error('[checkHolidayOverlap] invalid timezone');
+// }
+
+//   // ✅ normalize التواريخ
+//   const start = normalizeDay(startDate, timezone);
+//   const end   = normalizeDay(endDate, timezone);
+
+// if (!start || !end) {
+//   throw new Error('[checkHolidayOverlap] Invalid date range');
+// }
+
+// if (end < start) {
+//   throw new Error('[checkHolidayOverlap] endDate must be >= startDate');
+// }
 
 //   const query = {
 //     tenantId,
 //     scope,
-//     startDate: { $lte: endDate },
-//     endDate:   { $gte: startDate },
+//     startDate: { $lte: end },
+//     endDate:   { $gte: start },
 //   };
 
 //   if (mode === 'activate') {
@@ -87,9 +59,14 @@
 // };
 
 
-//-------------------------------tz
+
+// helpers/checkHolidayOverlap.js
+
 const Holiday = require('../models/Holiday');
-const { normalizeDay, isValidTimezone } = require('../helpers/normalizeDay');
+const {
+  normalizeDay,
+  isValidTimezone,
+} = require('../helpers/normalizeDay');
 
 exports.checkHolidayOverlap = async ({
   tenantId,
@@ -101,48 +78,136 @@ exports.checkHolidayOverlap = async ({
   excludeId = null,
   mode = 'create',
   context = 'single',
-  timezone = null
+  timezone = null,
 }) => {
-  if (!tenantId) throw new Error('[checkHolidayOverlap] tenantId is required');
+  if (!tenantId) {
+    throw new Error(
+      '[checkHolidayOverlap] tenantId is required'
+    );
+  }
 
-// if (!isValidTimezone(timezone)) {
-//   timezone = 'UTC';
-// }
+  if (!isValidTimezone(timezone)) {
+    throw new Error(
+      '[checkHolidayOverlap] invalid timezone'
+    );
+  }
 
-if (!isValidTimezone(timezone)) {
-  throw new Error('[checkHolidayOverlap] invalid timezone');
-}
+  const start = normalizeDay(
+    startDate,
+    timezone
+  );
 
-  // ✅ normalize التواريخ
-  const start = normalizeDay(startDate, timezone);
-  const end   = normalizeDay(endDate, timezone);
+  const end = normalizeDay(
+    endDate,
+    timezone
+  );
 
-if (!start || !end) {
-  throw new Error('[checkHolidayOverlap] Invalid date range');
-}
+  if (!start || !end) {
+    throw new Error(
+      '[checkHolidayOverlap] Invalid date range'
+    );
+  }
 
-if (end < start) {
-  throw new Error('[checkHolidayOverlap] endDate must be >= startDate');
-}
+  if (end < start) {
+    throw new Error(
+      '[checkHolidayOverlap] endDate must be >= startDate'
+    );
+  }
 
   const query = {
     tenantId,
     scope,
-    startDate: { $lte: end },
-    endDate:   { $gte: start },
   };
+
+  /* ============================================================
+     ACTIVATE
+
+     Only active holidays matter when activating a draft.
+  ============================================================ */
 
   if (mode === 'activate') {
     query.status = 'active';
-  } else if (mode === 'create' || mode === 'update') {
-    query.status = context === 'plan'
-      ? { $in: ['active'] }
-      : { $in: ['active', 'draft'] };
+
+    query.startDate = {
+      $lte: end,
+    };
+
+    query.endDate = {
+      $gte: start,
+    };
   }
 
-  if (scope === 'branch') query.branch = branch;
-  if (scope === 'user')   query.user   = user;
-  if (excludeId)          query._id    = { $ne: excludeId };
+  /* ============================================================
+     CREATE / UPDATE
+
+     Active + Draft:
+       normal full-range overlap
+
+     Cancelled:
+       only the part before cancelFrom remains effective
+  ============================================================ */
+
+  else if (
+    mode === 'create' ||
+    mode === 'update'
+  ) {
+    const normalStatuses =
+      context === 'plan'
+        ? ['active']
+        : ['active', 'draft'];
+
+    query.$or = [
+      /* Active / Draft */
+      {
+        status: {
+          $in: normalStatuses,
+        },
+
+        startDate: {
+          $lte: end,
+        },
+
+        endDate: {
+          $gte: start,
+        },
+      },
+
+      /* Cancelled — remaining effective range */
+      {
+        status: 'cancelled',
+
+        startDate: {
+          $lte: end,
+        },
+
+        cancelFrom: {
+          $gt: start,
+        },
+      },
+    ];
+  }
+
+  /* ============================================================
+     SCOPE
+  ============================================================ */
+
+  if (scope === 'branch') {
+    query.branch = branch;
+  }
+
+  if (scope === 'user') {
+    query.user = user;
+  }
+
+  /* ============================================================
+     UPDATE SELF-EXCLUSION
+  ============================================================ */
+
+  if (excludeId) {
+    query._id = {
+      $ne: excludeId,
+    };
+  }
 
   return Holiday.exists(query);
 };

@@ -102,6 +102,17 @@ employeeSnapshot: {
 
 overtime: {
   total: { type: Number, default: 0 },
+
+   actualMinutes: {
+    type: Number,
+    default: 0
+  },
+
+  paidMinutes: {
+    type: Number,
+    default: 0
+  },
+   
   breakdown: [{ type: mongoose.Schema.Types.Mixed }],
 
   policyTimeline: [

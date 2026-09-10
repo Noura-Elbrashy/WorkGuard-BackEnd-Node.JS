@@ -936,9 +936,15 @@ if (!employedDuringPayrollMonth) {
                     [],
 
                   audit: {
-                    source:
-                      payroll.audit?.source,
-                  },
+  source:
+    payroll.audit?.source || null,
+
+  daily:
+    payroll.audit?.daily || [],
+
+  policies:
+    payroll.audit?.policies || [],
+},
 
 
                   employeeSnapshot,

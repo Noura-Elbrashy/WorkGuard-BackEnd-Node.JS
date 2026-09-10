@@ -1,171 +1,116 @@
 
+// // helpers/isHoliday.js
+ 
+
+
 // const Holiday = require('../models/Holiday');
-// const normalizeDay = require('./normalizeDay');
+// const { normalizeDay, getDayBoundaries, resolveTimezone ,isValidTimezone} = require('./normalizeDay');
+// const Tenant = require('../models/Tenant');
+// const Branch = require('../models/Branch');
 
-// module.exports = async function isHoliday(date, branchId, userId) {
+// const PRIORITY = { user: 3, branch: 2, global: 1 };
+
+// module.exports = async function isHoliday(
+//   date,
+//   branchId,
+//   userId,
+//   tenantId,
+//   timezone // optional
+// ) {
 //   try {
-//     const dayStart = normalizeDay(date);
-//     const dayEnd = new Date(dayStart);
-//     dayEnd.setHours(23, 59, 59, 999);
+//     let tz = timezone;
 
+//     // ✅ fallback ذكي
+ 
 
-//     const query = {
-//         status: 'active',
-//       startDate: { $lte: dayEnd },
-//       endDate: { $gte: dayStart },
-//       $or: [{ scope: 'global' }]
-//     };
+// if (!isValidTimezone(tz)) {
+//   let tenant = null;
+//   let branch = null;
 
-//     if (branchId) {
-//       query.$or.push({ scope: 'branch', branch: branchId });
-//     }
-
-//     if (userId) {
-//       query.$or.push({ scope: 'user', user: userId });
-//     }
-
-//     const holidays = await Holiday.find(query).lean();
-//     if (!holidays.length) return null;
-
-//     const priorityOrder = { user: 3, branch: 2, global: 1 };
-
-//     holidays.sort(
-//       (a, b) =>
-//         (priorityOrder[b.scope] || 0) -
-//         (priorityOrder[a.scope] || 0)
-//     );
-
-//     return holidays[0];
-//   } catch (err) {
-//     console.error('isHoliday error:', err);
-//     return null;
+//   if (tenantId) {
+//     tenant = await Tenant.findById(tenantId).select('timezone').lean();
 //   }
-// };
 
+//   if (branchId) {
+//     branch = await Branch.findById(branchId).select('timezone').lean();
+//   }
 
-// //===================================================================
-// const Holiday = require('../models/Holiday');
-// const normalizeDay = require('./normalizeDay');
+//   tz = resolveTimezone(branch, tenant);
+// }
 
-// const PRIORITY = {
-//   user: 3,
-//   branch: 2,
-//   global: 1
-// };
+//     const day = normalizeDay(date, tz);
+//     if (!day) return null;
 
-// module.exports = async function isHoliday(date, branchId, userId) {
-//   try {
-//     const day = normalizeDay(date);
-//     const dayEnd = new Date(day);
-//     dayEnd.setHours(23, 59, 59, 999);
+//     const bounds = getDayBoundaries(day, tz);
+// if (!bounds?.queryStart || !bounds?.queryEnd) return null;
+
+// const { queryStart: dayStart, queryEnd: dayEnd } = bounds;
 
 //     const query = {
 //       status: 'active',
 //       startDate: { $lte: dayEnd },
-//       endDate: { $gte: day },
-//       $or: [{ scope: 'global' }]
-//     };
-
-//     if (branchId) {
-//       query.$or.push({ scope: 'branch', branch: branchId });
-//     }
-
-//     if (userId) {
-//       query.$or.push({ scope: 'user', user: userId });
-//     }
-
-//     const holidays = await Holiday.find(query).lean();
-//     if (!holidays.length) return null;
-
-//     // فلترة الإلغاءات الجزئية
-//     const valid = holidays.filter(h => {
-//       if (!h.cancelFrom) return true;
-//       return day < new Date(h.cancelFrom);
-//     });
-
-//     if (!valid.length) return null;
-
-//     // أعلى أولوية
-//     valid.sort(
-//       (a, b) => (PRIORITY[b.scope] || 0) - (PRIORITY[a.scope] || 0)
-//     );
-
-//     return valid[0];
-//   } catch (err) {
-//     console.error('isHoliday error:', err);
-//     return null;
-//   }
-// };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-//-----------------------------
-
-// // helpers/isHoliday.js
-// // ✅ tenantId مضاف — بيجيب holidays داخل الشركة بس
-// // ✅ المنطق الأصلي محفوظ 100%
-
-// const Holiday    = require('../models/Holiday');
-// const normalizeDay = require('./normalizeDay');
-
-// const PRIORITY = { user: 3, branch: 2, global: 1 };
-
-// module.exports = async function isHoliday(date, branchId, userId, tenantId) {
-//   try {
-//     const day    = normalizeDay(date);
-//     const dayEnd = new Date(day); dayEnd.setHours(23, 59, 59, 999);
-
-//     // ✅ tenantId أول حاجة في الـ query
-//     const query = {
-//       status:    'active',
-//       startDate: { $lte: dayEnd },
-//       endDate:   { $gte: day },
-//       $or:       [{ scope: 'global' }],
+//       endDate:   { $gte: dayStart },
+//       $or: [{ scope: 'global' }],
 //     };
 
 //     if (tenantId) query.tenantId = tenantId;
 //     if (branchId) query.$or.push({ scope: 'branch', branch: branchId });
-//     if (userId)   query.$or.push({ scope: 'user',   user:   userId });
+//     if (userId)   query.$or.push({ scope: 'user', user: userId });
 
 //     const holidays = await Holiday.find(query).lean();
 //     if (!holidays.length) return null;
 
-//     // فلترة الإلغاءات الجزئية
 //     const valid = holidays.filter(h => {
 //       if (!h.cancelFrom) return true;
-//       return day < new Date(h.cancelFrom);
+
+
+// const holidayTZ =
+//   isValidTimezone(h.timezone)
+//    ? h.timezone
+//    : tz;
+
+// const cancelFrom =
+//  normalizeDay(
+//    h.cancelFrom,
+//    holidayTZ
+//  );
+//       // const cancelFrom = normalizeDay(h.cancelFrom, tz);
+
+
+//       if (!cancelFrom) return true;
+//       return day < cancelFrom;
 //     });
 
 //     if (!valid.length) return null;
 
-//     // أعلى أولوية
-//     valid.sort((a, b) => (PRIORITY[b.scope] || 0) - (PRIORITY[a.scope] || 0));
+//     const winningHoliday = valid.reduce(
+//  (best, curr) => {
+//    if (!best) return curr;
 
-//     return valid[0];
+//    return (
+//      (PRIORITY[curr.scope] || 0) >
+//      (PRIORITY[best.scope] || 0)
+//    )
+//     ? curr
+//     : best;
+//  },
+//  null
+// );
+
+// if (!winningHoliday) return null;
+
+// // ✅ holiday snapshot timezone
+// winningHoliday.timezone =
+//   isValidTimezone(winningHoliday.timezone)
+//     ? winningHoliday.timezone
+//     : tz;
+
+// return winningHoliday;
+
+//     // return valid.reduce((best, curr) => {
+//     //   if (!best) return curr;
+//     //   return (PRIORITY[curr.scope] || 0) > (PRIORITY[best.scope] || 0) ? curr : best;
+//     // }, null);
 
 //   } catch (err) {
 //     console.error('isHoliday error:', err);
@@ -175,135 +120,280 @@
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-//----------------tz---------------------------------
 // helpers/isHoliday.js
- 
-
 
 const Holiday = require('../models/Holiday');
-const { normalizeDay, getDayBoundaries, resolveTimezone ,isValidTimezone} = require('./normalizeDay');
+
+const {
+  normalizeDay,
+  getDayBoundaries,
+  resolveTimezone,
+  isValidTimezone,
+} = require('./normalizeDay');
+
 const Tenant = require('../models/Tenant');
 const Branch = require('../models/Branch');
 
-const PRIORITY = { user: 3, branch: 2, global: 1 };
+const PRIORITY = {
+  user: 3,
+  branch: 2,
+  global: 1,
+};
 
 module.exports = async function isHoliday(
   date,
   branchId,
   userId,
   tenantId,
-  timezone // optional
+  timezone
 ) {
   try {
+    /* ============================================================
+       RESOLVE TIMEZONE
+    ============================================================ */
+
     let tz = timezone;
 
-    // ✅ fallback ذكي
- 
+    if (!isValidTimezone(tz)) {
+      let tenant = null;
+      let branch = null;
 
-if (!isValidTimezone(tz)) {
-  let tenant = null;
-  let branch = null;
+      if (tenantId) {
+        tenant = await Tenant.findById(tenantId)
+          .select('timezone')
+          .lean();
+      }
 
-  if (tenantId) {
-    tenant = await Tenant.findById(tenantId).select('timezone').lean();
-  }
+      if (branchId) {
+        branch = await Branch.findById(branchId)
+          .select('timezone')
+          .lean();
+      }
 
-  if (branchId) {
-    branch = await Branch.findById(branchId).select('timezone').lean();
-  }
+      tz = resolveTimezone(
+        branch,
+        tenant
+      );
+    }
 
-  tz = resolveTimezone(branch, tenant);
-}
+    /* ============================================================
+       REQUESTED DAY
+    ============================================================ */
 
-    const day = normalizeDay(date, tz);
-    if (!day) return null;
+    const day = normalizeDay(
+      date,
+      tz
+    );
 
-    const bounds = getDayBoundaries(day, tz);
-if (!bounds?.queryStart || !bounds?.queryEnd) return null;
+    if (!day) {
+      return null;
+    }
 
-const { queryStart: dayStart, queryEnd: dayEnd } = bounds;
+    const bounds =
+      getDayBoundaries(
+        day,
+        tz
+      );
+
+    if (
+      !bounds?.queryStart ||
+      !bounds?.queryEnd
+    ) {
+      return null;
+    }
+
+    const {
+      queryStart: dayStart,
+      queryEnd: dayEnd,
+    } = bounds;
+
+    /* ============================================================
+       HOLIDAY QUERY
+
+       IMPORTANT:
+       cancelled holidays must also be loaded because a cancelled
+       holiday may still be valid BEFORE cancelFrom.
+
+       Example:
+       Holiday:    10 → 13
+       cancelFrom: 11
+
+       10 = Holiday
+       11+ = Not Holiday
+    ============================================================ */
+
+    const scopeConditions = [
+      {
+        scope: 'global',
+      },
+    ];
+
+    if (branchId) {
+      scopeConditions.push({
+        scope: 'branch',
+        branch: branchId,
+      });
+    }
+
+    if (userId) {
+      scopeConditions.push({
+        scope: 'user',
+        user: userId,
+      });
+    }
 
     const query = {
-      status: 'active',
-      startDate: { $lte: dayEnd },
-      endDate:   { $gte: dayStart },
-      $or: [{ scope: 'global' }],
+      status: {
+        $in: [
+          'active',
+          'cancelled',
+        ],
+      },
+
+      startDate: {
+        $lte: dayEnd,
+      },
+
+      endDate: {
+        $gte: dayStart,
+      },
+
+      $or: scopeConditions,
     };
 
-    if (tenantId) query.tenantId = tenantId;
-    if (branchId) query.$or.push({ scope: 'branch', branch: branchId });
-    if (userId)   query.$or.push({ scope: 'user', user: userId });
+    if (tenantId) {
+      query.tenantId = tenantId;
+    }
 
-    const holidays = await Holiday.find(query).lean();
-    if (!holidays.length) return null;
+    const holidays =
+      await Holiday.find(query).lean();
 
-    const valid = holidays.filter(h => {
-      if (!h.cancelFrom) return true;
+    if (!holidays.length) {
+      return null;
+    }
 
+    /* ============================================================
+       EXACT HOLIDAY-DAY VALIDATION
+       Use the holiday's own timezone.
+    ============================================================ */
 
-const holidayTZ =
-  isValidTimezone(h.timezone)
-   ? h.timezone
-   : tz;
+    const valid =
+      holidays.filter(h => {
+        const holidayTZ =
+          isValidTimezone(h.timezone)
+            ? h.timezone
+            : tz;
 
-const cancelFrom =
- normalizeDay(
-   h.cancelFrom,
-   holidayTZ
- );
-      // const cancelFrom = normalizeDay(h.cancelFrom, tz);
+        const holidayStart =
+          normalizeDay(
+            h.startDate,
+            holidayTZ
+          );
 
+        const holidayEnd =
+          normalizeDay(
+            h.endDate,
+            holidayTZ
+          );
 
-      if (!cancelFrom) return true;
-      return day < cancelFrom;
-    });
+        if (
+          !holidayStart ||
+          !holidayEnd
+        ) {
+          return false;
+        }
 
-    if (!valid.length) return null;
+        /*
+          Make sure the requested calendar day
+          is actually inside the holiday range.
+        */
 
-    const winningHoliday = valid.reduce(
- (best, curr) => {
-   if (!best) return curr;
+        if (
+          day < holidayStart ||
+          day > holidayEnd
+        ) {
+          return false;
+        }
 
-   return (
-     (PRIORITY[curr.scope] || 0) >
-     (PRIORITY[best.scope] || 0)
-   )
-    ? curr
-    : best;
- },
- null
-);
+        /*
+          Partial cancellation boundary:
 
-if (!winningHoliday) return null;
+          Holiday:    10 → 13
+          cancelFrom: 11
 
-// ✅ holiday snapshot timezone
-winningHoliday.timezone =
-  isValidTimezone(winningHoliday.timezone)
-    ? winningHoliday.timezone
-    : tz;
+          10 → valid
+          11 → invalid
+          12 → invalid
+          13 → invalid
+        */
 
-return winningHoliday;
+        if (h.cancelFrom) {
+          const cancelFrom =
+            normalizeDay(
+              h.cancelFrom,
+              holidayTZ
+            );
 
-    // return valid.reduce((best, curr) => {
-    //   if (!best) return curr;
-    //   return (PRIORITY[curr.scope] || 0) > (PRIORITY[best.scope] || 0) ? curr : best;
-    // }, null);
+          if (
+            cancelFrom &&
+            day >= cancelFrom
+          ) {
+            return false;
+          }
+        }
+
+        return true;
+      });
+
+    if (!valid.length) {
+      return null;
+    }
+
+    /* ============================================================
+       PRIORITY
+       user > branch > global
+    ============================================================ */
+
+    const winningHoliday =
+      valid.reduce(
+        (best, curr) => {
+          if (!best) {
+            return curr;
+          }
+
+          return (
+            (PRIORITY[curr.scope] || 0) >
+            (PRIORITY[best.scope] || 0)
+          )
+            ? curr
+            : best;
+        },
+        null
+      );
+
+    if (!winningHoliday) {
+      return null;
+    }
+
+    /* ============================================================
+       SNAPSHOT TIMEZONE
+    ============================================================ */
+
+    winningHoliday.timezone =
+      isValidTimezone(
+        winningHoliday.timezone
+      )
+        ? winningHoliday.timezone
+        : tz;
+
+    return winningHoliday;
 
   } catch (err) {
-    console.error('isHoliday error:', err);
+    console.error(
+      'isHoliday error:',
+      err
+    );
+
     return null;
   }
 };

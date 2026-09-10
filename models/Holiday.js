@@ -21,6 +21,7 @@ const HolidaySchema = new mongoose.Schema({
 
    startDate: { type: Date, required: true },
   endDate: { type: Date, required: true },
+
 totalDays: { type: Number, required: true }, 
   scope: {
     type: String,
@@ -55,8 +56,11 @@ plan: {
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   activatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
   cancelledBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
-
-
+  cancelFrom: {
+  type: Date,
+  default: null
+},
+archivedAt: Date,
   timezone: String,
   activatedAt: Date,
   cancelledAt: Date

@@ -1807,7 +1807,8 @@ const User        = require('../models/User');
 const HolidayPlan = require('../models/HolidayPlan');
 
 const { checkHolidayOverlap }          = require('../helpers/holidayOverlap');
-const { normalizeDay, resolveTimezone } = require('../helpers/normalizeDay');
+const { normalizeDay, resolveTimezone ,  isValidTimezone,
+} = require('../helpers/normalizeDay');
 
 const isPastHoliday                    = require('../helpers/isPastHoliday');
 const authorizeScopedResource          = require('../security/authorizeScopedResource');
@@ -2142,69 +2143,296 @@ exports.deleteHolidayPlan = async (req, res) => {
 /* ============================================================
    CANCEL HOLIDAY PLAN
    ============================================================ */
+// exports.cancelHolidayPlan = async (req, res) => {
+//   const session = await mongoose.startSession();
+//   session.startTransaction();
+
+//   try {
+//     const { id }         = req.params;
+//     const { cancelFrom } = req.body;
+
+//     const plan = await HolidayPlan.findOne({ _id: id, tenantId: req.tenantId }).session(session);
+//     if (!plan) return res.status(404).json({ message: 'Plan not found' });
+
+//     if (plan.status !== 'active')
+//       return res.status(400).json({ message: 'Only active plans can be cancelled' });
+
+//     //const tz   = req.tenantTimezone; // ✅ timezone من الـ tenant
+
+//     const tz = await getScopeTimezone({
+//   scope: 'global',
+//   tenant: req.tenant
+// });
+
+
+//     // const from = normalizeDay(cancelFrom || new Date(), tz); // ✅ مع timezone
+
+//     const holidays = await Holiday.find({
+//       tenantId: req.tenantId,
+//       plan:     plan._id,
+//       status:   'active',
+//     }).session(session);
+
+//     for (const h of holidays) {
+//      const holidayTZ =
+//   isValidTimezone(h.timezone)
+//     ? h.timezone
+//     : tz;
+
+//   const holidayToday = normalizeDay(
+//   new Date(),
+//   holidayTZ
+// );
+
+// const holidayFrom = normalizeDay(
+//   cancelFrom || new Date(),
+//   holidayTZ
+// );
+
+// const holidayStart = normalizeDay(
+//   h.startDate,
+//   holidayTZ
+// );
+
+// const holidayEnd = normalizeDay(
+//   h.endDate,
+//   holidayTZ
+// );
+
+
+// if (!holidayFrom || !holidayStart || !holidayEnd) {
+//   throw new Error(
+//     'Invalid holiday cancellation date'
+//   );
+// }
+
+// if (holidayFrom < holidayToday) {
+//   throw new Error(
+//     'Cancel date cannot be in the past'
+//   );
+// }
+
+// if (holidayFrom > holidayEnd) {
+//   continue;
+// }
+
+// if (holidayFrom <= holidayStart) {
+//   h.status = 'archived';
+//   h.cancelFrom = null;
+//   h.cancelledAt = new Date();
+//   h.cancelledBy = req.user._id;
+// }else {
+//   h.status = 'cancelled';
+//   h.cancelFrom = holidayFrom;
+//   h.cancelledAt = new Date();
+//   h.cancelledBy = req.user._id;
+// }
+
+// await h.save({ session });
+//       // if (from > h.endDate) continue;
+
+//       // if (from <= h.startDate) {
+//       //   h.status = 'archived';
+//       //   await h.save({ session });
+//       //   continue;
+//       // }
+
+//       // h.status      = 'cancelled';
+//       // h.cancelFrom  = from;
+//       // h.cancelledAt = new Date();
+//       // // h.cancelledAt = normalizeDay(new Date(), tz);
+//       // h.cancelledBy = req.user._id;
+//       // await h.save({ session });
+//     }
+
+//     await syncHolidayPlanStatus(plan._id, req.tenantId, session);
+
+//     await session.commitTransaction();
+//     session.endSession();
+
+//     require('../helpers/holidaysCache').clear();
+//     res.json({ message: 'Holiday plan cancelled successfully', planId: id });
+
+//   } catch (err) {
+//     await session.abortTransaction();
+//     session.endSession();
+//     res.status(500).json({ message: 'Failed to cancel holiday plan', error: err.message });
+//   }
+// };
+
 exports.cancelHolidayPlan = async (req, res) => {
   const session = await mongoose.startSession();
   session.startTransaction();
 
   try {
-    const { id }         = req.params;
+    const { id } = req.params;
     const { cancelFrom } = req.body;
 
-    const plan = await HolidayPlan.findOne({ _id: id, tenantId: req.tenantId }).session(session);
-    if (!plan) return res.status(404).json({ message: 'Plan not found' });
+    const plan = await HolidayPlan.findOne({
+      _id: id,
+      tenantId: req.tenantId,
+    }).session(session);
 
-    if (plan.status !== 'active')
-      return res.status(400).json({ message: 'Only active plans can be cancelled' });
+    if (!plan) {
+      await session.abortTransaction();
 
-    //const tz   = req.tenantTimezone; // ✅ timezone من الـ tenant
+      return res.status(404).json({
+        message: 'Plan not found',
+      });
+    }
+
+    if (plan.status !== 'active') {
+      await session.abortTransaction();
+
+      return res.status(400).json({
+        message: 'Only active plans can be cancelled',
+      });
+    }
+
+    /* ============================================================
+       FALLBACK TIMEZONE
+       Used only if a holiday has no valid stored timezone.
+    ============================================================ */
 
     const tz = await getScopeTimezone({
-  scope: 'global',
-  tenant: req.tenant
-});
-
-
-    const from = normalizeDay(cancelFrom || new Date(), tz); // ✅ مع timezone
+      scope: 'global',
+      tenant: req.tenant,
+    });
 
     const holidays = await Holiday.find({
       tenantId: req.tenantId,
-      plan:     plan._id,
-      status:   'active',
+      plan: plan._id,
+      status: 'active',
     }).session(session);
 
     for (const h of holidays) {
-      if (from > h.endDate) continue;
 
-      if (from <= h.startDate) {
-        h.status = 'archived';
-        await h.save({ session });
+      /* ==========================================================
+         EACH HOLIDAY USES ITS OWN STORED TIMEZONE
+      ========================================================== */
+
+      const holidayTZ =
+        isValidTimezone(h.timezone)
+          ? h.timezone
+          : tz;
+
+      const holidayToday = normalizeDay(
+        new Date(),
+        holidayTZ
+      );
+
+      const holidayFrom = normalizeDay(
+        cancelFrom || new Date(),
+        holidayTZ
+      );
+
+      const holidayStart = normalizeDay(
+        h.startDate,
+        holidayTZ
+      );
+
+      const holidayEnd = normalizeDay(
+        h.endDate,
+        holidayTZ
+      );
+
+      if (
+        !holidayToday ||
+        !holidayFrom ||
+        !holidayStart ||
+        !holidayEnd
+      ) {
+        throw new Error(
+          'Invalid holiday cancellation date'
+        );
+      }
+
+      /* ==========================================================
+         Do not allow cancellation in the past
+      ========================================================== */
+
+      if (holidayFrom < holidayToday) {
+        throw new Error(
+          'Cancel date cannot be in the past'
+        );
+      }
+
+      /* ==========================================================
+         Cancellation is after this holiday's end
+         → nothing to cancel for this holiday
+      ========================================================== */
+
+      if (holidayFrom > holidayEnd) {
         continue;
       }
 
-      h.status      = 'cancelled';
-      h.cancelFrom  = from;
-      h.cancelledAt = new Date();
-      // h.cancelledAt = normalizeDay(new Date(), tz);
-      h.cancelledBy = req.user._id;
-      await h.save({ session });
+      /* ==========================================================
+         Cancel from/before holiday start
+         → entire holiday is no longer active
+      ========================================================== */
+
+      if (holidayFrom <= holidayStart) {
+        h.status = 'archived';
+        h.cancelFrom = null;
+        h.cancelledAt = new Date();
+        h.cancelledBy = req.user._id;
+      }
+
+      /* ==========================================================
+         Partial cancellation
+      ========================================================== */
+
+      else {
+        h.status = 'cancelled';
+        h.cancelFrom = holidayFrom;
+        h.cancelledAt = new Date();
+        h.cancelledBy = req.user._id;
+      }
+
+      await h.save({
+        session,
+      });
     }
 
-    await syncHolidayPlanStatus(plan._id, req.tenantId, session);
+    /* ============================================================
+       Sync parent plan status
+    ============================================================ */
+
+    await syncHolidayPlanStatus(
+      plan._id,
+      req.tenantId,
+      session
+    );
 
     await session.commitTransaction();
-    session.endSession();
 
     require('../helpers/holidaysCache').clear();
-    res.json({ message: 'Holiday plan cancelled successfully', planId: id });
+
+    return res.json({
+      message: 'Holiday plan cancelled successfully',
+      planId: id,
+    });
 
   } catch (err) {
-    await session.abortTransaction();
-    session.endSession();
-    res.status(500).json({ message: 'Failed to cancel holiday plan', error: err.message });
+
+    if (session.inTransaction()) {
+      await session.abortTransaction();
+    }
+
+    console.error(
+      'cancelHolidayPlan error:',
+      err
+    );
+
+    return res.status(500).json({
+      message: 'Failed to cancel holiday plan',
+      error: err.message,
+    });
+
+  } finally {
+    await session.endSession();
   }
 };
-
-
 /* ============================================================
    GET HOLIDAY PLANS
    ============================================================ */
@@ -2660,17 +2888,65 @@ exports.cancelHoliday = async (req, res) => {
 
 
 
-    const from = normalizeDay(cancelFrom || new Date(), tz); // ✅ مع timezone
+    // const from = normalizeDay(cancelFrom || new Date(), tz); // ✅ مع timezone
 
-    if (from < holiday.startDate)
-      return res.status(400).json({ message: 'Cancel date before holiday start' });
+    // // if (from < holiday.startDate)
+    // //   return res.status(400).json({ message: 'Cancel date before holiday start' });
 
-    if (from > holiday.endDate) {
-      holiday.status = 'archived';
-    } else {
-      holiday.cancelFrom = from;
-      holiday.status     = 'cancelled';
-    }
+    // if (from > holiday.endDate) {
+    //   holiday.status = 'archived';
+    // } else {
+    //   holiday.cancelFrom = from;
+    //   holiday.status     = 'cancelled';
+    // }
+const today = normalizeDay(new Date(), tz);
+
+const from = normalizeDay(
+  cancelFrom || new Date(),
+  tz
+);
+
+if (!from) {
+  return res.status(400).json({
+    message: 'Invalid cancel date'
+  });
+}
+
+if (from < today) {
+  return res.status(400).json({
+    message: 'Cancel date cannot be in the past'
+  });
+}
+
+/*
+  Future / same-day cancellation:
+  لو الإلغاء من يوم بداية الإجازة أو قبلها،
+  يبقى الإجازة لم يبقَ لها أي يوم فعلي.
+*/
+if (from <= holiday.startDate) {
+  holiday.status = 'archived';
+  holiday.cancelFrom = null;
+}
+
+/*
+  Partial cancellation:
+  مثال 10 → 13 ، cancelFrom = 11
+  10 يظل Holiday
+  11 → 13 يتم إلغاؤهم
+*/
+else if (from <= holiday.endDate) {
+  holiday.status = 'cancelled';
+  holiday.cancelFrom = from;
+}
+
+/*
+  cancelFrom بعد نهاية الإجازة.
+*/
+else {
+  holiday.status = 'archived';
+  holiday.cancelFrom = null;
+}
+
 
     holiday.cancelledBy = req.user._id;
     holiday.cancelledAt = new Date();

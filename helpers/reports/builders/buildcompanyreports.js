@@ -1183,6 +1183,7 @@ const tz = reportContext.timezone;
     const runRaw = payrollMap.get(uid);
     const days   = attendanceMap.get(uid) || [];
 
+    
     if (payrollApprovedOnly && !runRaw) {
       skipped.push({
         userId: uid,
@@ -1208,6 +1209,10 @@ const tz = reportContext.timezone;
     // ساعاته بعد كده. نفس المنطق المطبّق في buildUserReportData.js.
     const snap = runRaw?.employeeSnapshot || null;
 
+const snapshotDays =
+  runRaw?.audit?.daily?.length
+    ? runRaw.audit.daily
+    : days;
 
     /* Build attendance stats from daily records */
     // const attStats = emptyAttendanceStats();
@@ -1235,7 +1240,8 @@ const tz = reportContext.timezone;
 //   accumulateDayIntoStats(attStats, d);
    
     const attendanceTz = snap?.workTimezone || user.workTimezone || tz;
-    const normalisedDays = normaliseDays(days, attendanceTz);
+    // const normalisedDays = normaliseDays(days, attendanceTz);
+const normalisedDays = normaliseDays(snapshotDays, attendanceTz);
 
     const attStats = emptyAttendanceStats();
     for (const d of normalisedDays) accumulateDayIntoStats(attStats, d);
