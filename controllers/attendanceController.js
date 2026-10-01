@@ -6917,8 +6917,12 @@ async function hasValidRemotePermission({
  userId,
  tenantId,
  branchId,
- now
+ now,
+ isFullyRemote = false  
 }){
+
+   if (isFullyRemote === true)
+  return true;
 
  const permissions =
   await RemotePermission.find({
@@ -7046,7 +7050,8 @@ exports.checkIn = async (req, res) => {
    userId,
    tenantId:req.tenantId,
    branchId,
-   now
+   now,
+   isFullyRemote: user.isFullyRemote === true  
  });
 
     // const permissions = await RemotePermission.find({
@@ -7402,7 +7407,9 @@ if (lastEmployment?.status !== 'active')
    userId,
    tenantId:req.tenantId,
    branchId,
-   now
+   now,
+  isFullyRemote: user.isFullyRemote === true  
+
  });
     // const permissions = await RemotePermission.find({
     //   tenantId: req.tenantId,

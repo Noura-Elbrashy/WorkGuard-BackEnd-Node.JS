@@ -4053,7 +4053,9 @@ exports.addUser = async (req, res) => {
       requiredWorkingDays, workingDaysNames, workingHoursPerDay,
       workStartTime, workEndTime, workTimezone,
       absenceDeductionRate, lateDeductionRate, earlyLeaveDeductionRate,
-      allowRemoteAbsence, allowedTransitMinutes, requireBiometrics,isNightShift,
+      allowRemoteAbsence, allowedTransitMinutes, requireBiometrics,
+      isNightShift,
+       isFullyRemote, 
   workforceParticipation , employmentStartDate: employmentStartDateInput,
   originalEmploymentStartDate: originalEmploymentStartDateInput,
     } = req.body;
@@ -4072,6 +4074,16 @@ if (workforceParticipation === 'VIEW_CONTROL' && !scopeGuard.isGlobalAdmin(req.u
 if (workforceParticipation === 'VIEW_CONTROL' && role !== 'admin') {
   await session.abortTransaction();
   return res.status(400).json({ message: 'View & Control status is only applicable to admin accounts' });
+}
+
+if (isFullyRemote !== undefined && typeof isFullyRemote !== 'boolean') {
+  await session.abortTransaction();
+  return res.status(400).json({ message: 'Invalid isFullyRemote value' });
+}
+
+if (isFullyRemote === true && !scopeGuard.isGlobalAdmin(req.user)) {
+  await session.abortTransaction();
+  return res.status(403).json({ message: 'Only Global Admin can set an employee as fully remote' });
 }
 
      if (workTimezone && !isValidTimezone(workTimezone)){await session.abortTransaction();
@@ -4202,6 +4214,7 @@ if (originalEmploymentStartDateInput) {
       workStartTime, workEndTime,
       absenceDeductionRate, lateDeductionRate, earlyLeaveDeductionRate,
       allowRemoteAbsence,
+       isFullyRemote: isFullyRemote === true, 
       isNightShift,
       allowedTransitMinutes:   Number(allowedTransitMinutes) || 0,
       activationToken,
@@ -4524,7 +4537,7 @@ exports.updateUser = async (req, res) => {
 const existingUser = await User.findOne({
   _id: id,
   tenantId: req.tenantId
-}).session(session).select('branches role email workforceParticipation employmentStartDate workTimezone employmentHistory').lean();
+}).session(session).select('branches role email workforceParticipation employmentStartDate workTimezone employmentHistory isFullyRemote').lean();
 
     if (!existingUser){
         await session.abortTransaction();
@@ -4543,7 +4556,7 @@ const existingUser = await User.findOne({
       requiredWorkingDays, workingDaysNames, workingHoursPerDay,
       workStartTime, workEndTime,
       allowRemoteAbsence, allowedTransitMinutes,
-      requireBiometrics, isNightShift,  adminScope
+      requireBiometrics, isFullyRemote, isNightShift,  adminScope
 ,
   workforceParticipation,
   originalEmploymentStartDate: originalEmploymentStartDateInput,
@@ -4600,6 +4613,24 @@ const existingUser = await User.findOne({
         await session.abortTransaction();
 
       return res.status(400).json({ message: 'Invalid workTimezone' });}
+
+
+// isFullyRemote validation
+      if (isFullyRemote !== undefined && typeof isFullyRemote !== 'boolean') {
+  await session.abortTransaction();
+  return res.status(400).json({ message: 'Invalid isFullyRemote value' });
+}
+
+// ✅ نقارن بالقيمة القديمة: لو الفرونت بعت نفس القيمة (فورم التعديل بيبعت كل الحقول)
+// أدمن الفرع مش هياخد 403 على تعديل عادي. الرفض بس لو بيغيّر القيمة فعلاً.
+if (
+  typeof isFullyRemote === 'boolean' &&
+  isFullyRemote !== (existingUser.isFullyRemote === true) &&
+  !scopeGuard.isGlobalAdmin(req.user)
+) {
+  await session.abortTransaction();
+  return res.status(403).json({ message: 'Only Global Admin can change the fully remote setting' });
+}
 
 //workforce Participation validation
 if (workforceParticipation && !['INCLUDED', 'VIEW_CONTROL'].includes(workforceParticipation)) {
@@ -4797,6 +4828,9 @@ if (email && email !== existingUser.email) {
 
     if (allowedTransitMinutes !== undefined)
       updateData.allowedTransitMinutes = Number(allowedTransitMinutes) || 0;
+
+       if (typeof isFullyRemote === 'boolean')          
+      updateData.isFullyRemote = isFullyRemote;
 
     if (typeof allowRemoteAbsence === 'boolean')
       updateData.allowRemoteAbsence = allowRemoteAbsence;
@@ -5747,6 +5781,7 @@ if (user.workTimezone) {
       role:               user.role,
       adminScope:         user.adminScope,
       isActive:           user.isActive,
+      isFullyRemote:      user.isFullyRemote === true, 
       employmentStatus,
       employmentStartDate:user.employmentStartDate,
       originalEmploymentStartDate:user.originalEmploymentStartDate,

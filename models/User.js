@@ -205,6 +205,9 @@ leaveYear: {
     type: Number,
     default: 0,
   },
+
+  isFullyRemote: { type: Boolean, default: false },
+  
   allowRemoteAbsence: {
     type: Boolean,
     default: false,

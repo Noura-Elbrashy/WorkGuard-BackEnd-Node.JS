@@ -5,7 +5,7 @@ const TenantSchema = new mongoose.Schema(
   {
     companyName: {
       type: String,
-      required: [true, 'اسم الشركة مطلوب'],
+      required: [true, 'Company name is required'],
       trim: true,
       alias: 'name', 
     },
