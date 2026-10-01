@@ -3834,6 +3834,8 @@ const getEffectiveLeaveSettings                           = require('../helpers/
 
  const { normalizeDay, resolveTimezone ,isValidTimezone, localDateStringToUTC  } = require('../helpers/normalizeDay');
 
+const { buildActivationEmail } = require('../helpers/emails/activationEmail');
+
 
 const isPayrollLocked                                     = require('../helpers/isPayrollLocked');
 const scopeGuard                                          = require('../security/scopeGuard');
@@ -4470,21 +4472,41 @@ const activationUrl = buildFrontendUrl(
 //         buildSubscriptionWarning
 //       )
 //     : [];
+
 await session.commitTransaction();
 let emailSent = true;
 try {
 
-  await sendAlert(
-    email,
-    'Activate Your WorkGuard Account',
-    `Hello ${name},\n\nPlease activate your account:\n${activationUrl}\n\nValid for 7 days.`
-  );
+  const { subject, html } = buildActivationEmail({
+    name,
+    activationUrl,
+    companyName: tenant?.name,
+    validDays: 7,
+  });
+
+  await sendAlert(email, subject, html, true);
 
 } catch (err) {
 emailSent = false;
   console.error('Activation email failed:', err);
 
 }
+
+// await session.commitTransaction();
+// let emailSent = true;
+// try {
+
+//   await sendAlert(
+//     email,
+//     'Activate Your WorkGuard Account',
+//     `Hello ${name},\n\nPlease activate your account:\n${activationUrl}\n\nValid for 7 days.`
+//   );
+
+// } catch (err) {
+// emailSent = false;
+//   console.error('Activation email failed:', err);
+
+// }
   return  res.status(201).json({
       success: true,
       message: emailSent
