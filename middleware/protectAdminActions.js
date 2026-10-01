@@ -26,14 +26,20 @@ module.exports = async function protectAdminActions(req, res, next) {
    وليس User ID
 ============================================================ */
 
+// let targetUserId =
+//   req.params.userId ||
+//   req.body.userId ||
+//   req.body.user ||
+//   req.query.userId ||
+//   req.query.user ||
+//   null;
 let targetUserId =
   req.params.userId ||
-  req.body.userId ||
-  req.body.user ||
-  req.query.userId ||
-  req.query.user ||
+  req.body?.userId ||
+  req.body?.user ||
+  req.query?.userId ||
+  req.query?.user ||
   null;
-
 /* ============================================================
    Attendance Edit special case
    لا يؤثر على أي route آخر يستخدم params.id كـ User ID
