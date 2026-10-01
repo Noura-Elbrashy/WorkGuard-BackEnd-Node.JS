@@ -4159,7 +4159,7 @@ if (role === 'admin') {
 
 
 
-    const activationToken = jwt.sign({ email }, process.env.JWT_SECRET, { expiresIn: '1d' });
+    const activationToken = jwt.sign({ email }, process.env.JWT_SECRET, { expiresIn: '7d' });
     const now             = new Date();
 
     // ✅ تاريخ بداية العمل — لو الأدمن حدده صراحة، بنستخدمه؛ وإلا النهارده
@@ -4477,7 +4477,7 @@ try {
   await sendAlert(
     email,
     'Activate Your WorkGuard Account',
-    `Hello ${name},\n\nPlease activate your account:\n${activationUrl}\n\nValid for 24 hours.`
+    `Hello ${name},\n\nPlease activate your account:\n${activationUrl}\n\nValid for 7 days.`
   );
 
 } catch (err) {
