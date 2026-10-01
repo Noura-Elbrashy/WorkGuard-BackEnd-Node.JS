@@ -1313,7 +1313,7 @@ function activationEmailHtml(name, activationUrl) {
           <div class="warning">
             <p><strong>Important Security Notice:</strong></p>
             <ul>
-              <li>This link is valid for 24 hours only from the time this email was sent</li>
+              <li>This link is valid for 7 days only from the time this email was sent</li>
               <li>If you did not request this account, please ignore this email</li>
               <li>Do not share this link with anyone else</li>
             </ul>
@@ -1491,7 +1491,7 @@ exports.registerUser = async (req, res) => {
     if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS)
       return res.status(500).json({ message: 'Email service configuration is missing' });
 
-    const activationToken = jwt.sign({ email }, process.env.JWT_SECRET, { expiresIn: '1d' });
+    const activationToken = jwt.sign({ email }, process.env.JWT_SECRET, { expiresIn: '7d' });
 
 
     // const activationUrl   = `${baseUrl()}/activate/${activationToken}`;
@@ -1517,7 +1517,7 @@ const activationUrl = buildFrontendUrl(
       workStartTime, workEndTime,
       absenceDeductionRate: absenceDeductionRate ? Number(absenceDeductionRate) : undefined,
       activationToken,
-      activationTokenExpires: Date.now() + 24 * 60 * 60 * 1000,
+      activationTokenExpires: Date.now() + 7 * 24 * 60 * 60 * 1000,
       isActive: false,
     });
 
@@ -1560,9 +1560,9 @@ exports.resendActivation = async (req, res) => {
     if (user.isActive && user.passwordSet)
       return res.status(400).json({ message: 'Account already activated' });
 
-    const activationToken       = jwt.sign({ email: user.email }, process.env.JWT_SECRET, { expiresIn: '1d' });
+    const activationToken       = jwt.sign({ email: user.email }, process.env.JWT_SECRET, { expiresIn: '7d' });
     user.activationToken        = activationToken;
-    user.activationTokenExpires = Date.now() + 24 * 60 * 60 * 1000;
+    user.activationTokenExpires = Date.now() + 7 * 24 * 60 * 60 * 1000;
     await user.save();
 
     // const activationUrl = `${baseUrl()}/activate/${activationToken}`;
