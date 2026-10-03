@@ -1912,8 +1912,25 @@ exports.createHolidayPlan = async (req, res) => {
       });
       if (overlap) throw new Error(`Overlap detected: ${h.name}`);
 
-      
 
+
+      // ✅ تحقق من التعارض مع إجازات نفس الطلب (لسه ما اتحفظتش)
+      const curScope  = h.scope || 'global';
+      const curBranch = curScope === 'branch' ? String(h.branch || '') : '';
+      const curUser   = curScope === 'user'   ? String(h.user   || '') : '';
+
+      const clash = docs.find(d =>
+        d.scope === curScope &&
+        String(d.branch || '') === curBranch &&
+        String(d.user   || '') === curUser &&
+        d.startDate <= end &&
+        d.endDate   >= start
+      );
+
+      if (clash)
+        throw new Error(`Overlap inside the plan: "${h.name}" and "${clash.name}"`);
+
+      
       docs.push({
         tenantId:  req.tenantId,
         name:      h.name,

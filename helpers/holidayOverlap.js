@@ -151,11 +151,12 @@ exports.checkHolidayOverlap = async ({
     mode === 'create' ||
     mode === 'update'
   ) {
-    const normalStatuses =
-      context === 'plan'
-        ? ['active']
-        : ['active', 'draft'];
-
+    // const normalStatuses =
+    //   context === 'plan'
+    //     ? ['active']
+    //     : ['active', 'draft'];
+    const normalStatuses = ['active', 'draft'];
+    
     query.$or = [
       /* Active / Draft */
       {
