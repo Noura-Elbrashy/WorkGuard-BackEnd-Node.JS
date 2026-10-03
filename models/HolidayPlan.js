@@ -30,9 +30,17 @@ const HolidayPlanSchema = new mongoose.Schema({
 
 HolidayPlanSchema.index({tenantId: 1, year: 1, status: 1 });
 HolidayPlanSchema.index({tenantId: 1, createdAt: -1 });
+// HolidayPlanSchema.index(
+//   { tenantId: 1, year: 1 },
+//   { unique: true }
+// );
 HolidayPlanSchema.index(
   { tenantId: 1, year: 1 },
-  { unique: true }
+  {
+    unique: true,
+    partialFilterExpression: { status: { $in: ['draft', 'active'] } },
+    name: 'tenantId_1_year_1_open_unique',
+  }
 );
 
 HolidayPlanSchema.plugin(tenantPlugin);

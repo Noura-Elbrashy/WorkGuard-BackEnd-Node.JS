@@ -1945,9 +1945,18 @@ exports.createHolidayPlan = async (req, res) => {
 
     res.json({ success: true, planId: plan._id, count: docs.length });
 
-  } catch (err) {
+   } catch (err) {
     await session.abortTransaction();
     session.endSession();
+
+    // ✅ بلان مفتوح (draft/active) لنفس السنة موجود بالفعل
+    if (err.code === 11000) {
+      return res.status(409).json({
+        code: 'PLAN_YEAR_EXISTS',
+        message: 'An open holiday plan already exists for this year',
+      });
+    }
+
     res.status(400).json({ message: err.message });
   }
 };
@@ -2145,7 +2154,7 @@ const today = normalizeDay(new Date(), tz);
     );
 
      require('../helpers/holidaysCache').clear(); 
-     
+
     res.json({ message: 'Plan activated', plan });
 
   } catch (err) {
