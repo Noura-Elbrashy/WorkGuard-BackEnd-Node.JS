@@ -5070,24 +5070,50 @@ try {
         });
       });
     }
+const tzRaw = leave.metadata?.timezoneSnapshot?.timezone || tz;
+const tzLabel = tzRaw.replace('_', ' ');
 
+const effectiveDates = leave.metadata?.effectiveDates || [];
+
+const startFormatted = effectiveDates.length
+  ? formatDateWithTZ(effectiveDates[0], tzRaw)
+  : formatDateWithTZ(leave.startDate, tzRaw);
+
+const endFormatted = effectiveDates.length
+  ? formatDateWithTZ(
+      effectiveDates[effectiveDates.length - 1],
+      tzRaw
+    )
+  : formatDateWithTZ(leave.endDate, tzRaw);
+
+const cancelFromFormatted = formatDateWithTZ(
+  effectiveCancelFrom,
+  tzRaw
+);
+
+const remainingWorkingDays = daysToKeep.length > 0
+  ? Math.max(
+      0,
+      (effectiveDates.length || totalDays) - daysToCancel.length
+    )
+  : 0;
     /* ─── Email notification ─── */
     try {
-      const tzRaw  = leave.metadata?.timezoneSnapshot?.timezone || tz;
-      const tzLabel = tzRaw.replace('_', ' ');
+      // const tzRaw  = leave.metadata?.timezoneSnapshot?.timezone || tz;
+      // const tzLabel = tzRaw.replace('_', ' ');
 
-      const effectiveDates = leave.metadata?.effectiveDates || [];
-      const startFormatted = effectiveDates.length
-        ? formatDateWithTZ(effectiveDates[0], tzRaw)
-        : formatDateWithTZ(leave.startDate, tzRaw);
-      const endFormatted = effectiveDates.length
-        ? formatDateWithTZ(effectiveDates[effectiveDates.length - 1], tzRaw)
-        : formatDateWithTZ(leave.endDate, tzRaw);
-      const cancelFromFormatted = formatDateWithTZ(effectiveCancelFrom, tzRaw);
+      // const effectiveDates = leave.metadata?.effectiveDates || [];
+      // const startFormatted = effectiveDates.length
+      //   ? formatDateWithTZ(effectiveDates[0], tzRaw)
+      //   : formatDateWithTZ(leave.startDate, tzRaw);
+      // const endFormatted = effectiveDates.length
+      //   ? formatDateWithTZ(effectiveDates[effectiveDates.length - 1], tzRaw)
+      //   : formatDateWithTZ(leave.endDate, tzRaw);
+      // const cancelFromFormatted = formatDateWithTZ(effectiveCancelFrom, tzRaw);
 
-      const remainingWorkingDays = daysToKeep.length > 0
-        ? Math.max(0, (effectiveDates.length || totalDays) - daysToCancel.length)
-        : 0;
+      // const remainingWorkingDays = daysToKeep.length > 0
+      //   ? Math.max(0, (effectiveDates.length || totalDays) - daysToCancel.length)
+      //   : 0;
 
       await sendAlert(
         user.email,
