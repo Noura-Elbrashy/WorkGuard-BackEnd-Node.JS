@@ -1799,6 +1799,7 @@ exports.confirmEmployeeImport = async (req, res) => {
           if (!leaveSettings) {
             leaveSettings =
               await getEffectiveLeaveSettings({
+                tenantId: req.tenantId, 
                 userId: _id,
                 role: d.role,
                 branchId:
