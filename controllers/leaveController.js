@@ -3314,6 +3314,7 @@ const UserLeaveYear          = require('../models/UserLeaveYear');
 const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
 const Log                    = require('../models/Log');
 const PayrollRun             = require('../models/PayrollRun');
+const getUserHolidaysMap = require('../helpers/getUserHolidaysMap');
 
 const isPayrollLocked           = require('../helpers/isPayrollLocked');
 const getResponsibleAdmins      = require('../helpers/getResponsibleAdmins');
@@ -3503,8 +3504,14 @@ const tz = resolveTimezone(branchDoc, req.tenant);
 
     const days = iterateDatesInclusive(sDate, eDate);
 
-    const holidays = await getHolidaysMap({ startDate: sDate, endDate: eDate, branchId, userId, tenantId: req.tenantId ,timezone: tz, });
-
+    // const holidays = await getHolidaysMap({ startDate: sDate, endDate: eDate, branchId, userId, tenantId: req.tenantId ,timezone: tz, });
+const holidays = await getUserHolidaysMap({
+  startDate: sDate, endDate: eDate,
+  branchId, userId,
+  tenantId: req.tenantId,
+  timezone: tz,
+  userBranches: user.branches,   // user موجود فوق (lean) وفيه branches
+});
     const effectiveDays = days.filter(d => {
       const iso = isoDate(d);
       if (holidays.has(iso)) return false;
@@ -4023,7 +4030,7 @@ exports.getLeaveBreakdown = async (req, res) => {
     if (!leave) return res.status(404).json({ message: 'Leave not found' });
 
     const user = await User.findOne({ _id: leave.user, tenantId: req.tenantId })
-      .select('name email departments')
+      .select('name email departments branches')
       .populate('departments', 'name')
       .lean();
     if (!user) return res.status(404).json({ message: 'User not found' });
@@ -4101,15 +4108,23 @@ nextDay.setUTCDate(nextDay.getUTCDate() + 1);
     const paidDatesSet   = new Set(Array.isArray(meta.paidDates)   ? meta.paidDates   : []);
     const unpaidDatesSet = new Set(Array.isArray(meta.unpaidDates) ? meta.unpaidDates : []);
 
-    const holidays = await getHolidaysMap({
+//     const holidays = await getHolidaysMap({
+//   startDate: leave.startDate,
+//   endDate: leave.endDate,
+//   branchId: leave.branch,
+//   userId: leave.user,
+//   tenantId: req.tenantId,
+//   timezone: tz,
+// });
+const holidays = await getUserHolidaysMap({
   startDate: leave.startDate,
   endDate: leave.endDate,
   branchId: leave.branch,
   userId: leave.user,
   tenantId: req.tenantId,
   timezone: tz,
+  userBranches: user.branches,
 });
-
     const breakdown = days.map(d => {
       const iso     = d.iso;
       const holiday = holidays.get(iso) || null;
@@ -4335,15 +4350,25 @@ if (futureDays.length === 0) {
       });
     }
 
-    const holidays = await getHolidaysMap({ startDate: leave.startDate, endDate: leave.endDate, 
+//     const holidays = await getHolidaysMap({ startDate: leave.startDate, endDate: leave.endDate, 
       
-    //  branchId,
-      branchId: resolvedBranchId,
-        userId: user._id,
+//     //  branchId,
+//       branchId: resolvedBranchId,
+//         userId: user._id,
 
-      tenantId: req.tenantId,
-      timezone: tz,
- });
+//       tenantId: req.tenantId,
+//       timezone: tz,
+//  });
+
+const holidays = await getUserHolidaysMap({
+  startDate: leave.startDate,
+  endDate: leave.endDate,
+  branchId: resolvedBranchId,
+  userId: user._id,
+  tenantId: req.tenantId,
+  timezone: tz,
+  userBranches: user.branches,
+});
 
     const daysToApply =  futureDays.filter(d => {
       const iso = isoDate(d);
