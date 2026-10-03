@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const Attendance = require('../models/Attendance');
+const PayrollRun = require('../models/PayrollRun');
 module.exports = async function protectAdminActions(req, res, next) {
   try {
     const currentUser = req.user;
@@ -79,6 +80,38 @@ if (isAttendanceEdit && req.params.id) {
   targetUserId = attendance.user;
 }
 
+
+
+/* ============================================================
+   Payroll Run special case
+   /:id/adjustment → req.params.id = PayrollRun ID وليس User ID
+============================================================ */
+const isPayrollAdjustment =
+  req.method === 'PATCH' &&
+  req.route?.path === '/:id/adjustment';
+
+if (isPayrollAdjustment && req.params.id) {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(400).json({ message: 'Invalid payroll run id' });
+  }
+
+  const run = await PayrollRun.findOne({
+    _id: req.params.id,
+    tenantId
+  })
+    .select('user')
+    .lean();
+
+  if (!run) {
+    return res.status(404).json({ message: 'Payroll not found' });
+  }
+
+  if (!run.user) {
+    return res.status(404).json({ message: 'Related user not found' });
+  }
+
+  targetUserId = run.user;
+}
 /* ============================================================
    Existing behavior for all other routes
 ============================================================ */

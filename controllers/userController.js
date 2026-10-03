@@ -4400,6 +4400,7 @@ const branchId =
   if (user.workforceParticipation !== 'VIEW_CONTROL') {
 
     const leaveSettings = await getEffectiveLeaveSettings({
+      tenantId: req.tenantId,
       userId:   user._id,
       role:     user.role,
       //branchId: user.branches?.[0] || null,

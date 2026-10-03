@@ -241,7 +241,7 @@ const workspaceUrl = buildFrontendUrl(tenant);
           <!-- Footer -->
           <tr>
             <td class="wg-footer" style="background:#f9fafb;border-top:1px solid #e5e7eb;padding:22px;text-align:center;color:#6b7280;font-size:13px;">
-              Need help? <a href="mailto:support.workguard@gmail.com" style="color:#2563eb;text-decoration:none;">support.workguard@gmail.com</a>
+              Need help? <a href="mailto:contact@mokamu.com" style="color:#2563eb;text-decoration:none;">contact@mokamu.com</a>
               <br><br>
               © ${new Date().getFullYear()} WorkGuard
             </td>

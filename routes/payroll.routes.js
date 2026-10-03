@@ -117,6 +117,9 @@ const {
   updateManualAdjustment,
 } = require('../controllers/payroll.controller');
 
+
+const protectAdminActions = require('../middleware/protectAdminActions');
+
 /* ── Stats ──────────────────────────────────────────── */
 router.get(
   '/stats',
@@ -171,7 +174,7 @@ router.post(
 );
 
 /* ── Update Manual Adjustment ───────────────────────────────── */
-router.patch('/:id/adjustment', protect, adminOnly, adminScopeMiddleware,updateManualAdjustment);
+router.patch('/:id/adjustment', protect, adminOnly,protectAdminActions, adminScopeMiddleware,updateManualAdjustment);
 /* ── Get by ID ───────────────────────────────────────── */
 router.get(
   '/:id',
