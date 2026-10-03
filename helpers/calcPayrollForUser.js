@@ -1910,16 +1910,19 @@ const attachDailyOvertimeBonus = (row) => {
     const employedToday = isInsideEmployment(employmentPeriods, currentDate, normalizeDay, tz);
 
     if (!employedToday) {
-      const isHolidayDay   = holidaysMap.has(dayTs);
+      // const isHolidayDay   = holidaysMap.has(dayTs);
       const weekdayName    = currentDate.toLocaleString('en-US', { weekday: 'long', timeZone: tz });
       const hasWorkingList = Array.isArray(user.workingDaysNames) && user.workingDaysNames.length > 0;
       const isDayOff       = hasWorkingList && !user.workingDaysNames.includes(weekdayName);
-
-    if (isHolidayDay || isDayOff) {
-        // يوم إجازة/عطلة أصلاً — مفيش خصم حتى لو كان قبل/بعد فترة التوظيف
+  // ✅ الأوف الأسبوعي بس: مش يوم شغل أصلاً فمفيش خصم.
+  // الهولي داي مبقاش يستثني، لأنه يوم مدفوع للموظف المتوظف فقط.
+    // if (isHolidayDay || isDayOff) {
+     if (isDayOff) {
+        
         dailyBreakdown.push({
           date: currentDate, decisionType: 'NON_WORKING_DAY',
-          nonWorkingReason: isHolidayDay ? 'HOLIDAY' : 'WEEKLY_OFF',
+          // nonWorkingReason: isHolidayDay ? 'HOLIDAY' : 'WEEKLY_OFF',
+          nonWorkingReason: 'WEEKLY_OFF',
           deductions: { late: 0, earlyLeave: 0, transit: 0, absence: 0, notEmployed: 0 }, total: 0,
         });
         continue;

@@ -1832,6 +1832,13 @@ const calcDays = (start, end) => {
   return Math.round((e - s) / (1000 * 60 * 60 * 24)) + 1;
 };
 
+
+// ✅ الإجازة اللي بتبدأ قبل النهارده (بتوقيت الـ scope) ممنوعة
+const isStartInPast = (startDay, tz) => {
+  const today = normalizeDay(new Date(), tz);
+  return !!startDay && !!today && startDay < today;
+};
+
 // ✅ syncHolidayPlanStatus — بـ tenantId
 const syncHolidayPlanStatus = async (planId, tenantId, session = null) => {
   const baseQuery = { tenantId, plan: planId };
@@ -1892,6 +1899,9 @@ exports.createHolidayPlan = async (req, res) => {
       const end   = normalizeDay(h.endDate || h.startDate, tz);
 
       if (end < start) throw new Error(`Invalid date range: ${h.name}`);
+
+      if (isStartInPast(start, tz))                             
+        throw new Error(`Holiday start date cannot be in the past: ${h.name}`);
 
       const overlap = await checkHolidayOverlap({
         tenantId: req.tenantId,
@@ -2008,6 +2018,9 @@ const tz = await getScopeTimezone({
     const end   = normalizeDay(endDate || startDate, tz);
     if (end < start) return res.status(400).json({ message: 'Invalid date range' });
 
+if (isStartInPast(start, tz))                
+      return res.status(400).json({ message: 'Holiday start date cannot be in the past' });
+
     const overlap = await checkHolidayOverlap({
       tenantId: req.tenantId,
       startDate: start, endDate: end,
@@ -2072,24 +2085,67 @@ const today = normalizeDay(new Date(), tz);
       status:   'draft',
        endDate: { $gte: today },
     });
-    if (count === 0)
+    // if (count === 0)
+    //   return res.status(400).json({ message: 'Cannot activate empty plan' });
+
+    // plan.status = 'active';
+    // await plan.save();
+
+    // await Holiday.updateMany(
+    //   { tenantId: req.tenantId, plan: plan._id, status: 'draft' },
+    //   { status: 'active', activatedBy: req.user._id,
+        
+    //     activatedAt: new Date()
+    //   //activatedAt: normalizeDay(new Date(), tz)
+
+    //   }
+    // );
+
+    // require('../helpers/holidaysCache').clear();
+        if (count === 0)
+      return res.status(400).json({ message: 'Cannot activate empty plan' });
+
+    // ✅ جديد: كل إجازة بتتقيّم بتوقيتها الخاص
+    const drafts = await Holiday.find({
+      tenantId: req.tenantId, plan: plan._id, status: 'draft',
+    }).select('_id name startDate endDate timezone').lean();
+
+    const startedNames = [];
+    const toActivateIds = [];
+
+    for (const h of drafts) {
+      const htz   = isValidTimezone(h.timezone) ? h.timezone : tz;
+      const today = normalizeDay(new Date(), htz);
+      const start = normalizeDay(h.startDate, htz);
+      const end   = normalizeDay(h.endDate || h.startDate, htz);
+      if (!today || !start || !end) continue;
+
+      if (end < today) continue;            // خلصت: بتتساب draft ومش بتتفعّل
+      if (start < today) {                  // شغالة حالياً وبدايتها فاتت: ممنوعة
+        startedNames.push(h.name);
+        continue;
+      }
+      toActivateIds.push(h._id);
+    }
+
+    if (startedNames.length)
+      return res.status(400).json({
+        message: `These holidays already started. Edit their start dates to today or later: ${startedNames.join(', ')}`,
+      });
+
+    if (!toActivateIds.length)
       return res.status(400).json({ message: 'Cannot activate empty plan' });
 
     plan.status = 'active';
     await plan.save();
 
     await Holiday.updateMany(
-      { tenantId: req.tenantId, plan: plan._id, status: 'draft' },
-      { status: 'active', activatedBy: req.user._id,
-        
-        activatedAt: new Date()
-      //activatedAt: normalizeDay(new Date(), tz)
-
-      }
+      { tenantId: req.tenantId, plan: plan._id, status: 'draft', _id: { $in: toActivateIds } },
+      { status: 'active', activatedBy: req.user._id, activatedAt: new Date() }
     );
 
-    require('../helpers/holidaysCache').clear();
-    
+     require('../helpers/holidaysCache').clear(); 
+     
     res.json({ message: 'Plan activated', plan });
 
   } catch (err) {
@@ -2627,6 +2683,8 @@ const tz = await getScopeTimezone({
     const today = normalizeDay(new Date(), tz);
 
     if (end < today)  return res.status(400).json({ message: 'Cannot create a holiday in the past' });
+    if (start < today) return res.status(400).json({ message: 'Holiday start date cannot be in the past' });   
+
     if (end < start)  return res.status(400).json({ message: 'Invalid date range' });
 
     const hasOverlap = await checkHolidayOverlap({
@@ -2784,7 +2842,13 @@ const tz = await getScopeTimezone({
 
     if (newEnd < newStart)
       return res.status(400).json({ message: 'End date must be after or equal start date' });
-
+    // ✅ نمنع بس لو الأدمن غيّر تاريخ البداية لتاريخ فات.
+    // لو مغيّرش البداية (تعديل اسم أو نهاية إجازة شغالة) مفيش حاجة بتتمنع.
+    const currentStart = normalizeDay(holiday.startDate, tz);
+    const startChanged = startDate !== undefined && startDate !== null &&
+      (!currentStart || newStart.getTime() !== currentStart.getTime());
+    if (startChanged && isStartInPast(newStart, tz))
+      return res.status(400).json({ message: 'Holiday start date cannot be in the past' });
     const hasOverlap = await checkHolidayOverlap({
       tenantId:  req.tenantId,
       startDate: newStart, endDate: newEnd,
@@ -3001,6 +3065,10 @@ exports.activateHoliday = async (req, res) => {
 
     if (holiday.status !== 'draft')
       return res.status(400).json({ message: 'Only draft can be activated' });
+
+    // ✅ جديد: مينفعش تتفعّل لو بدايتها فاتت
+    if (isStartInPast(normalizeDay(holiday.startDate, tz), tz))
+      return res.status(400).json({ message: 'Holiday start date has already passed. Edit the start date to today or later before activating.' });
 
     holiday.status      = 'active';
     holiday.activatedBy = req.user._id;
