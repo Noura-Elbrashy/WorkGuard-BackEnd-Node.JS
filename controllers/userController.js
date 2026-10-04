@@ -4978,84 +4978,188 @@ await session.commitTransaction();
 /* ============================================================
    DELETE USER
    ============================================================ */
-exports.deleteUser = async (req, res) => {const session = await mongoose.startSession();
+// exports.deleteUser = async (req, res) => {const session = await mongoose.startSession();
+
+//   try {
+//         session.startTransaction();
+//     const { id } = req.params;
+//     if (!isValidId(id)) {
+
+//     await session.abortTransaction();
+
+//     return res.status(400).json({
+//         message: 'Invalid id',
+//     });
+
+// }
+
+//     const existingUser = await User.findOne({
+//     _id: id,
+//     tenantId: req.tenantId,
+// })
+// .session(session)
+// .select('_id name email')
+// .lean();
+
+//     if (!existingUser) return res.status(404).json({ message: 'User not found' });
+
+//     if (!(await scopeGuard.canAccessUser(req.user, existingUser._id))){
+//       await session.abortTransaction();
+//       return res.status(403).json({ message: 'Cannot delete user outside your scope' });
+//     }
+
+
+
+//     await User.deleteOne(
+//     {
+//         _id: id,
+//         tenantId: req.tenantId,
+//     },
+//     {
+//         session,
+//     }
+// );
+
+//     await Log.create(
+// [
+// {
+//       tenantId: req.tenantId,
+//       userId:   req.user._id,
+//       action:   'deleteUser',
+//       status:   'success',
+//       reason:   `Deleted employee ${existingUser.name}`,
+//       metadata: { targetUserId: id, email: existingUser.email },
+//     }
+// ],
+// {
+//     session,
+// });
+// await session.commitTransaction();
+
+//     res.json({ message: 'User deleted' });
+
+//   } catch (err) {
+
+//     if (session.inTransaction()) {
+//         await session.abortTransaction();
+//     }
+
+//     console.error('deleteUser error:', err);
+
+//     return res.status(500).json({
+//         message: 'Failed to delete user',
+//     });
+
+// }finally {
+
+//     await session.endSession();
+
+// }
+// };
+
+exports.deleteUser = async (req, res) => {
+  const session = await mongoose.startSession();
 
   try {
-        session.startTransaction();
+    session.startTransaction();
+
     const { id } = req.params;
+
     if (!isValidId(id)) {
+      await session.abortTransaction();
 
-    await session.abortTransaction();
-
-    return res.status(400).json({
+      return res.status(400).json({
         message: 'Invalid id',
-    });
-
-}
+      });
+    }
 
     const existingUser = await User.findOne({
-    _id: id,
-    tenantId: req.tenantId,
-})
-.session(session)
-.select('_id name email')
-.lean();
+      _id: id,
+      tenantId: req.tenantId,
+    })
+      .session(session)
+      .select('_id name email')
+      .lean();
 
-    if (!existingUser) return res.status(404).json({ message: 'User not found' });
-
-    if (!(await scopeGuard.canAccessUser(req.user, existingUser._id))){
+    if (!existingUser) {
       await session.abortTransaction();
-      return res.status(403).json({ message: 'Cannot delete user outside your scope' });
+
+      return res.status(404).json({
+        message: 'User not found',
+      });
     }
 
+    if (!(await scopeGuard.canAccessUser(req.user, existingUser._id))) {
+      await session.abortTransaction();
+
+      return res.status(403).json({
+        message: 'Cannot delete user outside your scope',
+      });
+    }
+
+    // Delete all devices belonging to this user
+    await Device.deleteMany(
+      {
+        tenantId: req.tenantId,
+        user: id,
+      },
+      {
+        session,
+      }
+    );
+
+    // Delete the user
     await User.deleteOne(
-    {
+      {
         _id: id,
         tenantId: req.tenantId,
-    },
-    {
+      },
+      {
         session,
-    }
-);
+      }
+    );
 
     await Log.create(
-[
-{
-      tenantId: req.tenantId,
-      userId:   req.user._id,
-      action:   'deleteUser',
-      status:   'success',
-      reason:   `Deleted employee ${existingUser.name}`,
-      metadata: { targetUserId: id, email: existingUser.email },
-    }
-],
-{
-    session,
-});
-await session.commitTransaction();
+      [
+        {
+          tenantId: req.tenantId,
+          userId: req.user._id,
+          action: 'deleteUser',
+          status: 'success',
+          reason: `Deleted employee ${existingUser.name}`,
+          metadata: {
+            targetUserId: id,
+            email: existingUser.email,
+          },
+        },
+      ],
+      {
+        session,
+      }
+    );
 
-    res.json({ message: 'User deleted' });
+    await session.commitTransaction();
+
+    return res.json({
+      message: 'User deleted',
+    });
 
   } catch (err) {
 
     if (session.inTransaction()) {
-        await session.abortTransaction();
+      await session.abortTransaction();
     }
 
     console.error('deleteUser error:', err);
 
     return res.status(500).json({
-        message: 'Failed to delete user',
+      message: 'Failed to delete user',
     });
 
-}finally {
-
+  } finally {
     await session.endSession();
-
-}
+  }
 };
-
-
 
 
 /* ============================================================
