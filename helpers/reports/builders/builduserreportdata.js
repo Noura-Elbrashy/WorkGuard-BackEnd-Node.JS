@@ -535,9 +535,13 @@ function normaliseLeaves(leaves) {
     leaveType: l.leaveType,
     startDate: l.startDate,
     endDate: l.endDate,
-    totalDays: l.totalDays,
+    // totalDays: l.totalDays,
+        totalDays: l.workingDays ?? l.totalDays,   // ✅ أيام العمل الفعلية بعد الكنسل الجزئي
+
     isPaid: l.isPaid,
     status: l.status,
+        partialCancel: !!l.metadata?.partialCancel, // ✅ جديد
+
     reason: l.reason || null,
     decidedBy: l.decidedBy?.name || null,
     decidedAt: l.decidedAt || null,

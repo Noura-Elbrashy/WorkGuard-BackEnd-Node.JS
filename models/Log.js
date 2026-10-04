@@ -6,7 +6,8 @@ const tenantPlugin = require('../plugins/tenant.plugin');
 
 const LOG_ACTIONS = [
 'adminYearlyLeaveReset',
-
+'partial_cancel',
+'full_cancel',
   // Attendance actions
   'checkIn',
   'checkOut',
@@ -166,6 +167,7 @@ const LOG_ACTIONS = [
 
 'bulkImportEmployees',
 'update_job_schedule_preference',
+'update_job_schedule_preferences',
 'payrollManualAdjustment',
 ];
 

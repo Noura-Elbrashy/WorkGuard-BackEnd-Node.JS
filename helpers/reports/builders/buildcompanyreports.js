@@ -1408,6 +1408,8 @@ const tz = reportContext.timezone;
   const months     = [];
   const yearTotals = emptyCompanyTotals();
   const empYearMap = new Map(); // userId → aggregated data
+const eligibleMonthsMap = new Map(); // userId → عدد الشهور اللي كان متعيّن فيها
+
 
   /* Process months in controlled parallel batches */
   for (let i = 0; i < allMonths.length; i += MAX_PARALLEL_MONTHS) {
@@ -1453,6 +1455,12 @@ const tz = reportContext.timezone;
         },
       });
 
+
+      // شهور الموظف المؤهل لكن payroll بتاعه مش approved → تتحسب كشهر مؤهل
+for (const sk of monthReport.skipped || []) {
+  eligibleMonthsMap.set(sk.userId, (eligibleMonthsMap.get(sk.userId) || 0) + 1);
+}
+
       /* Accumulate monthly → yearly totals */
 
       accumulateTotals(
@@ -1488,7 +1496,11 @@ const tz = reportContext.timezone;
             employmentStartDate: emp.employmentStartDate,
             employmentEndedAt:   emp.employmentEndedAt,
             originalEmploymentStartDate: emp.originalEmploymentStartDate,
-            payrollStatus:    emp.payrollStatus,
+            // payrollStatus:    emp.payrollStatus,
+            payrollStatus:    'draft',   // بتتحسب نهائياً بعد تجميع كل الشهور
+approvedMonths:   0,
+eligibleMonths:   0,
+
             activeMonths:     0,
             metrics: emptyAttendanceStats(),
           payroll: {
@@ -1508,10 +1520,12 @@ const tz = reportContext.timezone;
         const entry = empYearMap.get(emp.userId);
         entry.activeMonths++;
 
-        // Keep most recent non-null payroll status
-        if (emp.payrollStatus && emp.payrollStatus !== 'not_generated') {
-          entry.payrollStatus = emp.payrollStatus;
-        }
+        // // Keep most recent non-null payroll status
+        // if (emp.payrollStatus && emp.payrollStatus !== 'not_generated') {
+        //   entry.payrollStatus = emp.payrollStatus;
+        // }
+eligibleMonthsMap.set(emp.userId, (eligibleMonthsMap.get(emp.userId) || 0) + 1);
+if (emp.payrollStatus === 'approved') entry.approvedMonths++;
 
         /* Accumulate attendance */
         for (const k of Object.keys(entry.metrics)) {
@@ -1546,6 +1560,16 @@ ep.deductions.historical += mp.deductions.historical ?? 0;
 
   months.sort((a, b) => a.month - b.month);
   roundObject(yearTotals);
+
+
+  for (const entry of empYearMap.values()) {
+  entry.eligibleMonths = eligibleMonthsMap.get(entry.userId) || 0;
+
+  entry.payrollStatus =
+    entry.eligibleMonths > 0 && entry.approvedMonths === entry.eligibleMonths
+      ? 'approved'
+      : 'draft';
+}
 
   const allEmployees = Array.from(empYearMap.values())
     .sort((a, b) => a.name.localeCompare(b.name));

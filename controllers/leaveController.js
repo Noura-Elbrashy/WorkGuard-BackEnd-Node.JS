@@ -4196,7 +4196,12 @@ const holidays = await getUserHolidaysMap({
           paidDays:   meta.paidDays   || 0,
           unpaidDays: meta.unpaidDays || 0,
           branchName: meta.branchName || branch?.name || '—',
-
+partialCancel:     meta.partialCancel || false,
+  cancelledFrom:     meta.cancelledFrom || null,
+  cancelledDays:     meta.cancelledDays || [],
+  originalEndDate:   meta.originalEndDate || null,
+  cancelledBy:       meta.cancelledBy || null,
+  timezoneSnapshot:  meta.timezoneSnapshot || null,
         }
       },
       user: {
@@ -4951,16 +4956,48 @@ try {
       );
     }
 
-    /* ─── Balance preview ─── */
-    const totalDays  = leave.metadata?.effectiveDates?.length || allDays.length;
-    const paidDays   = leave.metadata?.paidDays || 0;
-    const paidPerDay = totalDays > 0 ? paidDays / totalDays : 0;
+    // /* ─── Balance preview ─── */
+    // const totalDays  = leave.metadata?.effectiveDates?.length || allDays.length;
+    // const paidDays   = leave.metadata?.paidDays || 0;
+    // const paidPerDay = totalDays > 0 ? paidDays / totalDays : 0;
 
-    const cancelledPaidDays   = Math.min(
-      paidDays,
-      Math.round(daysToCancel.length * paidPerDay)
-    );
-    const cancelledUnpaidDays = Math.max(0, daysToCancel.length - cancelledPaidDays);
+    // const cancelledPaidDays   = Math.min(
+    //   paidDays,
+    //   Math.round(daysToCancel.length * paidPerDay)
+    // );
+    // const cancelledUnpaidDays = Math.max(0, daysToCancel.length - cancelledPaidDays);
+
+    /* ─── Balance preview (based on effective working days) ─── */
+    const cancelFromIso = isoDate(effectiveCancelFrom);
+
+    const effectiveIsos = leave.metadata?.effectiveDates?.length
+      ? [...leave.metadata.effectiveDates]
+      : allDays.map(isoDate);
+
+    const totalDays = effectiveIsos.length;
+
+    let paidDatesArr   = leave.metadata?.paidDates;
+    let unpaidDatesArr = leave.metadata?.unpaidDates;
+
+    // fallback للإجازات القديمة اللي مفيهاش paidDates
+    if (!Array.isArray(paidDatesArr) || !Array.isArray(unpaidDatesArr)) {
+      const pd = leave.metadata?.paidDays || 0;
+      paidDatesArr   = effectiveIsos.slice(0, pd);
+      unpaidDatesArr = effectiveIsos.slice(pd);
+    }
+
+    const cancelledIsos = effectiveIsos.filter(iso => iso >= cancelFromIso);
+    const keptIsos      = effectiveIsos.filter(iso => iso <  cancelFromIso);
+
+    const cancelledPaidDays   = cancelledIsos.filter(i => paidDatesArr.includes(i)).length;
+    const cancelledUnpaidDays = cancelledIsos.filter(i => unpaidDatesArr.includes(i)).length;
+
+const hasKeptDays = keptIsos.length > 0;
+
+    const originalEffectiveDates = effectiveIsos; // للإيميل والنوتيفيكيشن
+
+
+    const originalEndDate = leave.metadata?.originalEndDate || isoDate(leave.endDate);
 
     /* ─── Payroll lock check ─── */
     const lockedDays = [];
@@ -4990,7 +5027,9 @@ try {
 
       return res.json({
         dryRun             : true,
-        action             : daysToKeep.length > 0 ? 'partial_cancel' : 'full_cancel',
+        // action             : daysToKeep.length > 0 ? 'partial_cancel' : 'full_cancel',
+        action             : hasKeptDays ? 'partial_cancel' : 'full_cancel',
+
         effectiveCancelFrom: isoDate(effectiveCancelFrom),
         daysToCancel       : daysToCancel.map(d => isoDate(d)),
         daysToKeep         : daysToKeep.map(d => isoDate(d)),
@@ -4999,10 +5038,14 @@ try {
           unpaid: cancelledUnpaidDays,
         },
         lockedDays,
-        message: daysToKeep.length > 0
-          ? `${daysToCancel.length} future day(s) will be cancelled. ` +
-            `${daysToKeep.length} past day(s) will remain approved.`
-          : `Leave will be fully cancelled (${daysToCancel.length} day(s)).`,
+        // message: daysToKeep.length > 0
+        //   ? `${daysToCancel.length} future day(s) will be cancelled. ` +
+        //     `${daysToKeep.length} past day(s) will remain approved.`
+        //   : `Leave will be fully cancelled (${daysToCancel.length} day(s)).`,
+        message: hasKeptDays
+  ? `${cancelledIsos.length} future working day(s) will be cancelled. ` +
+    `${keptIsos.length} working day(s) will remain approved.`
+  : `Leave will be fully cancelled (${cancelledIsos.length} working day(s)).`,
       });
     }
 
@@ -5031,8 +5074,10 @@ try {
     );
 
     /* ─── Update leave document ─── */
-    if (daysToKeep.length > 0) {
-      const oneDay  = 24 * 60 * 60 * 1000;
+    // if (daysToKeep.length > 0) {
+    //   const oneDay  = 24 * 60 * 60 * 1000;
+    if (hasKeptDays) {
+  const oneDay  = 24 * 60 * 60 * 1000;
       leave.endDate = new Date(effectiveCancelFrom.getTime() - oneDay);
     } else {
       leave.status   = 'cancelled';
@@ -5041,18 +5086,55 @@ try {
 
     leave.decidedBy = actorId;
     leave.decidedAt = new Date();
-    leave.metadata  = {
+    const keptPaidDates   = paidDatesArr.filter(i => i < cancelFromIso);
+    const keptUnpaidDates = unpaidDatesArr.filter(i => i < cancelFromIso);
+
+    leave.metadata = {
       ...(leave.metadata || {}),
       cancelledBy,
       lockedDays,
-      partialCancel      : daysToKeep.length > 0,
-      cancelledFrom      : isoDate(effectiveCancelFrom),
-      cancelledDays      : daysToCancel.map(d => isoDate(d)),
+      // partialCancel : daysToKeep.length > 0,
+      partialCancel : hasKeptDays,
+      cancelledFrom : cancelFromIso,
+      cancelledDays : cancelledIsos,
       balanceRestored: {
         paid  : cancelledPaidDays,
         unpaid: cancelledUnpaidDays,
       },
+      // ...(daysToKeep.length > 0 && {
+      //   originalEffectiveDates,
+      ...(hasKeptDays && {
+  originalEffectiveDates,
+  originalEndDate,
+        effectiveDates        : keptIsos,
+        approvedEffectiveDates: keptIsos,
+        paidDates             : keptPaidDates,
+        unpaidDates           : keptUnpaidDates,
+        paidDays              : keptPaidDates.length,
+        unpaidDays            : keptUnpaidDates.length,
+      }),
     };
+
+    // if (daysToKeep.length > 0) {
+    //   leave.workingDays = keptIsos.length;
+
+    if (hasKeptDays) {
+  leave.workingDays = keptIsos.length;
+      leave.isPaid      = keptUnpaidDates.length === 0;
+    }
+
+    // leave.metadata  = {
+    //   ...(leave.metadata || {}),
+    //   cancelledBy,
+    //   lockedDays,
+    //   partialCancel      : daysToKeep.length > 0,
+    //   cancelledFrom      : isoDate(effectiveCancelFrom),
+    //   cancelledDays      : daysToCancel.map(d => isoDate(d)),
+    //   balanceRestored: {
+    //     paid  : cancelledPaidDays,
+    //     unpaid: cancelledUnpaidDays,
+    //   },
+    // };
 
     await leave.save({ session });
     await session.commitTransaction();
@@ -5073,8 +5155,8 @@ try {
 const tzRaw = leave.metadata?.timezoneSnapshot?.timezone || tz;
 const tzLabel = tzRaw.replace('_', ' ');
 
-const effectiveDates = leave.metadata?.effectiveDates || [];
-
+// const effectiveDates = leave.metadata?.effectiveDates || [];
+const effectiveDates = originalEffectiveDates;
 const startFormatted = effectiveDates.length
   ? formatDateWithTZ(effectiveDates[0], tzRaw)
   : formatDateWithTZ(leave.startDate, tzRaw);
@@ -5090,13 +5172,14 @@ const cancelFromFormatted = formatDateWithTZ(
   effectiveCancelFrom,
   tzRaw
 );
+const remainingWorkingDays = keptIsos.length;
 
-const remainingWorkingDays = daysToKeep.length > 0
-  ? Math.max(
-      0,
-      (effectiveDates.length || totalDays) - daysToCancel.length
-    )
-  : 0;
+// const remainingWorkingDays = daysToKeep.length > 0
+//   ? Math.max(
+//       0,
+//       (effectiveDates.length || totalDays) - daysToCancel.length
+//     )
+//   : 0;
     /* ─── Email notification ─── */
     try {
       // const tzRaw  = leave.metadata?.timezoneSnapshot?.timezone || tz;
@@ -5122,8 +5205,8 @@ const remainingWorkingDays = daysToKeep.length > 0
         <h3>Leave Cancellation Notice</h3>
         <p>Dear ${user.name},</p>
 
-        ${daysToKeep.length > 0 ? `
-          <p>Your leave has been <strong>partially cancelled</strong>.</p>
+        ${hasKeptDays ? `
+  <p>Your leave has been <strong>partially cancelled</strong>.</p>
           <p>
             <strong>Cancelled from:</strong> ${cancelFromFormatted}<br/>
             Days prior to this date remain approved.
@@ -5135,10 +5218,10 @@ const remainingWorkingDays = daysToKeep.length > 0
         <p>
           <strong>Original period:</strong> ${startFormatted} → ${endFormatted}<br/>
           <strong>Timezone:</strong> ${tzLabel}<br/>
-          <strong>Days cancelled:</strong> ${daysToCancel.length}<br/>
-          ${daysToKeep.length > 0
-            ? `<strong>Remaining approved days:</strong> ${remainingWorkingDays}<br/>`
-            : ''}
+          <strong>Days cancelled:</strong> ${cancelledIsos.length}<br/>
+          ${hasKeptDays
+  ? `<strong>Remaining approved days:</strong> ${remainingWorkingDays}<br/>`
+  : ''}
           <strong>Balance restored:</strong>
             ${cancelledPaidDays} paid day(s),
             ${cancelledUnpaidDays} unpaid day(s)
@@ -5178,7 +5261,7 @@ const leaveTypeLabel =
     type: NOTIFICATION_TYPES.LEAVE_CANCELLED,
 
   params: {
-  partial: daysToKeep.length > 0,
+  partial: hasKeptDays,
   cancelledFrom: cancelFromFormatted,
 
   leaveTypeLabel,
@@ -5197,9 +5280,14 @@ const leaveTypeLabel =
 }
     /* ─── Response ─── */
     return res.json({
-      message: daysToKeep.length > 0
-        ? `Leave partially cancelled. ${daysToCancel.length} future day(s) cancelled, ${daysToKeep.length} past day(s) remain approved.`
-        : 'Leave cancelled successfully.',
+      // message: daysToKeep.length > 0
+      //   ? `Leave partially cancelled. ${daysToCancel.length} future day(s) cancelled, ${daysToKeep.length} past day(s) remain approved.`
+      //   : 'Leave cancelled successfully.',
+
+      message: hasKeptDays
+  ? `Leave partially cancelled. ${cancelledIsos.length} future day(s) cancelled, ${keptIsos.length} day(s) remain approved.`
+  : 'Leave cancelled successfully.',
+
       leave: {
         ...leave.toObject(),
         timezone: leave.metadata?.timezoneSnapshot?.timezone || tz,

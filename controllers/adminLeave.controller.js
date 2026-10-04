@@ -1617,25 +1617,40 @@ exports.previewYearlyLeaveResetUnified = async (req, res) => {
     const branchId      = req.query.branchId || null;
 
   
-    const [lastResetLog, payrollLocked] = await Promise.all([
-      Log.findOne({
-        tenantId: req.tenantId,
-        action:   'adminYearlyLeaveReset',
-        'metadata.year': targetYear,
-        })
-.populate('userId', 'name email')
-.sort({ timestamp: -1 })
-.lean(),
+//     const [lastResetLog, payrollLocked] = await Promise.all([
+//       Log.findOne({
+//         tenantId: req.tenantId,
+//         action:   'adminYearlyLeaveReset',
+//         'metadata.year': targetYear,
+//         })
+// .populate('userId', 'name email')
+// .sort({ timestamp: -1 })
+// .lean(),
 
-      // }).sort({ createdAt: -1 }).lean(),
+//       // }).sort({ createdAt: -1 }).lean(),
 
-      PayrollRun.find({
-        tenantId:      req.tenantId,
-        'period.year': targetYear,
-        status:        'approved',
-      }).select('user').lean(),
-    ]);
+//     //   PayrollRun.find({
+//     //     tenantId:      req.tenantId,
+//     //     'period.year': targetYear,
+//     //     status:        'approved',
+//     //   }).select('user').lean(),
+//     // ]);
 
+// PayrollRun.find({
+//   tenantId:       req.tenantId,
+//   'period.year':  targetYear,
+//   'period.month': 1,
+//   status:         'approved',
+// }).select('user').lean(),
+// ]);
+const lastResetLog = await Log.findOne({
+  tenantId: req.tenantId,
+  action:   'adminYearlyLeaveReset',
+  'metadata.year': targetYear,
+})
+  .populate('userId', 'name email')
+  .sort({ timestamp: -1 })
+  .lean();
 
 // console.log(lastResetLog);
 
@@ -1679,14 +1694,14 @@ const yearResetStatus = {
 };
 
 
-    const lockedSet = new Set(payrollLocked.map(p => p.user.toString()));
+    // const lockedSet = new Set(payrollLocked.map(p => p.user.toString()));
 
     const userQuery = { tenantId: req.tenantId, isActive: true, ...workforceFilter()};
 
     if (branchId) userQuery.branches = branchId;
     if (search)   userQuery.$or = [{ name: { $regex: search, $options: 'i' } }, { email: { $regex: search, $options: 'i' } }];
-    if (statusFilter === 'SKIPPED') userQuery._id = { $in:  [...lockedSet] };
-    if (statusFilter === 'READY')   userQuery._id = { $nin: [...lockedSet] };
+    // if (statusFilter === 'SKIPPED') userQuery._id = { $in:  [...lockedSet] };
+    // if (statusFilter === 'READY')   userQuery._id = { $nin: [...lockedSet] };
 
     const [users, total] = await Promise.all([
       User.find(userQuery).select('_id name email role branches').skip(skip).limit(limit).lean(),
@@ -1804,7 +1819,7 @@ const branchTzMap = new Map(
     const data = [];
 
     for (const user of users) {
-      const isLocked = lockedSet.has(user._id.toString());
+      // const isLocked = lockedSet.has(user._id.toString());
 
        const leave  = leaveMap.get(user._id.toString());
     // const policy = policyMap.get(user._id.toString()) || {};
@@ -1812,7 +1827,7 @@ const policy =
   policyMap.get(user._id.toString()) || null;
 
       // isLocked ? skipped++ : ready++;
-if (isLocked || !policy) {
+if (!policy) {
   skipped++;
 } else {
   ready++;
@@ -1890,15 +1905,15 @@ annualAfter = hasPolicy
 //   sickAfter    = policy.sickDays;
 // }
 
+const skipReason = !policy ? 'NO_POLICY' : null;
+// let skipReason = null;
 
-let skipReason = null;
-
-if (isLocked) {
-  skipReason = 'PAYROLL_LOCKED';
-}
-else if (!policy) {
-  skipReason = 'NO_POLICY';
-}
+// if (isLocked) {
+//   skipReason = 'PAYROLL_LOCKED';
+// }
+// else if (!policy) {
+//   skipReason = 'NO_POLICY';
+// }
 
 const isMultiBranch =
   (user.branches || []).length > 1;
@@ -2024,13 +2039,21 @@ exports.runYearlyLeaveResetUnified = async (req, res) => {
     if (!types.length)
       return res.status(400).json({ message: 'Invalid reset types' });
 
-    const payrollLocked = await PayrollRun.find({
-      tenantId:      req.tenantId,
-      'period.year': targetYear,
-      status:        'approved',
-    }).select('user').lean();
+//      const payrollLocked = await
+//       //PayrollRun.find({
+//     //   tenantId:      req.tenantId,
+//     //   'period.year': targetYear,
+//     //   status:        'approved',
+//     // }).select('user').lean();
 
-    const lockedSet = new Set(payrollLocked.map(p => p.user.toString()));
+//     PayrollRun.find({
+//   tenantId:       req.tenantId,
+//   'period.year':  targetYear,
+//   'period.month': 1,
+//   status:         'approved',
+// }).select('user').lean()
+// ;
+//     const lockedSet = new Set(payrollLocked.map(p => p.user.toString()));
 
     const BATCH_SIZE   = 200;
     let batchPage      = 0;
@@ -2183,7 +2206,7 @@ const currentMap = new Map(
 
       for (const user of users) {
         const userIdStr = user._id.toString();
-        if (lockedSet.has(userIdStr)) { skippedUsers++; continue; }
+        // if (lockedSet.has(userIdStr)) { skippedUsers++; continue; }
 
         // const prev   = leaveMap.get(userIdStr);
 
@@ -2229,18 +2252,36 @@ const yearDoc =
         //   generatedFrom: source,
         // });
 
-        if (types.includes('annual')) {
-         const remainingAnnual = prev
-  ? Number(prev.annual?.total || 0) -
-    Number(prev.annual?.usedPaid || 0)
-  : 0;
-          const carried         = Math.min(Math.max(remainingAnnual, 0), policy.carryoverLimit);
-          yearDoc.annual = { total: policy.annualDays + carried, usedPaid: 0 };
-        }
+  //       if (types.includes('annual')) {
+  //        const remainingAnnual = prev
+  // ? Number(prev.annual?.total || 0) -
+  //   Number(prev.annual?.usedPaid || 0)
+  // : 0;
+  //         const carried         = Math.min(Math.max(remainingAnnual, 0), policy.carryoverLimit);
+  //         yearDoc.annual = { total: policy.annualDays + carried, usedPaid: 0 };
+  //       }
 
-        if (types.includes('sick')) {
-          yearDoc.sick = { total: policy.sickDays, usedPaid: 0 };
-        }
+  //       if (types.includes('sick')) {
+  //         yearDoc.sick = { total: policy.sickDays, usedPaid: 0 };
+  //       }
+
+  if (types.includes('annual')) {
+  const remainingAnnual = prev
+    ? Number(prev.annual?.total || 0) - Number(prev.annual?.usedPaid || 0)
+    : 0;
+  const carried = Math.min(Math.max(remainingAnnual, 0), policy.carryoverLimit);
+  yearDoc.annual = {
+    total:    policy.annualDays + carried,
+    usedPaid: existing ? Number(existing.annual?.usedPaid || 0) : 0
+  };
+}
+
+if (types.includes('sick')) {
+  yearDoc.sick = {
+    total:    policy.sickDays,
+    usedPaid: existing ? Number(existing.sick?.usedPaid || 0) : 0
+  };
+}
 
         yearDoc.lastCalculatedAt = effectiveDate;
         yearDoc.policySnapshot   = {
@@ -2316,15 +2357,27 @@ exports.adjustLeaveBalance = async (req, res) => {
     const startOfYear = new Date(Date.UTC(targetYear, 0,  1,  0,  0,  0,   0));
     const endOfYear   = new Date(Date.UTC(targetYear, 11, 31, 23, 59, 59, 999));
 
-    const payrollLocked = await PayrollRun.exists({
-      tenantId: req.tenantId,
-      user:     userId,
-      'period.year': targetYear,
-      status:   'approved'
-    });
 
-    if (payrollLocked)
-      throw new Error(`Payroll approved for year ${targetYear}. Adjustment blocked.`);
+    const approvedMonths = await PayrollRun.distinct('period.month', {
+  tenantId: req.tenantId,
+  user:     userId,
+  'period.year': targetYear,
+  status:   'approved'
+});
+
+// قفل فقط لو السنة كلها اتقفلت
+if (approvedMonths.length >= 12)
+  throw new Error(`Payroll fully approved for ${targetYear}. Adjustment blocked.`);
+
+    // const payrollLocked = await PayrollRun.exists({
+    //   tenantId: req.tenantId,
+    //   user:     userId,
+    //   'period.year': targetYear,
+    //   status:   'approved'
+    // });
+
+    // if (payrollLocked)
+    //   throw new Error(`Payroll approved for year ${targetYear}. Adjustment blocked.`);
 
     const adminUser = await User.findOne({ _id: adminId, tenantId: req.tenantId })
       .select('name branches').lean();
@@ -2429,6 +2482,9 @@ const tz = req.tenant?.timezone;
 
     return res.json({
       message: 'Leave balance adjusted successfully',
+       warning: approvedMonths.length
+    ? `Payroll already approved for months: ${approvedMonths.sort((a, b) => a - b).join(', ')}. Those payslips were not recalculated.`
+    : null,
       year:    targetYear,
       type,
       before,
