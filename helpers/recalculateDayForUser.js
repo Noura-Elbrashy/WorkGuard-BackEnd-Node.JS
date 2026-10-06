@@ -1573,7 +1573,8 @@ module.exports = async function recalculateDayForUser(userId, tenantId, inputDat
   }
 
   // ── 9. Working day check ───────────────────────────────────
-  const weekdayName        = new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: shiftTZ }).format(dayStart);
+  // const weekdayName        = new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: shiftTZ }).format(dayStart);
+  const weekdayName = new Intl.DateTimeFormat('en-US', { weekday: 'long', timeZone: 'UTC' }).format(dayStart);
   const hasWorkingDaysList = Array.isArray(user.workingDaysNames) && user.workingDaysNames.length > 0;
   const isWorkingDay       = hasWorkingDaysList ? user.workingDaysNames.includes(weekdayName) : true;
 
@@ -1841,7 +1842,8 @@ module.exports = async function recalculateDayForUser(userId, tenantId, inputDat
     absenceSnapshot = {
       type: 'leave_unpaid', reason: 'approved_unpaid_leave',
       deductSalary: true, paid: false,
-      dayRate: attendancePolicy.absence?.dayRate ?? 1,
+            dayRate: 1,
+      // dayRate: attendancePolicy.absence?.dayRate ?? 1,
     };
   }
 
@@ -2214,11 +2216,36 @@ module.exports = async function recalculateDayForUser(userId, tenantId, inputDat
   );
 
   // ── 28. UserLeaveYear counts ───────────────────────────────
-  const year = dayStart.getUTCFullYear();
-  const [absentCount, unpaidLeaveCount] = await Promise.all([
+  // const year = dayStart.getUTCFullYear();
+  // const [absentCount, unpaidLeaveCount] = await Promise.all([
+  //   DailyAttendanceSummary.countDocuments({ ...tenantFilter, user: userId, year, decisionType: 'ABSENT_NO_PERMISSION' }),
+  //   DailyAttendanceSummary.countDocuments({ ...tenantFilter, user: userId, year, decisionType: 'LEAVE_UNPAID' }),
+  // ]);
+
+    const year = dayStart.getUTCFullYear();
+  const [absentCount, summaryUnpaidCount, approvedLeaves] = await Promise.all([
     DailyAttendanceSummary.countDocuments({ ...tenantFilter, user: userId, year, decisionType: 'ABSENT_NO_PERMISSION' }),
     DailyAttendanceSummary.countDocuments({ ...tenantFilter, user: userId, year, decisionType: 'LEAVE_UNPAID' }),
+    Leave.find({ ...tenantFilter, user: userId, status: 'approved', leaveYear: year })
+      .select('metadata.unpaidDates').lean(),
   ]);
+
+  // أيام unpaid معتمدة لسه ماتعملهاش summary (مستقبلية): بتتعد عشان الـ approve ما يترجعش للخلف
+  const unpaidIsos = [...new Set(
+    approvedLeaves.flatMap(l => Array.isArray(l.metadata?.unpaidDates) ? l.metadata.unpaidDates : [])
+    )].filter(iso => typeof iso === 'string' && iso.startsWith(String(year)));
+
+  let pendingUnpaid = 0;
+  if (unpaidIsos.length) {
+    const existing = await DailyAttendanceSummary.find({
+      ...tenantFilter, user: userId,
+      date: { $in: unpaidIsos.map(iso => new Date(`${iso}T00:00:00.000Z`)) },
+    }).select('date').lean();
+    const haveSummary = new Set(existing.map(s => s.date.toISOString().slice(0, 10)));
+    pendingUnpaid = unpaidIsos.filter(iso => !haveSummary.has(iso)).length;
+  }
+  const unpaidLeaveCount = summaryUnpaidCount + pendingUnpaid;
+  
   await UserLeaveYear.updateOne(
     { ...tenantFilter, user: userId, year },
     { $set: { 'unpaid.absentDays': absentCount, 'unpaid.unpaidLeaveDays': unpaidLeaveCount, lastCalculatedAt: now } }

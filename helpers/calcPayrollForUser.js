@@ -2287,22 +2287,33 @@ adminNotes:
       // const a       = dailySalary * dayRate;
       // absenceDeduction        += a;
       // row.deductions.absence   = Number(a.toFixed(2));
-
     let absenceAmount = 0;
 
-    // ❗ لو مفيش خصم أصلاً
-     if (!snap?.absence?.deductSalary) {
-           absenceAmount = 0;
+    if (decision === 'LEAVE_UNPAID') {
+      // إجازة معتمدة غير مدفوعة: يوم واحد دايمًا، مستقلة عن سياسة الغياب
+      absenceAmount = dailySalary;
+    } else if (!snap?.absence?.deductSalary) {
+      absenceAmount = 0;
+    } else if (snap?.absence?.paid) {
+      absenceAmount = 0;
+    } else {
+      absenceAmount = dailySalary * (snap?.absence?.dayRate ?? 1);
+    }
+    // let absenceAmount = 0;
 
-             // ❗ لو Paid Absence
-           } else if (snap?.absence?.paid) {
-             absenceAmount = 0;
+    // // ❗ لو مفيش خصم أصلاً
+    //  if (!snap?.absence?.deductSalary) {
+    //        absenceAmount = 0;
+
+    //          // ❗ لو Paid Absence
+    //        } else if (snap?.absence?.paid) {
+    //          absenceAmount = 0;
    
-              // ❗ لو Unpaid
-            } else {
-             const dayRate = snap?.absence?.dayRate ?? 1;
-             absenceAmount = dailySalary * dayRate;
-       }
+    //           // ❗ لو Unpaid
+    //         } else {
+    //          const dayRate = snap?.absence?.dayRate ?? 1;
+    //          absenceAmount = dailySalary * dayRate;
+    //    }
 
 absenceDeduction      += absenceAmount;
 row.deductions.absence = Number(absenceAmount.toFixed(2));

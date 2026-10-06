@@ -25,14 +25,17 @@ function validateObjectIdParam(req, res, next) {
 
 // Owner OR Admin access
 async function ownerOrAdmin(req, res, next) {
-  const isAdmin = req.user?.role === 'admin' || req.user?.isAdmin;
+  // const isAdmin = req.user?.role === 'admin' || req.user?.isAdmin;
+  // if (isAdmin) return next();
+ const isAdmin = req.user?.role === 'admin';
   if (isAdmin) return next();
 
   try {
-    const leave = await Leave.findById(req.params.id)
-      .select('user')
-      .lean();
-
+    // const leave = await Leave.findById(req.params.id)
+    //   .select('user')
+    //   .lean();
+  const leave = await Leave.findOne({ _id: req.params.id, tenantId: req.tenantId }).select('user').lean();
+  
     if (!leave) {
       return res.status(404).json({ message: 'Leave not found' });
     }
@@ -47,6 +50,34 @@ async function ownerOrAdmin(req, res, next) {
     return res.status(500).json({ message: 'Server error' });
   }
 }
+
+function selfOrAdminByUserId(req, res, next) {
+  const { userId } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(userId))
+    return res.status(400).json({ message: 'Invalid userId parameter' });
+
+  const isAdmin = req.user?.role === 'admin';
+  if (isAdmin || String(req.user._id) === String(userId)) return next();
+  return res.status(403).json({ message: 'Forbidden' });
+}
+// يحدد "الموظف المستهدف" لقرارات الإجازة (approve / reject)
+// protectAdminActions بيقرا req.body.userId قبل req.params.id، فنحط فيه صاحب الإجازة الحقيقي
+// async function attachLeaveTarget(req, res, next) {
+//   try {
+//     const leave = await Leave.findOne({ _id: req.params.id, tenantId: req.tenantId })
+//       .select('user')
+//       .lean();
+
+//     if (!leave) return res.status(404).json({ message: 'Leave not found' });
+
+//     req.body = req.body || {};
+//     req.body.userId = String(leave.user);   // نكتب فوق أي قيمة جاية من الـ client
+//     next();
+//   } catch (err) {
+//     console.error('attachLeaveTarget error:', err);
+//     return res.status(500).json({ message: 'Server error' });
+//   }
+// }
 
 // =========================
 // Routes
@@ -85,18 +116,23 @@ router.get(
   protect,
   // adminOnly,
   // adminScopeMiddleware,
+  selfOrAdminByUserId,
   leaveController.getLeaveSummary
 );
 
 router.get(
   '/users/:userId/effective-policy',
-  protect,ownerOrAdmin, leaveController.getEffectiveLeavePolicyForUser
+  protect,
+  //ownerOrAdmin,
+  selfOrAdminByUserId,
+  leaveController.getEffectiveLeavePolicyForUser
 );
 
 
 router.get(
   '/users/:userId/leave-year',
   protect,
+  selfOrAdminByUserId,
   leaveController.getUserLeaveYear
 );
 
@@ -127,8 +163,9 @@ router.put(
   '/:id/approve',
   protect,
   adminOnly,
-  protectAdminActions,
   validateObjectIdParam,
+  // attachLeaveTarget,
+  // protectAdminActions,
   leaveController.approveLeave
 );
 
@@ -137,8 +174,9 @@ router.put(
   '/:id/reject',
   protect,
   adminOnly,
-  protectAdminActions,
   validateObjectIdParam,
+  // attachLeaveTarget,
+  // protectAdminActions,
   leaveController.rejectLeave
 );
 

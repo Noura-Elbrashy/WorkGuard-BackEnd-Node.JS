@@ -1,3 +1,4 @@
+//constants/appliedStatus.js
 const APPLIED_STATUS = Object.freeze({
   WORKED: 'worked',
   LEAVE_PAID: 'leave_paid',

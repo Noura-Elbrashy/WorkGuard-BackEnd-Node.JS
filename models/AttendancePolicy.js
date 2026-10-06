@@ -113,7 +113,7 @@ absence: {
   dayRate: {
     type: Number,
     min: 0,
-    max: 1,
+    // max: 1,
     default: 1 // 1 = يوم كامل
   }
 }
