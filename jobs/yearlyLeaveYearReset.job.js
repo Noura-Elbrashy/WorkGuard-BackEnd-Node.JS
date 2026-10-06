@@ -444,7 +444,7 @@ module.exports =
 
       const users =
         await User.find({
-          isActive: true,
+          // isActive: true,
           ...workforceFilter(),
         })
           .select(

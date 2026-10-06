@@ -449,7 +449,7 @@ module.exports = async function autoGeneratePayrollJob(job) {
   ========================================================== */
 
   const users = await User.find({
-    isActive: true,
+    // isActive: true,
     // currentEmploymentStatus: 'active',
     ...workforceFilter(),
   })
@@ -482,7 +482,7 @@ module.exports = async function autoGeneratePayrollJob(job) {
 
   if (!users.length) {
     console.log(
-      '[AutoPayroll] No active users found'
+      '[AutoPayroll] No eligible users found'
     );
 
     return;

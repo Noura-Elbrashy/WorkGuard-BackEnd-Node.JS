@@ -8640,7 +8640,7 @@ exports.adminBulkRecalculateDay = async (req, res) => {
        3. Build Employee Query
 
        IMPORTANT:
-       - isActive = account activation only
+       - isActive = account activation only//no
        - DO NOT use currentEmploymentStatus
        - workforceFilter() controls participation
        - historical employment is resolved inside recalculateDayForUser()
@@ -8648,7 +8648,7 @@ exports.adminBulkRecalculateDay = async (req, res) => {
 
     const userQuery = {
       tenantId: req.tenantId,
-      isActive: true,
+      // isActive: true,
       ...workforceFilter(),
     };
 
@@ -8885,7 +8885,7 @@ exports.adminBulkCloseOpenAttendances = async (req, res) => {
     // ── جيب الموظفين المستهدفين ──
     const userQuery = {
       tenantId: req.tenantId,
-      isActive: true,
+      // isActive: true,
       currentEmploymentStatus: 'active',
       ...workforceFilter(),
     };

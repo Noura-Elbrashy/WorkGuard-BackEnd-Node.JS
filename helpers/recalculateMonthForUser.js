@@ -894,7 +894,9 @@ async function recalculateMonthForAllUsers(year, month, opts = {}) {
     !Number.isInteger(month) || month < 1    || month > 12
   ) throw new Error('recalculateMonthForAllUsers: invalid year or month');
 
-const userQuery = { isActive: true, currentEmploymentStatus: 'active', ...workforceFilter() };
+const userQuery = { 
+ // isActive: true, 
+  currentEmploymentStatus: 'active', ...workforceFilter() };
 
 
   // const userQuery = { isActive: true, currentEmploymentStatus: 'active' };

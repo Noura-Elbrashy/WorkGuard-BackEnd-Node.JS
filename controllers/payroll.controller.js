@@ -1564,7 +1564,7 @@ monthEnd.setUTCDate(monthEnd.getUTCDate() + 1); // exclusive
         // ✅ موظف فعال حالياً + بدأ قبل أو في نفس الشهر
         {
           currentEmploymentStatus: 'active',
-          isActive: true,
+          // isActive: true,
           $or: [
             { employmentStartDate: { $lte: monthEnd } },
             { employmentStartDate: { $exists: false } },
@@ -1588,7 +1588,9 @@ monthEnd.setUTCDate(monthEnd.getUTCDate() + 1); // exclusive
       ],
     };
   } else {
-    statusCondition = { currentEmploymentStatus: 'active', isActive: true };
+    statusCondition = { currentEmploymentStatus: 'active',
+       //isActive: true
+       };
   }
 
   const query = { ...baseFilter, ...statusCondition, ...workforceFilter() };

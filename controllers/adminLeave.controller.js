@@ -1696,7 +1696,10 @@ const yearResetStatus = {
 
     // const lockedSet = new Set(payrollLocked.map(p => p.user.toString()));
 
-    const userQuery = { tenantId: req.tenantId, isActive: true, ...workforceFilter()};
+    const userQuery = {
+       tenantId: req.tenantId,
+        // isActive: true,
+         ...workforceFilter()};
 
     if (branchId) userQuery.branches = branchId;
     if (search)   userQuery.$or = [{ name: { $regex: search, $options: 'i' } }, { email: { $regex: search, $options: 'i' } }];
@@ -2061,7 +2064,9 @@ exports.runYearlyLeaveResetUnified = async (req, res) => {
     let skippedUsers   = 0;
 
     while (true) {
-      const users = await User.find({ tenantId: req.tenantId, isActive: true ,...workforceFilter()})
+      const users = await User.find({ tenantId: req.tenantId,
+        // isActive: true ,
+        ...workforceFilter()})
         .select('_id role branches')
         .skip(batchPage * BATCH_SIZE)
         .limit(BATCH_SIZE)
