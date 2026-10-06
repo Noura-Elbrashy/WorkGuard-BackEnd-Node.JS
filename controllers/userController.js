@@ -5916,6 +5916,7 @@ if (user.workTimezone) {
       
       timezoneSource,
       workTimezone,
+      effectiveWorkTimezone: workTimezone,
       isNightShift:       user.isNightShift || false,
       workStartTime:      user.workStartTime,
       workEndTime:        user.workEndTime,
