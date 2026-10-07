@@ -1,9 +1,3 @@
-// // helpers/normalizeDay.js
-// module.exports = function normalizeDay(date) {
-//   const d = new Date(date);
-//   d.setHours(0, 0, 0, 0);
-//   return d;
-// };
 
 
 
@@ -176,20 +170,6 @@ const resolvePolicyTimezone = async (policy, tenant, tenantTimezone) => {
 };
 
 
-
-// const resolvePolicyTimezone = async (policy, tenant) => {
-//   if (policy.scope === 'branch') {
-//     const branch = await Branch.findById(policy.scopeId).select('timezone').lean();
-//     return branch?.timezone || tenant.timezone;
-//   }
-
-//   if (policy.scope === 'user') {
-//     const user = await User.findById(policy.scopeId).select('workTimezone').lean();
-//     return user?.workTimezone || tenant.timezone;
-//   }
-
-//   return tenant.timezone;
-// };
 
 
 /**

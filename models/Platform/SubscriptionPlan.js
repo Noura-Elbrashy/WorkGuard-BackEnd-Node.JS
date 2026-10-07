@@ -1,35 +1,4 @@
 
-// // models/Platform/SubscriptionPlan.js ✅ الصح
-// const mongoose = require('mongoose');
-
-// const schema = new mongoose.Schema({
-//   name: { type: String, required: true },
-//   slug: { type: String, required: true, unique: true },
-
-//   price: { type: Number, required: true },
-//   currency: { type: String, default: 'EGP' },
-
-//   durationDays: { type: Number, required: true },
-//   isTrial: { type: Boolean, default: false },
-
-//   limits: {
-//     maxEmployees: Number,
-//     maxBranches: Number,
-//     maxAdmins: Number,
-//   },
-
-//   features: Object,
-
-//   isActive: { type: Boolean, default: true },
-
-//   createdBy: {
-//     type: mongoose.Schema.Types.ObjectId,
-//     ref: 'PlatformUser',
-//   }
-
-// }, { timestamps: true });
-
-// module.exports = mongoose.model('SubscriptionPlan', schema);
 
 // models/Platform/SubscriptionPlan.js
 const mongoose = require('mongoose');

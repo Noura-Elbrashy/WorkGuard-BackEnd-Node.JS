@@ -313,10 +313,7 @@ language: {
 });
 
 //index
-// userSchema.index({ tenantId: 1,'registeredDevices.approved': 1 });
 
-// userSchema.index({ name: 1 })
-// userSchema.index({tenantId: 1, _id: 1  });
 userSchema.index({ tenantId: 1, email: 1 }, { unique: true });
 // ده هيخلي الإيميل unique داخل الشركة مش في الـ DB كلها
 // يعني شركتين ممكن يكون فيهم نفس الإيميل — وده صح في multi-tenant
@@ -345,12 +342,7 @@ userSchema.index({
   isActive: 1
 });
 
-// userSchema.pre('save', async function (next) {
-//   if (!this.isModified('password')) return next();
-//   const salt = await bcrypt.genSalt(10);
-//   this.password = await bcrypt.hash(this.password, salt);
-//   next();
-// });
+
 
 userSchema.pre('save', async function (next) {
   if (!this.password) return next();
@@ -361,9 +353,7 @@ userSchema.pre('save', async function (next) {
   this.password = await bcrypt.hash(this.password, salt);
   next();
 });
-// userSchema.index({ tenantId: 1,'remotePermissions.date': 1 });
-// userSchema.index({ tenantId: 1,'remotePermissions.branchId': 1 });
-// userSchema.index({ tenantId: 1,'remotePermissions.revoked': 1 });
+
 
 
 userSchema.plugin(tenantPlugin);

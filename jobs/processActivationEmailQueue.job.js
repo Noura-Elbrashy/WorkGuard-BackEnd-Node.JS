@@ -41,13 +41,7 @@ module.exports = async function processActivationEmailQueue() {
         true,
         entry.tenantId,   // ✅ زي ما هو — سلوك الإرسال ما بيتغيرش
       );
-      // await sendAlert(
-      //   entry.email,
-      //   'Activate Your WorkGuard Account',
-      //   `Hello ${entry.name},\n\nPlease activate your account:\n${activationUrl}\n\nValid for 7 days.`,
-      //   true,
-      //   entry.tenantId,
-      // );
+     
 
       entry.status = 'sent';
       entry.sentAt = new Date();

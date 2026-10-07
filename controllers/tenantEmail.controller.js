@@ -75,32 +75,3 @@ exports.testEmailSettings = async (req, res) => {
     res.status(400).json({ message: 'Connection failed: ' + err.message });
   }
 };
-
-// exports.testEmailSettings = async (req, res) => {
-//   console.log('TEST EMAIL HIT', req.body);
-//   try {
-//     const { user, password, smtpHost, smtpPort } = req.body;
-//     if (!user || !password)
-//       return res.status(400).json({ message: 'Email and password required' });
-
-//     const nodemailer = require('nodemailer');
-//     const transporter = nodemailer.createTransport({
-//       host:   smtpHost || 'smtp.gmail.com',
-//       port:   Number(smtpPort) || 587,
-//       secure: false,
-//       auth:   { user, pass: password },
-//       connectionTimeout: 10000,  // ✅ 10 ثانية
-//       greetingTimeout:   10000,
-//       socketTimeout:     10000,
-//     });
-
-//     await transporter.verify();
-//     console.log('TEST EMAIL SUCCESS');
-//     res.json({ message: 'Connection successful' });
-
-//   } catch (err) {
-//     console.error('TEST EMAIL ERROR:', err.message);
-//     res.status(400).json({ message: 'Connection failed: ' + err.message });
-//   }
-// };
-

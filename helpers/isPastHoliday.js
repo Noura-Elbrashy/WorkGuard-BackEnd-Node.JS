@@ -1,26 +1,4 @@
-// // helpers/isPastHoliday.js
 
-// const normalizeDay = require('./normalizeDay');
-
-// module.exports = function isPastHoliday(holiday) {
-//   const today = normalizeDay(new Date());
-//   const end = normalizeDay(holiday.endDate);
-//   return end < today;
-// };
-
-
-
-
-
-
-
-
-
-
-
-
-
-//---------------tz-----------------
 // helpers/isPastHoliday.js
 //isHolidayEnded!!
 
@@ -82,8 +60,7 @@ const end = normalizeDay(endDate, tz);
 
 if (!today || !end) return false;
 
-  // const today = normalizeDay(new Date(), tz);
-  // const end   = normalizeDay(holiday.endDate, tz);
+
 
   return end < today;
 };

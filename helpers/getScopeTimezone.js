@@ -1,32 +1,3 @@
-// const Branch = require('../models/Branch');
-// const User   = require('../models/User');
-
-// const { resolveTimezone } = require('./normalizeDay');
-
-// async function getScopeTimezone({ scope, branch, user, tenant }) {
-//   let branchDoc = null;
-
-//   // branch scope
-//   if (scope === 'branch' && branch) {
-//     branchDoc = await Branch.findById(branch).select('timezone').lean();
-//   }
-
-//   // user scope
-//   else if (scope === 'user' && user) {
-//     const userDoc = await User.findById(user).select('branches').lean();
-
-//     if (userDoc?.branches?.[0]) {
-//       branchDoc = await Branch.findById(userDoc.branches[0])
-//         .select('timezone')
-//         .lean();
-//     }
-//   }
-
-//   // global → مفيش branch
-//   return resolveTimezone(branchDoc, tenant);
-// }
-
-// module.exports = getScopeTimezone;
 
 
 // helpers/getScopeTimezone.js

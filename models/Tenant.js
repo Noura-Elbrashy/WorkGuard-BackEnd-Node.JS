@@ -60,11 +60,6 @@ currentSubscription: {
   type: mongoose.Schema.Types.ObjectId,
   ref: 'TenantSubscription'
 },
-    // subscriptionPlan: {
-    //   type: String,
-    //   enum: ['trial', 'basic', 'pro', 'enterprise'],
-    //   default: 'trial',
-    // },
 
 jobSchedulePreferences: {
   dailyAttendanceSummary: {
@@ -171,16 +166,7 @@ TenantSchema.index({ currentSubscription: 1 });
 TenantSchema.index({ subscriptionPlan: 1 }); // للفلترة السريعة فقط (Cache)
 
 // ── Slug auto-generate ───────────────────────────────
-// TenantSchema.pre('validate', function (next) {
-//   if (!this.slug && this.companyName) {
-//     this.slug = this.companyName
-//       .toLowerCase()
-//       .replace(/\s+/g, '-')
-//       .replace(/[^\w-]/g, '')
-//       .substring(0, 50);
-//   }
-//   next();
-// });
+
 
 
 TenantSchema.pre('validate', async function (next) {

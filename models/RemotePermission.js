@@ -100,22 +100,6 @@ remotePermissionSchema.index({
    VIRTUALS
 ───────────────────────────────────────── */
 
-// remotePermissionSchema.virtual('isExpired').get(function () {
-//   const today = new Date();
-//   today.setHours(0, 0, 0, 0);
-//   const d = new Date(this.date);
-//   d.setHours(0, 0, 0, 0);
-//   return d < today;
-// });
-
-// remotePermissionSchema.virtual('status').get(function () {
-//   if (!this.isActive) return 'revoked';
-//   const today = new Date();
-//   today.setHours(0, 0, 0, 0);
-//   const d = new Date(this.date);
-//   d.setHours(0, 0, 0, 0);
-//   return d < today ? 'expired' : 'active';
-// });
 
 remotePermissionSchema.virtual('isExpired').get(function(){
  const tz=this.timezone || 'UTC';
@@ -157,39 +141,7 @@ remotePermissionSchema.virtual('status').get(function(){
 ───────────────────────────────────────── */
 
 // Method to check if permission is valid for use
-// remotePermissionSchema.methods.isValidForUse = function() {
-//   const now = new Date();
-//   const permissionDate = new Date(this.date);
-  
-//   // Check if it's the same day
-//   const isSameDay = now.getDate() === permissionDate.getDate() &&
-//                     now.getMonth() === permissionDate.getMonth() &&
-//                     now.getFullYear() === permissionDate.getFullYear();
-  
-//   return this.isActive && !this.isUsed && isSameDay;
-// };
 
-// Method to mark permission as used
-// remotePermissionSchema.methods.markAsUsed = async function() {
-//   this.isUsed = true;
-//   this.usedAt = new Date();
-//   return await this.save();
-// };
-
-
-
-// remotePermissionSchema.methods.isValidForUse = function () {
-//   if (!this.isActive || this.isUsed) return false;
-
-//   const now = new Date();
-//   const pd = new Date(this.date);
-
-//   return (
-//     now.getFullYear() === pd.getFullYear() &&
-//     now.getMonth()    === pd.getMonth()    &&
-//     now.getDate()     === pd.getDate()
-//   );
-// };
 remotePermissionSchema.methods.isValidForUse=function(){
  if(!this.isActive || this.isUsed) return false;
 

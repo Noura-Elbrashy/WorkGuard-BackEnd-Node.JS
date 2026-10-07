@@ -3,26 +3,7 @@ const cache = require('../services/cacheService');
 const keys = require('../services/cacheKeys');
 const jwt = require('jsonwebtoken');
 
-// exports.createSSOToken = async (req, res) => {
-//   try {
-//     const ssoToken = crypto.randomBytes(32).toString('hex');
 
-//     await cache.set(
-//       keys.docsSSO(ssoToken),
-//       {
-//         user: req.user
-//       },
-//       60 // دقيقة واحدة
-//     );
-
-//     res.json({ ssoToken });
-
-//   } catch (err) {
-//     res.status(500).json({
-//       message: 'Failed to create SSO token'
-//     });
-//   }
-// };
 
 exports.createSSOToken = async (req, res) => {
   try {

@@ -1,18 +1,3 @@
-// const express = require("express");
-// const router = express.Router();
-// const { getAllAttendance, getAttendanceByUser ,getTotalSalaries} = require("../controllers/adminController");
-// const { adminUpdateAttendance } = require("../controllers/attendanceController");
-// const { protect, adminOnly } = require("../middleware/auth");
-
-// router.get("/attendance", protect, adminOnly, getAllAttendance);
-// router.get("/attendance/:id", protect, adminOnly, getAttendanceByUser);
-// router.get("/total-salaries", protect, adminOnly, getTotalSalaries);
-// // مثال route خاص بالأدمن
-// router.put('/attendance/:id', protect, adminOnly,adminUpdateAttendance);
-
-// module.exports = router;
-
-// routes/adminRoutes.js
 
 
 const express = require("express");

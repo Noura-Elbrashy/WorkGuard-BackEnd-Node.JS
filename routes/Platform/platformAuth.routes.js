@@ -1,25 +1,4 @@
-// const express = require('express');
-// const router = express.Router();
 
-// const {
-//   loginPlatformUser
-// } = require('../../controllers/Platform/platformAuth.controller.js');
-
-// const {
-//   protectPlatform, requirePermission
-// } = require('../../middleware/Platform/platformAuth.middleware.js');
-
-// // 🔓 public
-// router.post('/login', loginPlatformUser);
-
-// // 🔒 test protected
-// router.get('/me', protectPlatform, (req, res) => {
-//   res.json({
-//     user: req.platformUser,
-//   });
-// });
-
-// module.exports = router;
 
 
 // routes/Platform/platform.routes.js

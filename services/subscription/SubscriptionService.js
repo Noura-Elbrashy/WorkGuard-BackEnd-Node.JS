@@ -159,32 +159,6 @@ function decideResourceCreation(subscriptionSnapshot, resource, usageCount, look
   };
 }
 
-/**
- * Computes the overage details and total cost across all resources at once.
- * plan = SubscriptionPlan (or any object with the same limits/overages/price shape)
- * usage = { employees, branches, admins }
- */
-// function computeRenewalBreakdown(plan, usage) {
-//   const extras = {};
-//   const extraCharges = {};
-
-//   for (const resource of RESOURCES) {
-//     const limitField = RESOURCE_LIMIT_FIELD[resource];
-//     const limit = plan.limits?.[limitField];
-//     const count = usage[resource] || 0;
-
-//     const extra = limit === null || limit === undefined ? 0 : Math.max(0, count - limit);
-//     const unitPrice = plan.overages?.[resource]?.unitPrice || 0;
-
-//     extras[resource] = extra;
-//     extraCharges[resource] = extra * unitPrice;
-//   }
-
-//   const extrasTotal = Object.values(extraCharges).reduce((sum, v) => sum + v, 0);
-//   const totalAmount = plan.price + extrasTotal;
-
-//   return { extras, extraCharges, extrasTotal, totalAmount };
-// }
 
 /* ════════════════════════════════════════════════════════════
    DB-AWARE FUNCTIONS
@@ -293,50 +267,7 @@ const decision =
     lookingToAdd
   );
 
-// if (
-//   decision.allowed &&
-//   decision.overage
-// ) {
 
-//   await SubscriptionChargeService
-//     .createOverageCharge({
-
-//       tenantId,
-
-//       subscriptionId:
-//         subscription._id,
-
-//       resource,
-
-//       unitPrice:
-//         decision.unitPrice,
-
-//       quantity:
-//         decision.extraUnits,
-
-//       currency:
-//         subscription.currency,
-
-//       eventKey:
-// `${subscription._id}:${resource}:${usageCount + lookingToAdd}`,
-
-//       metadata: {
-
-//         usageBefore:
-//           usageCount,
-
-//         usageAfter:
-//           usageCount +
-//           lookingToAdd,
-
-//         limit:
-//           decision.limit,
-
-//       },
-
-//     });
-
-// }
 if (decision.overage) {
   decision.currency = subscription.currency;
 }
@@ -423,71 +354,7 @@ async function renewSubscription(tenantId, options = {}) {
 
       if (!targetSlug) throw new Error('No plan specified and tenant has no existing subscription');
 
-      // const plan = await SubscriptionPlan.findOne({ slug: targetSlug, isActive: true }).session(session);
-      // if (!plan) throw new Error(`Plan "${targetSlug}" not found or inactive`);
-
-      // ✅ Usage computed live at renewal time (same moment, without a session
-      // since it's a read-only operation and not part of the critical atomicity)
-    //   const usage = await UsageService.getUsageSnapshot(tenantId);
-//     //   const breakdown = computeRenewalBreakdown(plan, usage);
-// const usage =
-// await UsageService.getUsageSnapshot(
-//   tenantId
-// );
-
-// const breakdown =
-// computeRenewalBreakdown(
-//   plan,
-//   usage
-// );
-
-// // const pendingCharges =
-// // await SubscriptionChargeService
-// // .getPendingCharges(
-// //   tenantId
-// // );
-
-// // const pendingAmount =
-// // pendingCharges.reduce(
-
-// //   (sum, item) =>
-// //     sum + item.amount,
-
-// //   0
-
-// // );
-// const pending =
-//   await TenantBillingService.getPendingSummary(
-//     tenantId,
-//     session,
-//   );
-
-// const pendingCharges =
-//   pending.charges;
-
-// const pendingAmount =
-//   pending.total;
-// // const pendingCharges =
-// // await SubscriptionChargeService.getPendingCharges(
-// //   tenantId,
-// //   session,
-// // );
-
-// // const pendingAmount =
-// // await SubscriptionChargeService.getPendingAmount(
-// //   tenantId,
-// //   session,
-// // );
-
-
-// breakdown.pendingCharges =
-// pendingCharges;
-
-// breakdown.pendingAmount =
-// pendingAmount;
-
-// breakdown.totalAmount +=
-// pendingAmount;
+     
 const {
    plan,
   usage,
@@ -510,22 +377,7 @@ const { startDate: renewalStartDate, wasCutOff, mode: renewalStartMode } = break
 
       // ✅ STEP 1: create the new subscription
 
-    //   const [newSubscription] = await TenantSubscription.create(
-    //     [
-    //       {
-    //         tenantId,
-    //         ...buildSubscriptionSnapshot(plan, {
-    //           paymentMethod: options.paymentMethod,
-    //           paymentStatus: options.paymentStatus,
-    //           paidAt: options.paidAt,
-    //           notes: options.notes,
-    //           createdBy: renewedBy,
-    //           renewedFrom: oldSubscription?._id || null,
-    //         }),
-    //       },
-    //     ],
-    //     { session }
-    //   );
+  
 const newSubscription = await createSubscriptionFromPlan(
   tenantId,
   plan,
