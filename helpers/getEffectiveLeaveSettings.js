@@ -44,6 +44,7 @@ async function getEffectiveLeaveSettings({
     throw new Error('timezone is required');
   }
   
+if (!tenantId) console.warn('[getEffectiveLeaveSettings] called without tenantId', new Error().stack);
 
   /**
    * ✅ Normalize base date

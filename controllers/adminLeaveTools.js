@@ -20,18 +20,28 @@ const { normalizeDay,resolveTimezone } = require('../helpers/normalizeDay');
 
 
 exports.rebuildYearForUser = async (req, res) => {
+  const { userId, year } = req.body;
+
+  // if (!userId || !year) {
+  //   return res.status(400).json({
+  //     message: 'userId and year are required'
+  //   });
+  // }
+
+
+  const targetYear = Number(year);
+if (!mongoose.isValidObjectId(userId) || !Number.isInteger(targetYear) || targetYear < 2000 || targetYear > 2100)
+  return res.status(400).json({ message: 'Invalid userId or year' });
+
+
   const session = await mongoose.startSession();
-  session.startTransaction();
-
-
-
-
 
   try {
-    const { userId, year } = req.body;
+    session.startTransaction();
+    // const { userId, year } = req.body;
 
-    if (!userId || !year)
-      return res.status(400).json({ message: 'userId and year are required' });
+    // if (!userId || !year)
+    //   return res.status(400).json({ message: 'userId and year are required' });
 
 
 const user = await User.findOne({
@@ -55,7 +65,12 @@ if (user.workforceParticipation === 'VIEW_CONTROL') {
 const branchId = user.branches?.length === 1 ? user.branches[0] : null;
 
 const branch = branchId
-  ? await Branch.findById(branchId).select('timezone').lean()
+  ? await Branch.findOne({
+      _id: branchId,
+      tenantId: req.tenantId
+    })
+    .select('timezone')
+    .lean()
   : null;
 
 // const tz = resolveTimezone(branch, req.tenant);
@@ -63,13 +78,21 @@ const tz =
   user.branches?.length === 1
     ? resolveTimezone(branch, req.tenant)
     : req.tenantTimezone;
-    const targetYear = Number(year);
+    // const targetYear = Number(year);
 
 
 const yearStart = new Date(Date.UTC(targetYear, 0, 1));
-const yearEnd   = new Date(Date.UTC(targetYear, 11, 31));
+// const yearEnd   = new Date(Date.UTC(targetYear, 11, 31));
 
-
+const yearEnd = new Date(Date.UTC(
+  targetYear,
+  11,
+  31,
+  23,
+  59,
+  59,
+  999
+));
 
 const nextYearStart = new Date(Date.UTC(targetYear + 1, 0, 1));
 
@@ -100,15 +123,22 @@ const nextYearStart = new Date(Date.UTC(targetYear + 1, 0, 1));
       }),
 
       // ✅ tenantId موجود
-      Leave.find({
-        tenantId:  req.tenantId,
-        user:      userId,
-        status:    'approved',
-        startDate: { $lte: yearEnd },
-        endDate:   { $gte: yearStart },
-      }).lean(),
+      // Leave.find({
+      //   tenantId:  req.tenantId,
+      //   user:      userId,
+      //   status:    'approved',
+      //   startDate: { $lte: yearEnd },
+      //   endDate:   { $gte: yearStart },
+      // }).lean(),
 
-      
+      Leave.find({
+  tenantId: req.tenantId,
+  user: userId,
+  status: 'approved',
+  startDate: { $lt: nextYearStart },
+  endDate: { $gte: yearStart },
+}).lean(),
+
       // ✅ tenantId موجود
       DailyAttendanceSummary.find({
         tenantId: req.tenantId,
@@ -171,6 +201,17 @@ const carried = Math.min(
       //lastCalculatedAt: new Date(),
      // lastCalculatedAt: normalizeDay(new Date(), tz),
       lastCalculatedAt: new Date(),
+      policySnapshot: {
+  scope: leaveSettings._scope || null,
+  scopeId: leaveSettings._scopeId || null,
+  annualDays: Number(leaveSettings.annualDays ?? 0),
+  sickDays: Number(leaveSettings.sickDays ?? 0),
+  carryoverLimit: Number(leaveSettings.carryoverLimit ?? 0),
+  effectiveDate: yearStart,
+  timezoneSnapshot: leaveSettings.timezoneSnapshot || null,
+  source: 'YearlyReset',
+},
+
     });
 
     for (const leave of leaves) {
@@ -190,14 +231,20 @@ const carried = Math.min(
 
     await yearDoc.save({ session });
     await session.commitTransaction();
-    session.endSession();
+    // session.endSession();
 
     return res.json({ message: 'UserLeaveYear rebuilt successfully', year: yearDoc });
-
   } catch (err) {
-    await session.abortTransaction();
-    session.endSession();
+    if (session.inTransaction()) {
+      await session.abortTransaction();
+    }
     console.error('rebuildYearForUser error:', err);
     return res.status(500).json({ message: 'Failed to rebuild leave year' });
+ } finally {
+  if (session.inTransaction()) {
+    await session.abortTransaction();
   }
+
+  await session.endSession();
+}
 };

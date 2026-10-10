@@ -1,13 +1,13 @@
 
-// /*
-// //  * 🧾 Yearly Leave Year Reset (ANNUAL + SICK)
-// //  *
-// //  * - Creates UserLeaveYear for new year
-// //  * - Applies annual carryover
-// //  * - Resets sick leave
-// //  * - Respects payroll lock
-// //  * - Safe to re-run
-// //  * - Multi-tenant SaaS — tenantId in every query
+/*
+//  * 🧾 Yearly Leave Year Reset (ANNUAL + SICK)
+//  *
+//  * - Creates UserLeaveYear for new year
+//  * - Applies annual carryover
+//  * - Resets sick leave
+//  * - Respects payroll lock
+//  * - Safe to re-run
+//  * - Multi-tenant SaaS — tenantId in every query
 
 // multi-branch users
 // → ignore branch policies
@@ -183,6 +183,7 @@ module.exports =
 
       const users =
         await User.find({
+          tenantId: { $ne: null },
           // isActive: true,
           ...workforceFilter(),
         })
@@ -293,7 +294,7 @@ module.exports =
 };
 
 const successPerTenant = new Map();
-
+const yearPerTenant = new Map();
 
       /* ======================================================
          Process Users In Batches
@@ -674,6 +675,8 @@ const branchId = userBranches.length === 1 ? String(userBranches[0]) : null;
 
                         usedPaid:
                           0,
+                            carriedOver: annualCalc.meta?.carriedOverDays ?? 0,
+
                       },
 
 
@@ -810,13 +813,13 @@ const branchId = userBranches.length === 1 ? String(userBranches[0]) : null;
 
 results.success++;
 
-const tenantKey = String(tenantId);
+// const tenantKey = String(tenantId);
 
 successPerTenant.set(
   tenantKey,
   (successPerTenant.get(tenantKey) || 0) + 1
 );
-
+yearPerTenant.set(tenantKey, targetYear);
 
                 } catch (err) {
 
@@ -837,7 +840,7 @@ successPerTenant.set(
 
 
               } catch (err) {
-
+   if (err?.code === 11000) { results.skipped++; return; }
                 results.errors++;
 
 
@@ -925,30 +928,43 @@ successPerTenant.set(
 
 
 
+// await Promise.allSettled(
+//   tenantIds.map(async (tenantId) => {
+//     const tenantKey = String(tenantId);
+
+//     const tenant = tenantMap.get(tenantKey);
+
+//     const timezone =
+//       tenant?.timezone || 'UTC';
+
+//     const year =
+//       getYearInTimezone(timezone, now);
+
+//     const processedUsers =
+//       successPerTenant.get(tenantKey) || 0;
+
+//     await JobNotificationService
+//       .sendYearlyLeaveResetCompleted({
+//         tenantId,
+//         year,
+//         processedUsers,
+//         timezone,
+//       });
+//   })
+// );
+
 await Promise.allSettled(
-  tenantIds.map(async (tenantId) => {
-    const tenantKey = String(tenantId);
-
+  [...successPerTenant.entries()].map(async ([tenantKey, processedUsers]) => {
     const tenant = tenantMap.get(tenantKey);
-
-    const timezone =
-      tenant?.timezone || 'UTC';
-
-    const year =
-      getYearInTimezone(timezone, now);
-
-    const processedUsers =
-      successPerTenant.get(tenantKey) || 0;
-
-    await JobNotificationService
-      .sendYearlyLeaveResetCompleted({
-        tenantId,
-        year,
-        processedUsers,
-        timezone,
-      });
+    await JobNotificationService.sendYearlyLeaveResetCompleted({
+      tenantId: tenantKey,
+      year: yearPerTenant.get(tenantKey),
+      processedUsers,
+      timezone: tenant?.timezone || 'UTC',
+    });
   })
 );
+
       console.log(
         `[LeaveYearReset] Done — ` +
         `success=${results.success} ` +

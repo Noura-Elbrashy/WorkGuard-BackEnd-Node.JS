@@ -156,7 +156,15 @@ exports.createPolicy = async (req, res) => {
 let tz = req.tenantTimezone;
 
   if (scope === 'branch' && scopeId) {
-  const branchDoc = await Branch.findById(scopeId).select('timezone').lean();
+  // const branchDoc = await Branch.findById(scopeId).select('timezone').lean();
+
+
+  const branchDoc = await Branch.findOne({
+  _id: scopeId,
+  tenantId: req.tenantId
+})
+.select('timezone')
+.lean();
 
   if (!branchDoc) {
     return res.status(404).json({ message: 'Branch not found' });
@@ -165,9 +173,17 @@ let tz = req.tenantTimezone;
   tz = resolveTimezone(branchDoc, req.tenant);
 }
 if (scope === 'user' && scopeId) {
-  const userDoc = await User.findById(scopeId)
-    .select('workTimezone')
-    .lean();
+  // const userDoc = await User.findById(scopeId)
+  //   .select('workTimezone')
+  //   .lean();
+
+  const userDoc = await User.findOne({
+  _id: scopeId,
+  tenantId: req.tenantId
+})
+.select('workTimezone')
+.lean();
+
 
   if (!userDoc) {
     return res.status(404).json({ message: 'User not found' });
@@ -288,8 +304,14 @@ let tz = req.tenantTimezone;
 //if (scope === 'branch' && scopeId)
   if (policy.scope === 'branch' && policy.scopeId) {
   
-  const branchDoc = await Branch.findById(policy.scopeId).select('timezone').lean();
+  // const branchDoc = await Branch.findById(policy.scopeId).select('timezone').lean();
 
+const branchDoc = await Branch.findOne({
+  _id: policy.scopeId,
+  tenantId: req.tenantId
+})
+.select('timezone')
+.lean();
 
   if (!branchDoc) {
     return res.status(404).json({ message: 'Branch not found' });
@@ -298,9 +320,15 @@ let tz = req.tenantTimezone;
   tz = resolveTimezone(branchDoc, req.tenant);
 }
 if (policy.scope === 'user' && policy.scopeId) {
-  const userDoc = await User.findById(policy.scopeId)
-    .select('workTimezone')
-    .lean();
+  // const userDoc = await User.findById(policy.scopeId)
+  //   .select('workTimezone')
+  //   .lean();
+const userDoc = await User.findOne({
+  _id: policy.scopeId,
+  tenantId: req.tenantId
+})
+.select('workTimezone')
+.lean();
 
   if (!userDoc) {
     return res.status(404).json({ message: 'User not found' });

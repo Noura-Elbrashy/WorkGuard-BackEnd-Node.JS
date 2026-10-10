@@ -5,9 +5,11 @@
 // ✅ timezone passed من الخارج (source of truth)
 // ✅ fallback آمن لو timezone مش متبعت
 
-const Leave  = require('../models/leave.model');
+// const Leave  = require('../models/leave.model');
 const Branch = require('../models/Branch');
 const Tenant = require('../models/Tenant');
+const UserLeaveYear = require('../models/UserLeaveYear');
+
 
 const getEffectiveLeaveSettings = require('./getEffectiveLeaveSettings');
 const { resolveTimezone } = require('./normalizeDay');
@@ -34,8 +36,17 @@ module.exports = async function calculateYearlyAnnualReset({
   if (!tz) {
   const [branch, tenant] = await Promise.all([
   branchId
-    ? Branch.findById(branchId).select('timezone').lean()
-    : null,
+    // ? Branch.findById(branchId).select('timezone').lean()
+    // : null,
+
+    
+    
+      ? Branch.findOne({
+          _id: branchId,
+          tenantId
+        }).select('timezone').lean()
+      : null,
+
   tenantId
     ? Tenant.findById(tenantId).select('timezone').lean()
     : null,
@@ -71,30 +82,51 @@ module.exports = async function calculateYearlyAnnualReset({
   const carryoverLimit = Number(settings?.carryoverLimit ?? 0);
 
   // ===============================
-  // ✅ fetch last year leaves
+  // ✅  previous year balance
   // ===============================
-  const leaveQuery = {
-    user:      user._id,
-    leaveType: 'annual',
-    status:    'approved',
-    leaveYear: lastYear,
-  };
+  // const leaveQuery = {
+  //   user:      user._id,
+  //   leaveType: 'annual',
+  //   status:    'approved',
+  //   leaveYear: lastYear,
+  // };
 
-  if (tenantId) leaveQuery.tenantId = tenantId;
+  // if (tenantId) leaveQuery.tenantId = tenantId;
 
-  const lastYearLeaves = await Leave.find(leaveQuery)
-    .session(session || null)
-    .lean();
+  // const lastYearLeaves = await Leave.find(leaveQuery)
+  //   .session(session || null)
+  //   .lean();
 
-  const usedPaidDays = lastYearLeaves.reduce(
-    (sum, leave) => sum + Number(leave.metadata?.paidDays || 0),
-    0
-  );
+  // const usedPaidDays = lastYearLeaves.reduce(
+  //   (sum, leave) => sum + Number(leave.metadata?.paidDays || 0),
+  //   0
+  // );
+
+
 
   // ===============================
   // ✅ calculations
   // ===============================
-  const remainingFromLastYear = Math.max(0, annualBase - usedPaidDays);
+  // const remainingFromLastYear = Math.max(0, annualBase - usedPaidDays);
+  const previousYear = await UserLeaveYear.findOne({
+  tenantId,
+  user: user._id,
+  year: lastYear
+})
+  .session(session || null)
+  .lean();
+
+  const previousYearAnnualTotal = Number(
+  previousYear?.annual?.total ?? 0
+);
+const previousYearUsedPaid = Number(
+  previousYear?.annual?.usedPaid ?? 0
+);
+
+  const remainingFromLastYear = Math.max(
+  previousYearAnnualTotal - previousYearUsedPaid,
+  0
+);
   const carriedOverDays       = Math.min(remainingFromLastYear, carryoverLimit);
   const finalAnnualBalance    = annualBase + carriedOverDays;
 
@@ -109,7 +141,8 @@ module.exports = async function calculateYearlyAnnualReset({
     },
     meta: {
       annualBase,
-      usedPaidLastYear: usedPaidDays,
+      // usedPaidLastYear: usedPaidDays,
+      usedPaidDaysLastYear: previousYearUsedPaid,
       remainingFromLastYear,
       carryoverLimit,
       carriedOverDays,

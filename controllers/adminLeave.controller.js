@@ -24,6 +24,10 @@ exports.previewYearlyLeaveResetUnified = async (req, res) => {
   try {
     const targetYear    = Number(req.query.year) || new Date().getUTCFullYear() + 1; // ✅ UTC
     //const effectiveDate = new Date(); // timestamp عادي ✅
+
+    if (!Number.isInteger(targetYear) || targetYear < 2000 || targetYear > 2100)
+  return res.status(400).json({ message: 'Invalid year' });
+
       // ✅ UTC boundaries للسنة
     const startOfYear = new Date(Date.UTC(targetYear, 0,  1,  0,  0,  0,   0));
     // const endOfYear   = new Date(Date.UTC(targetYear, 11, 31, 23, 59, 59, 999));
@@ -41,7 +45,11 @@ exports.previewYearlyLeaveResetUnified = async (req, res) => {
     const search        = req.query.search   || '';
     const branchId      = req.query.branchId || null;
 
-  
+  const types = req.query.types
+  ? String(req.query.types).split(',').filter(t => ['annual', 'sick'].includes(t))
+  : ['annual', 'sick'];
+if (!types.length) return res.status(400).json({ message: 'Invalid reset types' });
+
 //     const [lastResetLog, payrollLocked] = await Promise.all([
 //       Log.findOne({
 //         tenantId: req.tenantId,
@@ -73,6 +81,7 @@ const lastResetLog = await Log.findOne({
   action:   'adminYearlyLeaveReset',
   'metadata.year': targetYear,
 })
+  .select('+metadata')
   .populate('userId', 'name email')
   .sort({ timestamp: -1 })
   .lean();
@@ -120,6 +129,7 @@ const yearResetStatus = {
 
 
     // const lockedSet = new Set(payrollLocked.map(p => p.user.toString()));
+const safeSearch = String(search).slice(0, 100).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
     const userQuery = {
        tenantId: req.tenantId,
@@ -127,12 +137,13 @@ const yearResetStatus = {
          ...workforceFilter()};
 
     if (branchId) userQuery.branches = branchId;
-    if (search)   userQuery.$or = [{ name: { $regex: search, $options: 'i' } }, { email: { $regex: search, $options: 'i' } }];
+    if (search) userQuery.$or = [{ name: { $regex: safeSearch, $options: 'i' } }, { email: { $regex: safeSearch, $options: 'i' } }];
+
     // if (statusFilter === 'SKIPPED') userQuery._id = { $in:  [...lockedSet] };
     // if (statusFilter === 'READY')   userQuery._id = { $nin: [...lockedSet] };
 
     const [users, total] = await Promise.all([
-      User.find(userQuery).select('_id name email role branches').skip(skip).limit(limit).lean(),
+      User.find(userQuery).select('_id name email role branches').sort({ _id: 1 }).skip(skip).limit(limit).lean(),
       User.countDocuments(userQuery),
     ]);
 
@@ -144,6 +155,7 @@ const branchIds = [
 ];
 
 const branchDocs = await Branch.find({
+   tenantId: req.tenantId,
   _id: { $in: branchIds }
 }).select('timezone').lean();
 
@@ -153,8 +165,12 @@ const branchTzMap = new Map(
 // const userTimezoneMap = new Map();
 
 
-    const [leaveYears, policies] = await Promise.all([
-      UserLeaveYear.find({ tenantId: req.tenantId, user: { $in: userIds }, year: targetYear -1 }).lean(),
+    // const [leaveYears, policies] = await Promise.all([
+    //   UserLeaveYear.find({ tenantId: req.tenantId, user: { $in: userIds }, year: targetYear -1 }).lean(),
+
+      const [leaveYears, currentYears, policies] = await Promise.all([
+  UserLeaveYear.find({ tenantId: req.tenantId, user: { $in: userIds }, year: targetYear - 1 }).lean(),
+  UserLeaveYear.find({ tenantId: req.tenantId, user: { $in: userIds }, year: targetYear }).lean(),
 
 (async () => {
 
@@ -241,6 +257,8 @@ const branchTzMap = new Map(
     ]);
 
     const leaveMap  = new Map(leaveYears.map(l => [l.user.toString(), l]));
+    const currentMap = new Map(currentYears.map(l => [l.user.toString(), l]));
+
     const policyMap = new Map(users.map((u, i) => [u._id.toString(), policies[i]]));
 
     let ready = 0, skipped = 0;
@@ -249,74 +267,115 @@ const branchTzMap = new Map(
     for (const user of users) {
       // const isLocked = lockedSet.has(user._id.toString());
 
-       const leave  = leaveMap.get(user._id.toString());
+      //  const leave  = leaveMap.get(user._id.toString());
     // const policy = policyMap.get(user._id.toString()) || {};
 const policy =
   policyMap.get(user._id.toString()) || null;
 
       // isLocked ? skipped++ : ready++;
-if (!policy) {
-  skipped++;
-} else {
-  ready++;
-}
+// if (!policy) {
+//   skipped++;
+// } else {
+//   ready++;
+// }
      
-      
-  const annualDays =
-  Number(policy?.annualDays || 0);
-  
+      const prev     = leaveMap.get(user._id.toString());
+const existing = currentMap.get(user._id.toString());
 const hasPolicy = !!policy;
 
-const sickDays =
-  Number(policy?.sickDays || 0);
+let annualBefore = null, annualAfter = null;
+let sickBefore   = null, sickAfter   = null;
+let skipReason   = null;
 
-const carryoverLimit =
-  Number(policy?.carryoverLimit || 0);
-
-
-
-      let annualBefore = null, annualAfter = null;
-      let sickBefore   = null, sickAfter   = null;
-
-      // if (leave) {
-      //   annualBefore = leave.annual.total - leave.annual.usedPaid;
-      //   annualAfter  = policy.annualDays + Math.min(annualBefore, policy.carryoverLimit);
-      //   sickBefore   = leave.sick.total  - leave.sick.usedPaid;
-      //   sickAfter    = policy.sickDays;
-      // }
-
-      if (leave) {
-  annualBefore = leave.annual.total - leave.annual.usedPaid;
-  // annualAfter  = policy.annualDays + Math.min(annualBefore, policy.carryoverLimit);
-annualAfter = hasPolicy
-  ?
-  annualDays +
-  Math.min(
-    annualBefore,
-    carryoverLimit
-  ) : null;
-
-  sickBefore   = leave.sick.total  - leave.sick.usedPaid;
-  // sickAfter    = policy.sickDays;
-
-  sickAfter = hasPolicy
-  ? sickDays
-  : null;
-
-} else {
-
-  annualBefore = null;
-
-  annualAfter = hasPolicy
-    ? annualDays
-    : null;
-
-  sickBefore = null;
-
-  sickAfter = hasPolicy
-    ? sickDays
-    : null;
+// before = الرصيد الحالي للسنة المستهدفة (لو موجودة)
+if (existing) {
+  annualBefore = existing.annual.total - existing.annual.usedPaid;
+  sickBefore   = existing.sick.total   - existing.sick.usedPaid;
 }
+
+if (!hasPolicy) {
+  skipReason = 'NO_POLICY';
+} else {
+  const policyAnnual = Number(policy.annualDays || 0);
+  const policySick   = Number(policy.sickDays || 0);
+  const carryLimit   = Number(policy.carryoverLimit || 0);
+
+  const prevRemaining = prev
+    ? Number(prev.annual?.total || 0) - Number(prev.annual?.usedPaid || 0)
+    : 0;
+  const carried = Math.min(Math.max(prevRemaining, 0), carryLimit);
+
+  const newAnnualTotal = policyAnnual + carried;
+  const usedAnnual = existing ? Number(existing.annual?.usedPaid || 0) : 0;
+  const usedSick   = existing ? Number(existing.sick?.usedPaid || 0) : 0;
+
+  if (types.includes('annual')) {
+    annualAfter = newAnnualTotal - usedAnnual;
+    if (usedAnnual > newAnnualTotal) skipReason = 'USED_EXCEEDS_NEW_TOTAL';
+  }
+  if (types.includes('sick')) {
+    sickAfter = policySick - usedSick;
+    if (usedSick > policySick) skipReason = 'USED_EXCEEDS_NEW_TOTAL';
+  }
+}
+
+if (skipReason) skipped++; else ready++;
+
+//   const annualDays =
+//   Number(policy?.annualDays || 0);
+  
+// const hasPolicy = !!policy;
+
+// const sickDays =
+//   Number(policy?.sickDays || 0);
+
+// const carryoverLimit =
+//   Number(policy?.carryoverLimit || 0);
+
+
+
+//       let annualBefore = null, annualAfter = null;
+//       let sickBefore   = null, sickAfter   = null;
+
+//       // if (leave) {
+//       //   annualBefore = leave.annual.total - leave.annual.usedPaid;
+//       //   annualAfter  = policy.annualDays + Math.min(annualBefore, policy.carryoverLimit);
+//       //   sickBefore   = leave.sick.total  - leave.sick.usedPaid;
+//       //   sickAfter    = policy.sickDays;
+//       // }
+
+//       if (leave) {
+//   annualBefore = leave.annual.total - leave.annual.usedPaid;
+//   // annualAfter  = policy.annualDays + Math.min(annualBefore, policy.carryoverLimit);
+// annualAfter = hasPolicy
+//   ?
+//   annualDays +
+//   Math.min(
+//     annualBefore,
+//     carryoverLimit
+//   ) : null;
+
+//   sickBefore   = leave.sick.total  - leave.sick.usedPaid;
+//   // sickAfter    = policy.sickDays;
+
+//   sickAfter = hasPolicy
+//   ? sickDays
+//   : null;
+
+// } else {
+
+//   annualBefore = null;
+
+//   annualAfter = hasPolicy
+//     ? annualDays
+//     : null;
+
+//   sickBefore = null;
+
+//   sickAfter = hasPolicy
+//     ? sickDays
+//     : null;
+// }
 
 // if (leave) {
 //   annualBefore = leave.annual.total - leave.annual.usedPaid;
@@ -333,7 +392,7 @@ annualAfter = hasPolicy
 //   sickAfter    = policy.sickDays;
 // }
 
-const skipReason = !policy ? 'NO_POLICY' : null;
+// const skipReason = !policy ? 'NO_POLICY' : null;
 // let skipReason = null;
 
 // if (isLocked) {
@@ -360,7 +419,7 @@ const status =
         userId: user._id, name: user.name, email: user.email,
         status,
         //status: isLocked ? 'SKIPPED' : 'READY',
-         
+        
         skipReason,
         multiBranch: isMultiBranch,
         // policy: { annualDays: policy.annualDays, 
@@ -383,6 +442,9 @@ role:
     sickDays: policy.sickDays,
     carryoverLimit: policy.carryoverLimit,
   } : null,
+
+  action: existing ? 'UPDATE' : 'CREATE',
+  
         // annual: leave ? { before: annualBefore, after: annualAfter } : null,
         // sick:   leave ? { before: sickBefore,   after: sickAfter   } : null,
         annual: { before: annualBefore, after: annualAfter },
@@ -406,6 +468,7 @@ const tenantCurrentYear =
    tenantTimezone: req.tenantTimezone
 },
       stats:      { total, ready, skipped },
+      
       pagination: { page, limit, total, pages: Math.ceil(total / limit) },
       data,
       // tenantCurrentYear,
@@ -436,6 +499,9 @@ exports.runYearlyLeaveResetUnified = async (req, res) => {
 
        const targetYear    = Number(req.body.year) || new Date().getUTCFullYear() + 1; // ✅ UTC
     //const effectiveDate = new Date(); // timestamp عادي ✅
+    if (!Number.isInteger(targetYear) || targetYear < 2000 || targetYear > 2100)
+  return res.status(400).json({ message: 'Invalid year' });
+
       // ✅ UTC boundaries للسنة
     const startOfYear = new Date(Date.UTC(targetYear, 0,  1,  0,  0,  0,   0));
     const endOfYear   = new Date(Date.UTC(targetYear, 11, 31, 23, 59, 59, 999));
@@ -487,12 +553,17 @@ exports.runYearlyLeaveResetUnified = async (req, res) => {
     let batchPage      = 0;
     let processedUsers = 0;
     let skippedUsers   = 0;
+    let createdUsers  = 0;
+    let updatedUsers  = 0;
+    const conflictUsers = [];
+
 
     while (true) {
       const users = await User.find({ tenantId: req.tenantId,
         // isActive: true ,
         ...workforceFilter()})
         .select('_id role branches')
+        .sort({ _id: 1 }) 
         .skip(batchPage * BATCH_SIZE)
         .limit(BATCH_SIZE)
         .lean();
@@ -509,6 +580,7 @@ exports.runYearlyLeaveResetUnified = async (req, res) => {
 ];
 
 const branchDocs = await Branch.find({
+   tenantId: req.tenantId,
   _id: { $in: branchIds }
 }).select('timezone').lean();
 
@@ -667,7 +739,8 @@ const yearDoc =
     tenantId: req.tenantId,
     user: user._id,
     year: targetYear,
-
+   annual: { total: 0, usedPaid: 0, carriedOver: 0 },
+   sick:   { total: 0, usedPaid: 0 },
     effectiveFrom: startOfYear,
     effectiveTo: endOfYear,
 
@@ -694,24 +767,59 @@ const yearDoc =
   //       if (types.includes('sick')) {
   //         yearDoc.sick = { total: policy.sickDays, usedPaid: 0 };
   //       }
+let annualUpdate = null;
+let sickUpdate   = null;
 
-  if (types.includes('annual')) {
+if (types.includes('annual')) {
   const remainingAnnual = prev
     ? Number(prev.annual?.total || 0) - Number(prev.annual?.usedPaid || 0)
     : 0;
-  const carried = Math.min(Math.max(remainingAnnual, 0), policy.carryoverLimit);
-  yearDoc.annual = {
-    total:    policy.annualDays + carried,
-    usedPaid: existing ? Number(existing.annual?.usedPaid || 0) : 0
+  const carried = Math.min(Math.max(remainingAnnual, 0), Number(policy.carryoverLimit || 0));
+  annualUpdate = {
+    total:       policy.annualDays + carried,
+    usedPaid:    existing ? Number(existing.annual?.usedPaid || 0) : 0,
+    carriedOver: carried,
   };
 }
 
 if (types.includes('sick')) {
-  yearDoc.sick = {
+  sickUpdate = {
     total:    policy.sickDays,
-    usedPaid: existing ? Number(existing.sick?.usedPaid || 0) : 0
+    usedPaid: existing ? Number(existing.sick?.usedPaid || 0) : 0,
   };
 }
+
+// الإجازات المستهلكة أكبر من الرصيد الجديد: نتخطى الموظف ده بس
+if (
+  (annualUpdate && annualUpdate.usedPaid > annualUpdate.total) ||
+  (sickUpdate   && sickUpdate.usedPaid   > sickUpdate.total)
+) {
+  conflictUsers.push(userIdStr);
+  skippedUsers++;
+  continue;
+}
+
+if (annualUpdate) yearDoc.annual = annualUpdate;
+if (sickUpdate)   yearDoc.sick   = sickUpdate;
+
+//   if (types.includes('annual')) {
+//   const remainingAnnual = prev
+//     ? Number(prev.annual?.total || 0) - Number(prev.annual?.usedPaid || 0)
+//     : 0;
+//   const carried = Math.min(Math.max(remainingAnnual, 0), policy.carryoverLimit);
+//   yearDoc.annual = {
+//     total:    policy.annualDays + carried,
+//     usedPaid: existing ? Number(existing.annual?.usedPaid || 0) : 0,
+//     carriedOver: carried
+//   };
+// }
+
+// if (types.includes('sick')) {
+//   yearDoc.sick = {
+//     total:    policy.sickDays,
+//     usedPaid: existing ? Number(existing.sick?.usedPaid || 0) : 0
+//   };
+// }
 
         yearDoc.lastCalculatedAt = effectiveDate;
         yearDoc.policySnapshot   = {
@@ -727,6 +835,8 @@ if (types.includes('sick')) {
 
         docsToSave.push(yearDoc);
         processedUsers++;
+        
+        existing ? updatedUsers++ : createdUsers++;
       }
 
       // await Promise.all(docsToSave.map(doc => doc.save({ session })));
@@ -745,24 +855,30 @@ if (types.includes('sick')) {
       userId:   adminId,
       action:   'adminYearlyLeaveReset',
       status:   'success',
-      metadata: { year: targetYear, types, source, forced, adminId, effectiveDate },
+      metadata: { year: targetYear, types, source, forced, adminId, effectiveDate , createdUsers, updatedUsers, conflictCount: conflictUsers.length},
     }], { session });
 
     await session.commitTransaction();
-    session.endSession();
+    
 
     return res.json({
       message: skippedUsers > 0 ? 'Yearly leave reset completed with warnings' : 'Yearly leave reset completed successfully',
       year: targetYear,
-      summary: { processedUsers, skippedUsers },
+      summary: { processedUsers, createdUsers, updatedUsers, skippedUsers, conflictUsers },
     });
-
   } catch (err) {
-    await session.abortTransaction();
-    session.endSession();
+    if (session.inTransaction()) await session.abortTransaction();
     console.error('Yearly Reset Error:', err);
     return res.status(500).json({ message: 'Yearly reset failed' });
+  } finally {
+    await session.endSession();
   }
+  // } catch (err) {
+  //   await session.abortTransaction();
+  //   session.endSession();
+  //   console.error('Yearly Reset Error:', err);
+  //   return res.status(500).json({ message: 'Yearly reset failed' });
+  // }
 };
 
 
@@ -782,6 +898,10 @@ exports.adjustLeaveBalance = async (req, res) => {
       return res.status(400).json({ message: 'Missing required fields' });
 
     const targetYear = Number(year);
+   const amt = Number(amount);
+   if (!mongoose.isValidObjectId(userId) || !Number.isInteger(targetYear) || !Number.isFinite(amt) || amt < 0)
+     return res.status(400).json({ message: 'Invalid userId, year or amount' });
+
 
     // ✅ UTC boundaries
     const startOfYear = new Date(Date.UTC(targetYear, 0,  1,  0,  0,  0,   0));
@@ -852,6 +972,8 @@ if (targetUser.workforceParticipation === 'VIEW_CONTROL')
     else if (op === 'deduct' || op === 'subtract') after = Math.max(0, after - Number(amount));
     else if (op === 'set')                   after  = Number(amount);
     else throw new Error('Invalid operation type');
+   const used = leaveType === 'annual' ? yearDoc.annual.usedPaid : yearDoc.sick.usedPaid;
+   if (after < used) throw new Error(`Total cannot be less than used days (${used})`);
 
     if (leaveType === 'annual') yearDoc.annual.total = after;
     else                        yearDoc.sick.total   = after;
@@ -895,20 +1017,30 @@ const tz = req.tenant?.timezone;
 
     yearDoc.lastCalculatedAt = new Date();
 
-    await Promise.all([
-      yearDoc.save({ session }),
-      Log.create([{
-        tenantId: req.tenantId,
-        userId,
-        action:   'adjustLeaveBalance',
-        status:   'success',
-        reason,
-        metadata: { adminId, year: targetYear, type, operation, amount, before, after },
-      }], { session }),
-    ]);
+    // await Promise.all([
+    //   yearDoc.save({ session }),
+    //   Log.create([{
+    //     tenantId: req.tenantId,
+    //     userId,
+    //     action:   'adjustLeaveBalance',
+    //     status:   'success',
+    //     reason,
+    //     metadata: { adminId, year: targetYear, type, operation, amount, before, after },
+    //   }], { session }),
+    //]);
+await yearDoc.save({ session });
+await Log.create([{
+  tenantId: req.tenantId,
+  userId,
+  action:   'adjustLeaveBalance',
+  status:   'success',
+  reason,
+  metadata: { adminId, year: targetYear, type, operation, amount, before, after },
+}], { session });
+
 
     await session.commitTransaction();
-    session.endSession();
+   
 
     return res.json({
       message: 'Leave balance adjusted successfully',
@@ -922,12 +1054,15 @@ const tz = req.tenant?.timezone;
       adjustmentHistory: yearDoc.adjustmentHistory
     });
 
+
   } catch (err) {
-    await session.abortTransaction();
-    session.endSession();
+    if (session.inTransaction()) await session.abortTransaction();
     console.error('adjustLeaveBalance error:', err);
     return res.status(500).json({ message: err.message || 'Failed to adjust leave balance' });
+    } finally {
+    await session.endSession();
   }
+  
 };
 
 
@@ -956,9 +1091,15 @@ exports.previewLeaveAdjustment = async (req, res) => {
     else return res.status(400).json({ message: 'Invalid leave type' });
 
     let after = before;
-    if (operation === 'add')      after += amount;
-    if (operation === 'subtract') after = Math.max(0, after - amount);
-    if (operation === 'set')      after = amount;
+    // if (operation === 'add')      after += amount;
+    // if (operation === 'subtract') after = Math.max(0, after - amount);
+    // if (operation === 'set')      after = amount;
+
+
+       const amt = Number(amount);
+   if (operation === 'add') after += amt;
+   else if (operation === 'subtract' || operation === 'deduct') after = Math.max(0, after - amt);
+   else if (operation === 'set') after = amt;
 
     return res.json({ year: Number(year), type, before, after, impact: after - before });
 

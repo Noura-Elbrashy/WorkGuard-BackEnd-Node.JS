@@ -28,7 +28,13 @@ module.exports = async function calculateYearlySickReset({
 if (!tz) {
   const [branch, tenant] = await Promise.all([
     branchId
-      ? Branch.findById(branchId).select('timezone').lean()
+      // ? Branch.findById(branchId).select('timezone').lean()
+      // : null,
+
+      ? Branch.findOne({
+          _id: branchId,
+          tenantId
+        }).select('timezone').lean()
       : null,
     tenantId
       ? Tenant.findById(tenantId).select('timezone').lean()

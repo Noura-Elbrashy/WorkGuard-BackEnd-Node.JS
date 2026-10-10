@@ -24,6 +24,7 @@ const UserLeaveYearSchema = new mongoose.Schema({
   annual: {
     total: { type: Number, required: true },
     usedPaid: { type: Number, default: 0 },
+    carriedOver: { type: Number, default: 0 }
     // usedUnpaid: { type: Number, default: 0 }
   },
 
