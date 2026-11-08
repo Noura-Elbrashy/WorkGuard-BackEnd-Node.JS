@@ -5,6 +5,8 @@ const tenantPlugin = require('../plugins/tenant.plugin');
 
 
 const LOG_ACTIONS = [
+  'viewOwnPayroll',
+
 'adminYearlyLeaveReset',
 'partial_cancel',
 'full_cancel',
