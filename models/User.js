@@ -26,7 +26,7 @@ const userSchema = new mongoose.Schema({
   password: {
     type: String,
     required: function() {
-        return this.isActive
+        return this.isActive === true; 
     }, // يطلب الباسورد بس لما الحساب يكون مفعل
     minlength: 6,
   },

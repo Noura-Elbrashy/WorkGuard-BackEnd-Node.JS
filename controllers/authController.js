@@ -520,8 +520,10 @@ if (password.length < 8) {
 }
 
     user.password        = password;
+    user.passwordSet = true;
     user.activationToken = null;
     user.isActive        = true;
+    
     await user.save();
 
     // ✅ tenantId موجود على الـ user object

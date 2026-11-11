@@ -55,101 +55,172 @@ const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /* ============================================================
    GET ALL USERS
    ============================================================ */
+// exports.getAllUsers = async (req, res) => {
+//   try {
+    
+//     // let { page = 1, limit = 10, name, branch, status, department } = req.query;
+//     // page  = parseInt(page);
+//     // limit = parseInt(limit);
+//     // const skip = (page - 1) * limit;
+// let {
+//   page = 1,
+//   limit = 10,
+//   name,
+//   branch,
+//   status,
+//   department,
+//   autoCorrectPage,
+// } = req.query;
+
+// page = Math.max(1, parseInt(page) || 1);
+// limit = Math.max(1, parseInt(limit) || 10);
+//     // ✅ scopeFilter أول — tenantId آخر عشان مايتـoverwriteش أبداً
+//     const query         = { ...req.scopeFilter, tenantId: req.tenantId };
+//     const andConditions = [];
+
+//     if (status && status !== 'all') {
+//       switch (status) {
+//         case 'active':    query.currentEmploymentStatus = 'active'; break;
+//         case 'resigned':
+//         case 'terminated':
+//         case 'suspended': query.currentEmploymentStatus = status; break;
+//         case 'former':    query.currentEmploymentStatus = { $in: ['resigned','terminated','suspended'] }; break;
+//         case 'pending':   query.isActive = false; break;
+//       }
+//     }
+
+//     if (branch)     query.branches    = branch;
+//     if (department) query.departments = department;
+
+//     if (name) {
+//       name.trim().replace(/\s+/g,' ').split(' ').filter(Boolean).forEach(word =>
+//         andConditions.push({ name: { $regex: escapeRegex(word), $options: 'i' } })
+//       );
+//     }
+//     if (andConditions.length) query.$and = andConditions;
+
+//     // const [users, totalUsers] = await Promise.all([
+//     //   User.find(query)
+//     //     .select('-password')
+//     //     .populate('branches', 'name timezone')
+//     //     .populate('departments', 'name')
+//     //     .sort({ createdAt: -1 })
+//     //     .skip(skip).limit(limit)
+//     //     .lean(),
+//     //   User.countDocuments(query),
+//     // ]);
+
+//     const totalUsers = await User.countDocuments(query);
+
+// const totalPages = Math.max(1, Math.ceil(totalUsers / limit));
+
+// const shouldAutoCorrect = autoCorrectPage === 'true';
+
+// const currentPage = shouldAutoCorrect
+//   ? Math.min(page, totalPages)
+//   : page;
+// // const currentPage =
+// //   autoCorrectPage === 'true'
+// //     ? Math.min(page, totalPages)
+// //     : page;
+
+// const skip = (currentPage - 1) * limit;
+
+// const users = await User.find(query)
+//   .select('-password')
+//   .populate('branches', 'name timezone')
+//   .populate('departments', 'name')
+//   .sort({ createdAt: -1 })
+//   .skip(skip)
+//   .limit(limit)
+//   .lean();
+
+//   res.json({
+//   totalUsers,
+//   totalPages,
+//   currentPage,
+//   users,
+// });
+//     // res.json({ totalUsers, totalPages: Math.ceil(totalUsers / limit), currentPage: page, users });
+
+//   } catch (err) {
+//     console.error('getAllUsers error:', err);
+//     res.status(500).json({ message: 'Failed to fetch users' });
+//   }
+// };
+
 exports.getAllUsers = async (req, res) => {
   try {
-    
-    // let { page = 1, limit = 10, name, branch, status, department } = req.query;
-    // page  = parseInt(page);
-    // limit = parseInt(limit);
-    // const skip = (page - 1) * limit;
-let {
-  page = 1,
-  limit = 10,
-  name,
-  branch,
-  status,
-  department,
-  autoCorrectPage,
-} = req.query;
+    let {
+      page = 1,
+      limit = 10,
+      name,
+      branch,
+      status,          // employment status
+      accountStatus,   // activated | pending
+      role,            // staff | admin
+      department,
+      autoCorrectPage,
+    } = req.query;
 
-page = Math.max(1, parseInt(page) || 1);
-limit = Math.max(1, parseInt(limit) || 10);
-    // ✅ scopeFilter أول — tenantId آخر عشان مايتـoverwriteش أبداً
+    page  = Math.max(1, parseInt(page) || 1);
+    limit = Math.max(1, parseInt(limit) || 10);
+
     const query         = { ...req.scopeFilter, tenantId: req.tenantId };
     const andConditions = [];
 
+    // ── Employment status ──
     if (status && status !== 'all') {
       switch (status) {
-        case 'active':    query.currentEmploymentStatus = 'active'; break;
+        case 'active':
         case 'resigned':
         case 'terminated':
-        case 'suspended': query.currentEmploymentStatus = status; break;
-        case 'former':    query.currentEmploymentStatus = { $in: ['resigned','terminated','suspended'] }; break;
-        case 'pending':   query.isActive = false; break;
+        case 'suspended':
+          query.currentEmploymentStatus = status;
+          break;
+        case 'former':
+          query.currentEmploymentStatus = { $in: ['resigned', 'terminated', 'suspended'] };
+          break;
       }
     }
+
+    // ── Account status ──
+    if (accountStatus === 'pending')   query.isActive = false;
+    if (accountStatus === 'activated') query.isActive = true;
+
+    // ── Role ──
+    if (role && ['staff', 'admin'].includes(role)) query.role = role;
 
     if (branch)     query.branches    = branch;
     if (department) query.departments = department;
 
     if (name) {
-      name.trim().replace(/\s+/g,' ').split(' ').filter(Boolean).forEach(word =>
+      name.trim().replace(/\s+/g, ' ').split(' ').filter(Boolean).forEach(word =>
         andConditions.push({ name: { $regex: escapeRegex(word), $options: 'i' } })
       );
     }
     if (andConditions.length) query.$and = andConditions;
 
-    // const [users, totalUsers] = await Promise.all([
-    //   User.find(query)
-    //     .select('-password')
-    //     .populate('branches', 'name timezone')
-    //     .populate('departments', 'name')
-    //     .sort({ createdAt: -1 })
-    //     .skip(skip).limit(limit)
-    //     .lean(),
-    //   User.countDocuments(query),
-    // ]);
+    const totalUsers  = await User.countDocuments(query);
+    const totalPages  = Math.max(1, Math.ceil(totalUsers / limit));
+    const currentPage = autoCorrectPage === 'true' ? Math.min(page, totalPages) : page;
+    const skip        = (currentPage - 1) * limit;
 
-    const totalUsers = await User.countDocuments(query);
+    const users = await User.find(query)
+      .select('-password')
+      .populate('branches', 'name timezone')
+      .populate('departments', 'name')
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
 
-const totalPages = Math.max(1, Math.ceil(totalUsers / limit));
-
-const shouldAutoCorrect = autoCorrectPage === 'true';
-
-const currentPage = shouldAutoCorrect
-  ? Math.min(page, totalPages)
-  : page;
-// const currentPage =
-//   autoCorrectPage === 'true'
-//     ? Math.min(page, totalPages)
-//     : page;
-
-const skip = (currentPage - 1) * limit;
-
-const users = await User.find(query)
-  .select('-password')
-  .populate('branches', 'name timezone')
-  .populate('departments', 'name')
-  .sort({ createdAt: -1 })
-  .skip(skip)
-  .limit(limit)
-  .lean();
-
-  res.json({
-  totalUsers,
-  totalPages,
-  currentPage,
-  users,
-});
-    // res.json({ totalUsers, totalPages: Math.ceil(totalUsers / limit), currentPage: page, users });
-
+    res.json({ totalUsers, totalPages, currentPage, users });
   } catch (err) {
     console.error('getAllUsers error:', err);
     res.status(500).json({ message: 'Failed to fetch users' });
   }
 };
-
-
 /* ============================================================
    GET USER BY ID
    ============================================================ */
