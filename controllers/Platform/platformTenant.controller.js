@@ -533,43 +533,30 @@ exports.listTenants = async (req, res) => {
 ═══════════════════════════ */
 exports.getTenant = async (req, res) => {
   try {
-    // ✅ استخدام UsageService بدل الحساب المباشر — نفس مصدر الحقيقة
-    // المستخدم في فحص الحدود وحساب التجديد (لا يجوز يبقى فيه مصدرين مختلفين)
-    // const [tenant, usage, subHistory,totalEmployees,
-    // totalAdmins,]
-    
     const [
-    tenant,
-    billing,
-    subHistory,
-    totalEmployees,
-    totalAdmins,
-    adminUser,
-] = await Promise.all([
+      tenant,
+      billing,
+      subHistory,
+      totalAccounts,
+      adminUser,
+    ] = await Promise.all([
       Tenant.findById(req.params.id).populate('currentSubscription').lean(),
 
-      // UsageService.getUsageSnapshot(req.params.id),
+      TenantBillingService.getTenantBillingSummary(req.params.id),
 
-      TenantBillingService.getTenantBillingSummary(
-    req.params.id
-),
+      TenantSubscription.find({ tenantId: req.params.id })
+        .sort({ createdAt: -1 }).limit(10).lean(),
 
-      TenantSubscription.find({ tenantId: req.params.id }).sort({ createdAt: -1 }).limit(10).lean(),
+      UsageService.getTotalAccounts(req.params.id), // إجمالي الحسابات (للعرض فقط، مش للفوترة)
 
-       User.countDocuments({ tenantId: req.params.id }),
-    User.countDocuments({
+      User.findOne({
         tenantId: req.params.id,
-        role: 'admin'
-    }),
-  User.findOne({
-    tenantId: req.params.id,
-    role: 'admin',
-    'adminScope.type': 'GLOBAL',
-  })
-    .sort({ employmentStartDate: 1 }) // أول أدمن (اللي اتعمل وقت إنشاء الشركة)
-    .select('name email phone isActive currentEmploymentStatus employmentStartDate')
-    .lean(),
-
+        role: 'admin',
+        'adminScope.type': 'GLOBAL',
+      })
+        .sort({ employmentStartDate: 1 })
+        .select('name email phone isActive currentEmploymentStatus employmentStartDate')
+        .lean(),
     ]);
 
     if (!tenant) return res.status(404).json({ message: 'Company not found' });
@@ -577,27 +564,26 @@ exports.getTenant = async (req, res) => {
     return res.json({
       data: {
         ...tenant,
-        // ✅ نفس القيم القديمة بالاسم (توافق مع الفرونت الحالي) لكن محسوبة صح دلوقتي
-        adminCount: billing.usage.admins,
-employeeCount: billing.usage.employees,
-branchCount: billing.usage.branches,
-         
-        usage:billing.usage,
+        adminCount:    billing.usage.admins,
+        employeeCount: billing.usage.employees,
+        branchCount:   billing.usage.branches,
+
+        // ✅ aliases بنفس الأسماء القديمة عشان الفرونت مايتكسرش،
+        // بس القيمة دلوقتي = المستهلك الفعلي في الباقة
+        totalEmployees: billing.usage.employees,
+        totalAdmins:    billing.usage.admins,
+
+        totalAccounts,           // كل الحسابات (staff + admin + VIEW_CONTROL)
+        usage: billing.usage,
         billing,
-         totalEmployees,
-   totalAdmins,
         subHistory,
-         adminUser, 
+        adminUser,
       },
     });
   } catch (err) {
     console.error('[getTenant]', err);
     return res.status(500).json({ message: 'Failed to fetch company' });
-  //   return res.json({ data: { ...tenant, adminCount, employeeCount, subHistory } });
-  // } catch (err) {
-  //   console.error('[getTenant]', err);
-  //   return res.status(500).json({ message: 'Failed to fetch company' });
-   }
+  }
 };
 
 /* ═══════════════════════════
@@ -837,12 +823,16 @@ exports.updateTenantStatus = async (req, res) => {
       );
     }
 
-    if (status === 'active') {
-      await User.updateMany(
-        { tenantId },
-        { $set: { isActive: true } }
-      );
-    }
+   if (status === 'active') {
+  await User.updateMany(
+    {
+      tenantId,
+      currentEmploymentStatus: 'active',
+      passwordSet: true,
+    },
+    { $set: { isActive: true } }
+  );
+}
 
     PlatformLog.create({
       userId: req.platformUser._id,

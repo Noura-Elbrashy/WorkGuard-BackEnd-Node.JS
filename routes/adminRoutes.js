@@ -22,7 +22,7 @@ adminBulkRecalculateDay,
 // adminCloseOpenAttendance,
 adminBulkCloseOpenAttendances,
 } = require("../controllers/adminController");
-
+const { getDashboardStats} = require("../controllers/dashboardController");
 // const { adminUpdateAttendance } = require("../controllers/attendanceController");
 
 const {
@@ -122,6 +122,8 @@ router.patch(
 router.get("/user-monthly-report", protect, getUserMonthlyReport);
 
 
+
+router.get("/dashboard-stats", protect, adminOnly, adminScopeMiddleware, getDashboardStats);
 // للموظف يشوف حضوره الشهري (self only)
 // router.get('/my-attendance-summary', protect, getSelfAttendanceSummary);
 

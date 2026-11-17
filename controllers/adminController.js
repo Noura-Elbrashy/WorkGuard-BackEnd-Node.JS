@@ -9,7 +9,8 @@ const Tenant = require('../models/Tenant');
 const PayrollRun = require('../models/PayrollRun');
 
 const Log =require('../models/Log');
-
+const { notifyDashboardChanged } =
+require('../services/notifications/dashboardRealtime.service')
 
 const Attendance             = require('../models/Attendance');
 const Branch                 = require('../models/Branch');
@@ -831,6 +832,8 @@ sessionEnded = true;
       baseDate,
       null,
     );
+
+    notifyDashboardChanged(req.tenantId, branchId)
 
     // ✅ invalidate cache
     await Promise.all([
@@ -1736,6 +1739,8 @@ exports.adminBulkCloseOpenAttendances = async (req, res) => {
       },
     }).catch(() => {});
 
+    notifyDashboardChanged(req.tenantId, branchIds)
+    
     /* ============================================================
        Response — paginate every detail list.
     ============================================================ */

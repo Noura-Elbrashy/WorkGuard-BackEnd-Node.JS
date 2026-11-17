@@ -105,12 +105,20 @@ if (!employeesChargeInfo && !adminsChargeInfo && (importedEmployees > 0 || impor
     ? await SubscriptionService.validateResourceLimit(importSession.tenantId, 'admins', null, 0)
     : null;
 
-  employeesChargeInfo = employeeDecision?.overage ? {
-    extraUnits: employeeDecision.extraUnits, unitPrice: employeeDecision.unitPrice, currency: employeeDecision.currency,
-  } : null;
-  adminsChargeInfo = adminDecision?.overage ? {
-    extraUnits: adminDecision.extraUnits, unitPrice: adminDecision.unitPrice, currency: adminDecision.currency,
-  } : null;
+  // employeesChargeInfo = employeeDecision?.overage ? {
+  //   extraUnits: employeeDecision.extraUnits, unitPrice: employeeDecision.unitPrice, currency: employeeDecision.currency,
+  // } : null;
+  // adminsChargeInfo = adminDecision?.overage ? {
+  //   extraUnits: adminDecision.extraUnits, unitPrice: adminDecision.unitPrice, currency: adminDecision.currency,
+  // } : null;
+employeesChargeInfo = employeeDecision?.overage ? {
+  extraUnits: Math.min(importedEmployees, Number(employeeDecision.extraUnits)),
+  unitPrice: employeeDecision.unitPrice, currency: employeeDecision.currency,
+} : null;
+adminsChargeInfo = adminDecision?.overage ? {
+  extraUnits: Math.min(importedAdmins, Number(adminDecision.extraUnits)),
+  unitPrice: adminDecision.unitPrice, currency: adminDecision.currency,
+} : null;
 
   // ✅ سطر جديد — نثبّت القيمة اللي اتحسبت أول مرة، عشان أي retry بعد كده
   // (حتى لو فشل الـ charge) يستخدم نفس الرقم بدل ما يعيد الحساب من جديد

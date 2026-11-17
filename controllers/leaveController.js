@@ -42,7 +42,7 @@ const UserLeaveYear          = require('../models/UserLeaveYear');
 const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
 const Log                    = require('../models/Log');
 const PayrollRun             = require('../models/PayrollRun');
-const getUserHolidaysMap = require('../helpers/getUserHolidaysMap');
+const getUserHolidaysMap = require('../helpers/holiday/getUserHolidaysMap');
 const Department = require('../models/Department');
 const isPayrollLocked           = require('../helpers/isPayrollLocked');
 const getResponsibleAdmins      = require('../helpers/getResponsibleAdmins');
@@ -50,7 +50,7 @@ const scopeGuard                = require('../security/scopeGuard');
 const getEffectiveLeaveSettings = require('../helpers/getEffectiveLeaveSettings');
 const { sendAlert }             = require('../config/nodemailer');
 const { APPLIED_STATUS }        = require('../constants/appliedStatus');
-const getHolidaysMap            = require('../helpers/getHolidaysMap');
+const getHolidaysMap            = require('../helpers/holiday/getHolidaysMap');
 const recalculateDayForUser     = require('../helpers/recalculateDayForUser');
 const assertCanManageLeave      = require('../helpers/assertCanManageLeave');
 const { normalizeDay,resolveTimezone , getDayBoundaries }          = require('../helpers/normalizeDay');
@@ -62,6 +62,8 @@ const NOTIFICATION_TYPES = require('../services/notifications/notification.types
 
 const { toCalendarDay, calendarDayToInstant } = require('../helpers/calendarDay');
 
+const { notifyDashboardChanged } =
+require('../services/notifications/dashboardRealtime.service')
 // ─────────────────────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────────────────────
@@ -358,6 +360,7 @@ const holidays = await getUserHolidaysMap({
       metadata: { leaveId: leave._id },
     });
 
+notifyDashboardChanged(req.tenantId, branchId);
 
     const tzRaw =
   leave.metadata?.timezoneSnapshot?.timezone || tz;
@@ -1401,6 +1404,7 @@ leave.metadata.approvedEffectiveDates =
     session.endSession();
     
     committed = true;
+notifyDashboardChanged(req.tenantId, leave.branch);
 
     // الإجازة اتحفظت فعلًا (commit)، فأي فشل في recalc ما يوقفش الرد. الجوب اليومي بيعالج اليوم اللي فشل.
     for (const d of futureDays) {
@@ -1623,6 +1627,8 @@ const endFormatted = effectiveDates.length
     await session.commitTransaction();
     session.endSession();
 
+    notifyDashboardChanged(req.tenantId, leave.branch);
+
     try {
       const user = await User.findOne({ _id: leave.user, tenantId: req.tenantId }).select('name email').lean();
 
@@ -1816,6 +1822,7 @@ if (!isOwner) {
       await leave.save({ session });
       await session.commitTransaction();
       session.endSession();
+notifyDashboardChanged(req.tenantId, leave.branch); 
 
       const tz =
   leave.metadata?.timezoneSnapshot?.timezone ||

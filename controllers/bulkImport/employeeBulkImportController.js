@@ -2,6 +2,7 @@
 //controllers/bulkImport/employeeBulkImportController.js
 const mongoose = require('mongoose');
 // const XLSX = require('xlsx'); // أو exceljs لو ده المستخدم في المشروع فعلًا للقراءة
+const { getBillingResource } = require('../../helpers/subscription/billingCategory')
 
 const ExcelJS = require('exceljs');
 const jwt = require('jsonwebtoken');
@@ -13,9 +14,11 @@ const ActivationEmailQueue = require('../../models/ActivationEmailQueue');
 const Branch = require('../../models/Branch');
 const Department = require('../../models/Department');
 const Log = require('../../models/Log');
+const { notifyDashboardChanged } = require('../../services/notifications/dashboardRealtime.service');
+
 const scopeGuard = require('../../security/scopeGuard');
 const SubscriptionService = require('../../services/subscription/SubscriptionService');
-const { buildSubscriptionWarning } = require('../../helpers/subscriptionWarning.helper');
+const { buildSubscriptionWarning } = require('../../helpers/subscription/subscriptionWarning.helper');
 const SubscriptionChargeService = require('../../services/subscription/SubscriptionChargeService');
 const { validateEmployeeRows, MAX_ROWS } = require('../../helpers/bulkImport/validateEmployeeRows');
 const getEffectiveLeaveSettings = require('../../helpers/getEffectiveLeaveSettings');
@@ -127,62 +130,100 @@ worksheet.eachRow((row, rowNumber) => {
     // ✅ فحص الـ Subscription Limits على الملف كامل — قبل أي حاجة
     // ملحوظة: بنخزّن نص العرض (buildSubscriptionWarning) والأرقام الخام (chargeInfo)
     // منفصلين — الأول للفرونت، والتاني لإنشاء overage charge فعلي وقت الـ confirm
-    let subscriptionCheck = { allowed: true };
-    if (validation.invalidRows === 0) {
-      const newEmployeesCount = validation.rows.length; // كل الصفوف الصحيحة موظفين جدد
-      const newAdminsCount = validation.rows.filter(r => r.normalized?.role === 'admin').length;
+  //   let subscriptionCheck = { allowed: true };
+  //   if (validation.invalidRows === 0) {
+  //     const newEmployeesCount = validation.rows.length; // كل الصفوف الصحيحة موظفين جدد
+  //     const newAdminsCount = validation.rows.filter(r => r.normalized?.role === 'admin').length;
 
-    //   const employeeDecision = await SubscriptionService.validateResourceLimit(req.tenantId, 'employees', null, newEmployeesCount);
+  //   //   const employeeDecision = await SubscriptionService.validateResourceLimit(req.tenantId, 'employees', null, newEmployeesCount);
 
-    const employeeDecision =
-  await SubscriptionService.validateBulkImportResourceLimit(
-    req.tenantId,
-    'employees',
-    newEmployeesCount
-  );
-      if (!employeeDecision.allowed) {
-        subscriptionCheck = { allowed: false, message: employeeDecision.message, code: employeeDecision.reason };
-      } else if (newAdminsCount > 0) {
-        // const adminDecision = await SubscriptionService.validateResourceLimit(req.tenantId, 'admins', null, newAdminsCount);
+  //   const employeeDecision =
+  // await SubscriptionService.validateBulkImportResourceLimit(
+  //   req.tenantId,
+  //   'employees',
+  //   newEmployeesCount
+  // );
+  //     if (!employeeDecision.allowed) {
+  //       subscriptionCheck = { allowed: false, message: employeeDecision.message, code: employeeDecision.reason };
+  //     } else if (newAdminsCount > 0) {
+  //       // const adminDecision = await SubscriptionService.validateResourceLimit(req.tenantId, 'admins', null, newAdminsCount);
 
-        const adminDecision =
-  await SubscriptionService.validateBulkImportResourceLimit(
-    req.tenantId,
-    'admins',
-    newAdminsCount
-  );
+  //       const adminDecision =
+  // await SubscriptionService.validateBulkImportResourceLimit(
+  //   req.tenantId,
+  //   'admins',
+  //   newAdminsCount
+  // );
   
-        if (!adminDecision.allowed) {
-          subscriptionCheck = { allowed: false, message: adminDecision.message, code: adminDecision.reason };
-        } else {
-          subscriptionCheck = {
-            allowed: true,
-            employeesOverage: employeeDecision.overage ? buildSubscriptionWarning(employeeDecision) : null,
-            adminsOverage: adminDecision.overage ? buildSubscriptionWarning(adminDecision) : null,
-            employeesChargeInfo: employeeDecision.overage ? {
-              extraUnits: employeeDecision.extraUnits,
-              unitPrice: employeeDecision.unitPrice,
-              currency: employeeDecision.currency,
-            } : null,
-            adminsChargeInfo: adminDecision.overage ? {
-              extraUnits: adminDecision.extraUnits,
-              unitPrice: adminDecision.unitPrice,
-              currency: adminDecision.currency,
-            } : null,
-          };
-        }
-      } else {
-        subscriptionCheck = {
-          allowed: true,
-          employeesOverage: employeeDecision.overage ? buildSubscriptionWarning(employeeDecision) : null,
-          employeesChargeInfo: employeeDecision.overage ? {
-            extraUnits: employeeDecision.extraUnits,
-            unitPrice: employeeDecision.unitPrice,
-            currency: employeeDecision.currency,
-          } : null,
-        };
-      }
+  //       if (!adminDecision.allowed) {
+  //         subscriptionCheck = { allowed: false, message: adminDecision.message, code: adminDecision.reason };
+  //       } else {
+  //         subscriptionCheck = {
+  //           allowed: true,
+  //           employeesOverage: employeeDecision.overage ? buildSubscriptionWarning(employeeDecision) : null,
+  //           adminsOverage: adminDecision.overage ? buildSubscriptionWarning(adminDecision) : null,
+  //           employeesChargeInfo: employeeDecision.overage ? {
+  //             extraUnits: employeeDecision.extraUnits,
+  //             unitPrice: employeeDecision.unitPrice,
+  //             currency: employeeDecision.currency,
+  //           } : null,
+  //           adminsChargeInfo: adminDecision.overage ? {
+  //             extraUnits: adminDecision.extraUnits,
+  //             unitPrice: adminDecision.unitPrice,
+  //             currency: adminDecision.currency,
+  //           } : null,
+  //         };
+  //       }
+  //     } else {
+  //       subscriptionCheck = {
+  //         allowed: true,
+  //         employeesOverage: employeeDecision.overage ? buildSubscriptionWarning(employeeDecision) : null,
+  //         employeesChargeInfo: employeeDecision.overage ? {
+  //           extraUnits: employeeDecision.extraUnits,
+  //           unitPrice: employeeDecision.unitPrice,
+  //           currency: employeeDecision.currency,
+  //         } : null,
+  //       };
+  //     }
+  //   }
+let subscriptionCheck = { allowed: true };
+if (validation.invalidRows === 0) {
+  const counts = { employees: 0, admins: 0 };
+  for (const r of validation.rows) {
+    const resource = getBillingResource({
+      role: r.normalized?.role,
+      workforceParticipation: r.normalized?.workforceParticipation,
+    });
+    if (resource) counts[resource]++;
+  }
+
+  const decisions = {};
+  for (const resource of ['employees', 'admins']) {
+    if (counts[resource] === 0) continue;
+    const d = await SubscriptionService.validateBulkImportResourceLimit(
+      req.tenantId, resource, counts[resource]
+    );
+    if (!d.allowed) {
+      subscriptionCheck = { allowed: false, message: d.message, code: d.reason };
+      break;
     }
+    decisions[resource] = d;
+  }
+
+  if (subscriptionCheck.allowed) {
+    const chargeInfo = (d) => d?.overage
+      ? { extraUnits: d.extraUnits, unitPrice: d.unitPrice, currency: d.currency }
+      : null;
+
+    subscriptionCheck = {
+      allowed: true,
+      employeesOverage: decisions.employees?.overage ? buildSubscriptionWarning(decisions.employees) : null,
+      adminsOverage:    decisions.admins?.overage    ? buildSubscriptionWarning(decisions.admins)    : null,
+      employeesChargeInfo: chargeInfo(decisions.employees),
+      adminsChargeInfo:    chargeInfo(decisions.admins),
+    };
+  }
+}
 
     // ✅ نخزّن raw بس للصفوف الغلط (محتاجينها للعرض/التصحيح)، والصفوف الصح
     // نخزّن منها normalized بس — ده بيقلل حجم الـ document بشكل كبير مع آلاف الصفوف
@@ -660,13 +701,8 @@ exports.confirmEmployeeImport = async (req, res) => {
 
         importedCount += batch.length;
 
-        importedEmployees += batch.filter(
-          ({ d }) => d.role !== 'admin'
-        ).length;
-
-        importedAdmins += batch.filter(
-          ({ d }) => d.role === 'admin'
-        ).length;
+       importedEmployees += batch.filter(({ d }) => getBillingResource(d) === 'employees').length;
+importedAdmins    += batch.filter(({ d }) => getBillingResource(d) === 'admins').length;
 
         createdUserIds.push(
           ...batch.map((item) => item._id)
@@ -694,6 +730,15 @@ exports.confirmEmployeeImport = async (req, res) => {
         await dbSession.endSession();
       }
     }
+
+
+    if (importedCount > 0) {
+      const allBranches = [...new Set(
+        rowsMeta.flatMap(({ d }) => (d.branches || []).map(String))
+      )];
+      notifyDashboardChanged(req.tenantId, allBranches);
+    }
+
 
     /*
      * ============================================================
@@ -728,17 +773,17 @@ if (importedEmployees > 0 || importedAdmins > 0) {
       // ✅ يتسجّل هنا فورًا — قبل أي transaction. لو الـ charge بعد كده وقع
       // لأي سبب، الأرقام دي محفوظة بالفعل وجاهزة للـ retry job.
       billingChargeSnapshot = {
-        employeesChargeInfo: hasEmployeeCharge ? {
-          extraUnits: employeeDecision.extraUnits,
-          unitPrice: employeeDecision.unitPrice,
-          currency: employeeDecision.currency,
-        } : null,
-        adminsChargeInfo: hasAdminCharge ? {
-          extraUnits: adminDecision.extraUnits,
-          unitPrice: adminDecision.unitPrice,
-          currency: adminDecision.currency,
-        } : null,
-      };
+  employeesChargeInfo: hasEmployeeCharge ? {
+    extraUnits: Math.min(importedEmployees, Number(employeeDecision.extraUnits)),
+    unitPrice: employeeDecision.unitPrice,
+    currency: employeeDecision.currency,
+  } : null,
+  adminsChargeInfo: hasAdminCharge ? {
+    extraUnits: Math.min(importedAdmins, Number(adminDecision.extraUnits)),
+    unitPrice: adminDecision.unitPrice,
+    currency: adminDecision.currency,
+  } : null,
+};
 
       const chargeSession = await mongoose.startSession();
       try {

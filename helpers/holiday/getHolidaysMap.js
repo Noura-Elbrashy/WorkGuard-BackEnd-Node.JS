@@ -1,12 +1,12 @@
 
 // helpers/getHolidaysMap.js
 
-const Holiday = require('../models/Holiday');
+const Holiday = require('../../models/Holiday');
 
 const {
   normalizeDay,
   isValidTimezone,
-} = require('./normalizeDay');
+} = require('../normalizeDay');
 
 const PRIORITY = {
   user: 3,

@@ -330,7 +330,7 @@ userSchema.index({tenantId: 1,
   branches: 1
 });
 userSchema.index({ tenantId: 1,'employmentHistory.status': 1 });
-userSchema.index({ tenantId: 1,createdAt: -1 });
+
 
 userSchema.index({
   tenantId: 1,
@@ -342,7 +342,7 @@ userSchema.index({
   isActive: 1
 });
 
-
+userSchema.index({ tenantId: 1, role: 1, currentEmploymentStatus: 1, workforceParticipation: 1 });
 
 userSchema.pre('save', async function (next) {
   if (!this.password) return next();

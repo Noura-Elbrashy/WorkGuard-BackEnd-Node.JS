@@ -295,7 +295,7 @@ const OvertimePolicySchema = new Schema(
 // -----------------------------------------------
 
 
-OvertimePolicySchema.index({tenantId: 1, scope: 1, scopeId: 1, isActive: 1 });
+
 OvertimePolicySchema.index({tenantId: 1, scope: 1, isActive: 1 });
 OvertimePolicySchema.index({tenantId: 1, createdAt: -1 });
 OvertimePolicySchema.index(

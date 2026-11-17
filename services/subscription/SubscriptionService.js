@@ -230,50 +230,73 @@ async function createSubscriptionFromPlan(tenantId, plan, opts = {}, session = n
  * Checks whether a new item of a given resource can be created for a given tenant.
  * This is the function used by middlewares (checkEmployeeLimit etc).
  */
-async function validateResourceLimit(tenantId, resource,session = null, lookingToAdd = 1) {
+// async function validateResourceLimit(tenantId, resource,session = null, lookingToAdd = 1) {
+//   if (!RESOURCE_LIMIT_FIELD[resource]) {
+//     throw new Error(`Unknown resource: ${resource}`);
+//   }
+
+//   const subscription = await getCurrentSubscription(tenantId);
+
+//   const usageSnapshot =
+//   await UsageService.getUsageSnapshot(
+//     tenantId
+//   );
+
+//   if (!subscription) {
+//     return { allowed: false, reason: 'no_active_subscription', resource };
+//   }
+
+//   if (subscription.status !== 'active') {
+//     return { allowed: false, reason: 'subscription_not_active', resource, status: subscription.status };
+//   }
+
+// //   const usageCount = await UsageService[
+// //     `getActive${resource.charAt(0).toUpperCase()}${resource.slice(1)}`
+// //   ](tenantId);
+
+// //   return decideResourceCreation(subscription, resource, usageCount, lookingToAdd);
+// // }
+// const usageCount =
+//   usageSnapshot[resource];
+
+// const decision =
+//   decideResourceCreation(
+//     subscription,
+//     resource,
+//     usageCount,
+//     lookingToAdd
+//   );
+
+
+// if (decision.overage) {
+//   decision.currency = subscription.currency;
+// }
+
+// return decision;
+
+// }
+
+async function validateResourceLimit(tenantId, resource, session = null, lookingToAdd = 1) {
   if (!RESOURCE_LIMIT_FIELD[resource]) {
     throw new Error(`Unknown resource: ${resource}`);
   }
 
-  const subscription = await getCurrentSubscription(tenantId);
-
-  const usageSnapshot =
-  await UsageService.getUsageSnapshot(
-    tenantId
-  );
+  // استعلامين بالتوازي بدل 4 (subscription + count واحد بس)
+  const [subscription, usageCount] = await Promise.all([
+    getCurrentSubscription(tenantId),
+    UsageService.getUsageFor(tenantId, resource),
+  ]);
 
   if (!subscription) {
     return { allowed: false, reason: 'no_active_subscription', resource };
   }
-
   if (subscription.status !== 'active') {
     return { allowed: false, reason: 'subscription_not_active', resource, status: subscription.status };
   }
 
-//   const usageCount = await UsageService[
-//     `getActive${resource.charAt(0).toUpperCase()}${resource.slice(1)}`
-//   ](tenantId);
-
-//   return decideResourceCreation(subscription, resource, usageCount, lookingToAdd);
-// }
-const usageCount =
-  usageSnapshot[resource];
-
-const decision =
-  decideResourceCreation(
-    subscription,
-    resource,
-    usageCount,
-    lookingToAdd
-  );
-
-
-if (decision.overage) {
-  decision.currency = subscription.currency;
-}
-
-return decision;
-
+  const decision = decideResourceCreation(subscription, resource, usageCount, lookingToAdd);
+  if (decision.overage) decision.currency = subscription.currency;
+  return decision;
 }
 
 /**
@@ -412,7 +435,11 @@ const newSubscription = await createSubscriptionFromPlan(
       // ✅ STEP 3.5: لو كان الاشتراك اتقطع فعلاً وتم قفل الحسابات — رجّعيها تشتغل
 if (wasCutOff && oldSubscription) {
   await User.updateMany(
-    { tenantId },
+    {
+      tenantId,
+      currentEmploymentStatus: 'active',
+      passwordSet: true,
+    },
     { $set: { isActive: true } },
     { session }
   );
@@ -691,7 +718,19 @@ async function validateBulkImportResourceLimit(
     existingOverage,
   };
 }
+// إضافة خانة واحدة: بيتحاسب 1 بس، مش كل الزيادة عن الحد
+async function validateSingleSlot(tenantId, resource) {
+  const decision = await validateResourceLimit(tenantId, resource, null, 1);
 
+  if (decision.overage) {
+    decision.extraUnits     = 1;
+    decision.additionalCost = Number(decision.unitPrice || 0);
+    decision.message =
+      `This item will exceed your current plan's limits. ` +
+      `Additional monthly cost: ${decision.additionalCost}`;
+  }
+  return decision;
+}
 module.exports = {
   RESOURCE_LIMIT_FIELD,
   RESOURCES,
@@ -709,4 +748,5 @@ module.exports = {
   validateBulkImportResourceLimit,
   calculateRenewalCost,
   renewSubscription,
+  validateSingleSlot,
 };

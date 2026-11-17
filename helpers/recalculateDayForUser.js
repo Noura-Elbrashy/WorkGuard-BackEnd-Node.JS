@@ -157,7 +157,7 @@ const OvertimeEntry          = require('../models/OvertimeEntry');
 const { normalizeDay, getDayBoundaries, getTimezoneOffsetMinutes ,resolveTimezone} = require('./normalizeDay');
 const calcExpectedWorkingDays = require('./calcExpectedWorkingDays');
 
-const isHoliday              = require('../helpers/isHoliday');
+const isHoliday              = require('./holiday/isHoliday');
 const getEffectiveOvertimePolicy = require('../helpers/overtimeBonus/getEffectiveOvertimePolicy');
 const calcOvertimeAmount     = require('../helpers/overtimeBonus/calcOvertimeAmount');
 const isNightTime            = require('../helpers/overtimeBonus/isNightTime');

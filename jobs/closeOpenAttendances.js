@@ -11,6 +11,7 @@
 "attendanceAutomationNote3": "Employees may receive automatic warnings before attendance invalidation if check-out is still missing before the grace period expires."
  */
 
+const { notifyDashboardChanged } = require('../services/notifications/dashboardRealtime.service');
 
 const Attendance            = require('../models/Attendance');
 const Log                   = require('../models/Log');
@@ -561,6 +562,17 @@ await Attendance.bulkWrite(
     },
   }))
 );
+
+// تجميع الفروع لكل tenant
+const dashboardMap = new Map();
+for (const r of validRecords) {
+  const key = String(r.tenantId);
+  if (!dashboardMap.has(key)) dashboardMap.set(key, { tenantId: r.tenantId, branches: new Set() });
+  if (r.branch?._id) dashboardMap.get(key).branches.add(String(r.branch._id));
+}
+for (const { tenantId, branches } of dashboardMap.values()) {
+  notifyDashboardChanged(tenantId, [...branches]);
+}
 
 // إشعار الموظفين — نداء واحد بدل N
 await AttendanceNotificationService

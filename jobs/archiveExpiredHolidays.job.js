@@ -18,7 +18,7 @@
 const { normalizeDay, isValidTimezone } = require('../helpers/normalizeDay');
 
 const Holiday = require('../models/Holiday');
-const holidaysCache = require('../helpers/holidaysCache');
+const holidaysCache = require('../helpers/holiday/holidaysCache');
 const Log = require('../models/Log');
 
 module.exports = async function archiveExpiredHolidays() {

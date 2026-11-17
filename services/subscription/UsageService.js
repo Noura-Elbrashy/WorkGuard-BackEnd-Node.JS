@@ -9,6 +9,7 @@
 // ✅ المسار مصحّح: الملف دلوقتي في services/subscription/ (مجلدين تحت الـ root)
 const User = require('../../models/User');
 const Branch = require('../../models/Branch');
+const { workforceFilter } = require('../../helpers/workforce');
 
 /**
  * عدد الموظفين النشطين فعليًا في الشركة.
@@ -18,7 +19,9 @@ const Branch = require('../../models/Branch');
 async function getActiveEmployees(tenantId) {
   return User.countDocuments({
     tenantId,
+     role: 'staff',
     currentEmploymentStatus: 'active',
+    ...workforceFilter(),  
   });
 }
 
@@ -31,6 +34,7 @@ async function getActiveAdmins(tenantId) {
     tenantId,
     role: 'admin',
     currentEmploymentStatus: 'active',
+     ...workforceFilter(), 
   });
 }
 
@@ -60,9 +64,30 @@ async function getUsageSnapshot(tenantId) {
   return { employees, admins, branches };
 }
 
+
+
+
+const USAGE_GETTERS = {
+  employees: getActiveEmployees,
+  admins:    getActiveAdmins,
+  branches:  getActiveBranches,
+};
+
+function getUsageFor(tenantId, resource) {
+  const fn = USAGE_GETTERS[resource];
+  if (!fn) throw new Error(`Unknown resource: ${resource}`);
+  return fn(tenantId);
+}
+
+async function getTotalAccounts(tenantId) {
+  return User.countDocuments({ tenantId });
+}
+
 module.exports = {
   getActiveEmployees,
   getActiveAdmins,
   getActiveBranches,
   getUsageSnapshot,
+  getTotalAccounts,
+  getUsageFor,
 };

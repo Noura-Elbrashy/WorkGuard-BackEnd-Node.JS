@@ -1,5 +1,5 @@
 
-const { normalizeDay,isValidTimezone } = require('./normalizeDay');
+const { normalizeDay,isValidTimezone } = require('../normalizeDay');
 
 
 const cache = new Map();

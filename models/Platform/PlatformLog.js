@@ -10,7 +10,8 @@ const PLATFORM_ACTIONS = [
   'createPlatformUser',
   'updatePlatformUser',
   'deletePlatformUser',
-
+  ' LIMIT_ACTION_MAP[resource]',
+  'LIMIT_ACTION_MAP',
   // Tenant management
   'createTenant',
   'updateTenantStatus',

@@ -16,7 +16,7 @@ const authorizeScopedResource   = require('../security/authorizeScopedResource')
 const SubscriptionService = require('../services/subscription/SubscriptionService');
 const {
   buildSubscriptionWarning,
-} = require('../helpers/subscriptionWarning.helper');
+} = require('../helpers/subscription/subscriptionWarning.helper');
 
 const SubscriptionChargeService = require('../services/subscription/SubscriptionChargeService');
 
@@ -65,10 +65,10 @@ if (radius != null && radius <= 0) {
 }
 
 const decision =
-  await SubscriptionService.validateResourceLimit(
+  await SubscriptionService.validateSingleSlot(
     req.tenantId,
     'branches',
-    session
+   // session
   );
 
   if (!decision.allowed) {

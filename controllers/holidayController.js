@@ -17,11 +17,11 @@ const Branch      = require('../models/Branch');
 const User        = require('../models/User');
 const HolidayPlan = require('../models/HolidayPlan');
 
-const { checkHolidayOverlap }          = require('../helpers/holidayOverlap');
+const { checkHolidayOverlap }          = require('../helpers/holiday/holidayOverlap');
 const { normalizeDay, resolveTimezone ,  isValidTimezone,
 } = require('../helpers/normalizeDay');
 
-const isPastHoliday                    = require('../helpers/isPastHoliday');
+const isPastHoliday                    = require('../helpers/holiday/isPastHoliday');
 const authorizeScopedResource          = require('../security/authorizeScopedResource');
 const enforceAdminScopeForCreation     = require('../security/enforceAdminScopeForCreation');
 const buildAdminScopeQuery             = require('../security/buildAdminScopeQuery');
@@ -381,7 +381,7 @@ const today = normalizeDay(new Date(), tz);
       { status: 'active', activatedBy: req.user._id, activatedAt: new Date() }
     );
 
-     require('../helpers/holidaysCache').clear(); 
+     require('../helpers/holiday/holidaysCache').clear(); 
 
     res.json({ message: 'Plan activated', plan });
 
@@ -699,7 +699,7 @@ exports.cancelHolidayPlan = async (req, res) => {
 
     await session.commitTransaction();
 
-    require('../helpers/holidaysCache').clear();
+    require('../helpers/holiday/holidaysCache').clear();
 
     return res.json({
       message: 'Holiday plan cancelled successfully',
@@ -1258,7 +1258,7 @@ else {
 
     if (holiday.plan) await syncHolidayPlanStatus(holiday.plan, req.tenantId);
 
-    require('../helpers/holidaysCache').clear();
+    require('../helpers/holiday/holidaysCache').clear();
 
 //notification
 try {
@@ -1317,7 +1317,7 @@ exports.activateHoliday = async (req, res) => {
     holiday.activatedAt = new Date();
     await holiday.save();
 
-    require('../helpers/holidaysCache').clear();
+    require('../helpers/holiday/holidaysCache').clear();
 
 
     //notification

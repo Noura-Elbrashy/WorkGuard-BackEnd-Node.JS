@@ -2,11 +2,11 @@
 
 // helpers/checkHolidayOverlap.js
 
-const Holiday = require('../models/Holiday');
+const Holiday = require('../../models/Holiday');
 const {
   normalizeDay,
   isValidTimezone,
-} = require('../helpers/normalizeDay');
+} = require('../normalizeDay');
 
 exports.checkHolidayOverlap = async ({
   tenantId,

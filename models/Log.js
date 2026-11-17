@@ -192,7 +192,7 @@ tenantId: {
     enum: LOG_ACTIONS
   },
 
-  timestamp: { type: Date, default: Date.now,index: true },
+  timestamp: { type: Date, default: Date.now},
 
   ip: { type: String },
   lat: { type: Number },

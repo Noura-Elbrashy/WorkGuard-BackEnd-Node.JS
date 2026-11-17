@@ -496,6 +496,10 @@ exports.activateAccount = async (req, res) => {
   try {
     const { token, password } = req.body;
 
+    if (!token || !password) {
+  return res.status(400).json({ success: false, message: 'Token and password are required' });
+}
+
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     const user= await User.findOne({ email: decoded.email,
       
@@ -541,6 +545,9 @@ if (password.length < 8) {
   } catch (err) {
     if (err.name === 'TokenExpiredError')
       return res.status(400).json({ success: false, message: 'Activation link expired' });
+    if (err.name === 'JsonWebTokenError')
+  return res.status(400).json({ success: false, message: 'Invalid activation link' });
+
     console.error('activateAccount error:', err);
     res.status(500).json({ success: false, message: 'Failed to activate account' });
   }

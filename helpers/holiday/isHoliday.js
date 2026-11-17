@@ -2,17 +2,17 @@
 
 // helpers/isHoliday.js
 
-const Holiday = require('../models/Holiday');
+const Holiday = require('../../models/Holiday');
 
 const {
   normalizeDay,
   getDayBoundaries,
   resolveTimezone,
   isValidTimezone,
-} = require('./normalizeDay');
+} = require('../normalizeDay');
 
-const Tenant = require('../models/Tenant');
-const Branch = require('../models/Branch');
+const Tenant = require('../../models/Tenant');
+const Branch = require('../../models/Branch');
 
 const PRIORITY = {
   user: 3,

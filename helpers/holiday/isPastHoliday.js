@@ -3,9 +3,9 @@
 //isHolidayEnded!!
 
 
-const { normalizeDay, resolveTimezone ,isValidTimezone} = require('./normalizeDay');
-const Tenant = require('../models/Tenant');
-const Branch = require('../models/Branch');
+const { normalizeDay, resolveTimezone ,isValidTimezone} = require('../normalizeDay');
+const Tenant = require('../../models/Tenant');
+const Branch = require('../../models/Branch');
 
 module.exports = async function isPastHoliday(
   holiday,

@@ -111,7 +111,7 @@ leaveSchema.index({
   startDate: 1,
   endDate: 1
 });
-
+leaveSchema.index({ tenantId: 1, status: 1, branch: 1 });
 leaveSchema.pre('validate', function(next) {
   if (this.endDate < this.startDate) {
     return next(new Error('endDate must be after startDate'));

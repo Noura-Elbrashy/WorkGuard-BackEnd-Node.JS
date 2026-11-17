@@ -9,9 +9,9 @@ const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
 const Attendance = require('../models/Attendance');
 
 const OvertimeEntry          = require('../models/OvertimeEntry');
-const getHolidaysMap         = require('../helpers/getHolidaysMap');
+const getHolidaysMap         = require('./holiday/getHolidaysMap');
 
-const holidaysCache          = require('../helpers/holidaysCache');
+const holidaysCache          = require('./holiday/holidaysCache');
 const getEffectiveBonusPolicy   = require('../helpers/overtimeBonus/getEffectiveBonusPolicy');
 const getEffectiveOvertimePolicy = require('../helpers/overtimeBonus/getEffectiveOvertimePolicy');
 

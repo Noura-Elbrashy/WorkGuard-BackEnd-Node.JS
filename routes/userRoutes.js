@@ -43,7 +43,7 @@ const canCreateUser =require('../middleware/createUserPermission.middleware')
 const superAdminOnly = require('../middleware/superAdminOnly.middleware');
 const enforceScopedAccess =require('../middleware/enforceScopedAccess')
 
-const { checkEmployeeLimit, checkAdminLimit } = require('../middleware/Platform/subscriptionLimits');
+
 
 
 /* =====================
@@ -85,7 +85,7 @@ router.get('/lookup',protect,adminOnly,adminScopeMiddleware,searchUsers);
 ===================== */
 
 router.get('/', protect, adminOnly,adminScopeMiddleware, getAllUsers);
-router.post('/', protect, adminOnly,adminScopeMiddleware,canCreateUser,checkEmployeeLimit, checkAdminLimit, addUser);
+router.post('/', protect, adminOnly,adminScopeMiddleware,canCreateUser, addUser);
 
 /* =====================
    Reports

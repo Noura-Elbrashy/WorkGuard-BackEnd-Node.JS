@@ -32,6 +32,9 @@ const AttendanceNotificationService =require('../services/notifications/attendan
 const cache                           = require('../services/cacheService');
 const cacheKeys                       = require('../services/cacheKeys');
 
+
+const { notifyDashboardChanged } = require('../services/notifications/dashboardRealtime.service');
+
 // ─────────────────────────────────────────────────────────────
 // Cache invalidation helper
 // ─────────────────────────────────────────────────────────────
@@ -574,9 +577,16 @@ if (invalidatedPreviousAttendance) {
     // }
 
     if (createdAttendance) {
-      await recalculateDayForUser(userId, req.tenantId, createdAttendance.checkInTime, null);
-      await _invalidateUserCache(userId, _localDateStr(createdAttendance.checkInTime, tz), req.tenantId);
-    }
+  await recalculateDayForUser(userId, req.tenantId, createdAttendance.checkInTime, null);
+
+  // الفرع الجديد + الفرع القديم (لو الحضور القديم اتبطل)
+  notifyDashboardChanged(req.tenantId, [
+    branchId,
+    invalidatedPreviousAttendance?.branch?._id,
+  ].filter(Boolean));
+
+  await _invalidateUserCache(userId, _localDateStr(createdAttendance.checkInTime, tz), req.tenantId);
+}
 
     return res.json({
       message:     isLateCheckIn
@@ -789,6 +799,9 @@ if (lastEmployment?.status !== 'active')
     ]);
 
     await recalculateDayForUser(userId, req.tenantId, attendance.checkInTime, null);
+
+    notifyDashboardChanged(req.tenantId, branchId);
+    
     await _invalidateUserCache(userId, dateStr, req.tenantId);
 
     return res.json({
@@ -888,6 +901,9 @@ const { summaryDate, queryStart, queryEnd } = getDayBoundaries(new Date(), tz);
      _localDateStr(summaryDate, tz),
       req.tenantId
       );
+
+      notifyDashboardChanged(req.tenantId, branchId);
+
 
     return res.json({ message: 'Absence recorded for today', attendance: res.__attendance });
 
@@ -1186,7 +1202,7 @@ exports.getSecurityLogs = async (req, res) => {
 ============================================================ */
 exports.adminUpdateAttendance = async (req, res) => {
   const session = await mongoose.startSession();
-  let targetUserId = null, targetDate = null;
+  let targetUserId = null, targetDate = null, attendanceBranchBefore = null;
 
   try {
     const { id }     = req.params;
@@ -1201,6 +1217,8 @@ exports.adminUpdateAttendance = async (req, res) => {
     await session.withTransaction(async () => {
       const attendance = await Attendance.findOne({ _id: id, tenantId: req.tenantId }).populate('user').session(session);
       if (!attendance) { const err = new Error('Attendance record not found'); err.status = 404; throw err; }
+
+      attendanceBranchBefore = attendance.branch; 
 
       const user = attendance.user;
       if (!user) throw new Error('Related user not found');
@@ -1306,6 +1324,14 @@ targetDate = _localDateStr(
 
     const updated = await Attendance.findOne({ _id: id, tenantId: req.tenantId }).populate('user')
 .populate('branch', 'name timezone');
+
+
+// الفرع القديم ممكن يتغير، فنبعت للاتنين
+notifyDashboardChanged(req.tenantId, [
+  updated?.branch?._id,
+  attendanceBranchBefore,
+].filter(Boolean));
+
     return res.json({ message: 'Attendance updated and day recalculated', attendance: updated });
 
   } catch (err) {
@@ -1541,6 +1567,8 @@ const dateStr = _localDateStr(summary.date, tz);
   // ✅ tenantId ممرر للـ cache invalidation
   await _invalidateUserCache(summary.user, dateStr, req.tenantId);
 
+  notifyDashboardChanged(req.tenantId, summary.branch);
+  
   Log.create({ tenantId: req.tenantId, userId: adminId, action: 'adminOverrideDay', metadata: { employee: summary.user, date: summary.date, decision, reason } }).catch(() => {});
 
   res.json({ message: 'Decision applied', summary });
