@@ -33,10 +33,12 @@ async function flush(key) {
       $or: or,
     }).select('_id').lean();
 
-    for (const a of admins) {
-      await cache.del(`dashboard:stats:${tenantId}:${a._id}`).catch(() => {});
-      emitToUser(a._id, EVENT, {}); // حدث خفيف بدون بيانات
-    }
+    await Promise.all(
+      admins.map(async (a) => {
+        await cache.del(`dashboard:stats:${tenantId}:${a._id}`).catch(() => {});
+        emitToUser(a._id, EVENT, {}); // حدث خفيف بدون بيانات
+      })
+    );
   } catch (err) {
     console.warn('[DashboardRealtime] flush failed:', err.message);
   }

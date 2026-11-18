@@ -25,6 +25,7 @@ const Tenant = require('../models/Tenant');
 const {buildFrontendUrl}=require('../helpers/urlBuilder');
 const getScopeTimezone = require('../helpers/getScopeTimezone');
 
+const { attachUserAvatars } = require('../services/profilePicture.service');
 
 const RemotePermissionNotificationService = require('../services/notifications/locales/remotePermissionNotification.service');
 // ─────────────────────────────────────────────────────────────
@@ -1017,6 +1018,25 @@ if (status === 'revoked') {
 
     const total = countResult[0]?.total ?? 0;
 
+
+    const permissionsWithAvatars = await attachUserAvatars(
+  permissions.map(p => ({
+    ...p,
+    user: {
+      _id: p.userId,
+      name: p.userName,
+      email: p.userEmail,
+    },
+  })),
+  { tenantId: req.tenantId }
+);
+
+const finalPermissions = permissionsWithAvatars.map(p => ({
+  ...p,
+  userAvatar: p.user?.avatar ?? null,
+  user: undefined,
+}));
+
 // if (process.env.NODE_ENV === 'development') {
 //  console.log('total:', total);
 // console.log('permissions count:', permissions.length);}
@@ -1034,10 +1054,15 @@ const rawAll = await RemotePermission.find({ tenantId: req.tenantId }).limit(3).
 // if (process.env.NODE_ENV === 'development') {
 // console.log('🔥 SAMPLE DOCS:', JSON.stringify(rawAll, null, 2));}
 
-    return res.json({
-      permissions,
-      pagination: { page: pageNum, limit: limitNum, total, pages: Math.ceil(total / limitNum) },
-    });
+  return res.json({
+  permissions: finalPermissions,
+  pagination: {
+    page: pageNum,
+    limit: limitNum,
+    total,
+    pages: Math.ceil(total / limitNum)
+  },
+});
 
 
   } catch (err) {

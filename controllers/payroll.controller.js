@@ -25,6 +25,8 @@ const enrichPoliciesWithBranchNames = require('../helpers/payroll/enrichPolicies
 
 const { workforceFilter } = require('../helpers/workforce');
 
+const { attachUserAvatars } = require('../services/profilePicture.service');
+
 
 const BULK_BATCH_SIZE = 10; // parallel workers في الـ bulk generate
 
@@ -374,44 +376,69 @@ const tenantTz = req.tenantTimezone;
    ✅ skip الموظفين اللي عندهم run موجود (draft أو approved)
    ✅ بيشتغل بـ BULK_BATCH_SIZE parallel
 ============================================================ */
-exports.bulkGeneratePayroll = async    (req, res) => {
-     try {
+exports.bulkGeneratePayroll = async (req, res) => {
+  try {
     const { year, month, branchId, departmentId, page = 1, limit = 50 } = req.body;
 
-    if (!year || !month) return res.status(400).json({ message: 'year and month are required' });
+    if (!year || !month)
+      return res.status(400).json({ message: 'year and month are required' });
 
     const y = Number(year), m = Number(month);
-    if (m < 1 || m > 12) return res.status(400).json({ message: 'Invalid month' });
+    if (!Number.isInteger(y) || !Number.isInteger(m) || m < 1 || m > 12)
+      return res.status(400).json({ message: 'Invalid year or month' });
 
-    const pageNum  = Math.max(Number(page), 1);
+    const pageNum  = Math.max(Number(page) || 1, 1);
     const limitNum = Math.min(Number(limit) || 50, 200);
     const skip     = (pageNum - 1) * limitNum;
 
-    // ✅ بنجيب الـ users المناسبين مع pagination
+    // ✅ tenant + branch/dept + workforce + scope
     const userQuery = await buildUserQuery(req, { branchId, departmentId, year: y, month: m });
 
+    // ✅ استثني اللي عندهم run (draft أو approved) في الـ query نفسها
+    // → pagination.total = عدد الموظفين اللي لسه محتاجين generate فعلًا
+    const existingRunUsers = await PayrollRun.find({
+      tenantId: req.tenantId,
+      'period.year': y,
+      'period.month': m,
+    }).select('user').lean();
+
+    if (existingRunUsers.length) {
+      userQuery._id = {
+        ...(userQuery._id || {}),               // يحافظ على $in بتاع الـ scope لو موجود
+        $nin: existingRunUsers.map(r => r.user),
+      };
+    }
+
     const [users, totalUsers] = await Promise.all([
-      User.find(userQuery).select('_id tenantId name email phone role salary workStartTime workEndTime workingDaysNames workingHoursPerDay requiredWorkingDays isNightShift workTimezone allowedTransitMinutes employmentStartDate employmentHistory branches departments adminScope')
-      .populate('branches', 'name')
-       .populate('departments', 'name').skip(skip).limit(limitNum).lean(),
+      User.find(userQuery)
+        .select('_id tenantId name email phone role salary workStartTime workEndTime workingDaysNames workingHoursPerDay requiredWorkingDays isNightShift workTimezone allowedTransitMinutes employmentStartDate employmentHistory branches departments adminScope')
+        .populate('branches', 'name')
+        .populate('departments', 'name')
+        .sort({ _id: 1 })
+        .skip(skip)
+        .limit(limitNum)
+        .lean(),
       User.countDocuments(userQuery),
-       ]);
+    ]);
+
+    const pagination = {
+      page: pageNum, limit: limitNum, total: totalUsers,
+      pages: Math.ceil(totalUsers / limitNum),
+    };
 
     if (!users.length) {
       return res.json({
-        year: y, month: m,
-        pagination: { page: pageNum, limit: limitNum, total: totalUsers, pages: Math.ceil(totalUsers / limitNum) },
+        year: y, month: m, pagination,
         summary: { total: 0, generated: 0, skipped: 0, errors: 0 },
         results: [],
       });
     }
 
-    // ✅ نجيب الـ existing runs للـ batch ده في query واحدة بدل n queries
-    const userIds    = users.map(u => u._id);
+    // ✅ حماية من race: run اتعمل بين الاستعلام الأول وهنا
     const existingRuns = await PayrollRun.find({
-      tenantId:       req.tenantId,
-      user:           { $in: userIds },
-      'period.year':  y,
+      tenantId: req.tenantId,
+      user: { $in: users.map(u => u._id) },
+      'period.year': y,
       'period.month': m,
     }).select('_id user status').lean();
 
@@ -420,125 +447,61 @@ exports.bulkGeneratePayroll = async    (req, res) => {
     const results   = [];
     const toProcess = [];
 
-    // ── classify: skip vs process ──
     for (const user of users) {
-      const uid     = user._id.toString();
+      const uid      = user._id.toString();
       const existing = existingMap.get(uid);
       if (existing) {
-        results.push({ userId: uid, userName: user.name || '—', status: 'skipped', reason: existing.status === 'approved' ? 'approved' : 'draft_exists', payrollRunId: String(existing._id) });
+        results.push({
+          userId: uid, userName: user.name || '—', status: 'skipped',
+          reason: existing.status === 'approved' ? 'approved' : 'draft_exists',
+          payrollRunId: String(existing._id),
+        });
       } else {
         toProcess.push(user);
       }
     }
 
-// const [tenant, branchDoc] = await Promise.all([
-//   req.tenantId ? Tenant.findById(req.tenantId).select('timezone').lean() : null,
-//   branchId ? Branch.findById(branchId).select('timezone').lean() : null,
-// ]);
-
-
-const tenantTz = req.tenantTimezone;
-
-// 🧠 هات كل الـ branchIds مرة واحدة
-// const branchIds = [
-//   ...new Set(users.map(u => u.branches?.[0]?.toString()).filter(Boolean))
-// ];
-
-
-const branchIds = [
-  ...new Set(
-    users
-      .map(
-        u =>
-          (u.branches?.[0]?._id ||
-           u.branches?.[0])?.toString()
-      )
-      .filter(Boolean)
-  )
-];
-
-
-const branchDocs = await Branch.find({
-  _id: { $in: branchIds }
-}).select('timezone').lean();
-
-// const branchTzMap = new Map(
-//   branchDocs.map(b => [b._id.toString(), b.timezone])
-// );
-
-//const tz = resolveTimezone(branchDoc, tenant);
-
-
-//const now = normalizeDay(new Date(), tz);
+    // display only — الحسابات بتستخدم workTimezone جوه calcPayrollForUser
+    const tenantTz = req.tenantTimezone;
 
     // ── process in parallel batches ──
     for (let i = 0; i < toProcess.length; i += BULK_BATCH_SIZE) {
       const batch = toProcess.slice(i, i + BULK_BATCH_SIZE);
 
       const settled = await Promise.allSettled(batch.map(async (user) => {
-
-
-        //const userBranchId = user.branches?.[0];
-
-// const [tenant, branchDoc] = await Promise.all([
-//   req.tenantId ? Tenant.findById(req.tenantId).select('timezone').lean() : null,
-//   userBranchId ? Branch.findById(userBranchId).select('timezone').lean() : null,
-// ]);
-
-//const tz = resolveTimezone(branchDoc, tenant);
-
-const isSingleBranch = user.branches?.length === 1;
-
-// const userBranchId = isSingleBranch
-//   ? user.branches[0]?.toString()
-//   : null;
-
-  const userBranchId = isSingleBranch
-  ? (user.branches[0]?._id || user.branches[0])?.toString()
-  : null;
-
-// const tz = userBranchId
-//   ? branchTzMap.get(userBranchId) || tenantTz
-//   : tenantTz;
-
-// // const userBranchId = user.branches?.[0]?.toString();
-
-// // const tz = branchTzMap.get(userBranchId) || tenantTz;
-
-
-        const payroll = await calcPayrollForUser(user._id, req.tenantId, y, m,tenantTz 
-          //display only
+        const payroll = await calcPayrollForUser(user._id, req.tenantId, y, m, tenantTz);
+        const enrichedPolicies = await enrichPoliciesWithBranchNames(
+          payroll.audit?.policies || [], req.tenantId
         );
-        const enrichedPolicies = await enrichPoliciesWithBranchNames(payroll.audit?.policies || [], req.tenantId);
 
         const employeeSnapshot = {
-  name: user.name,
-  email: user.email,
-  phone: user.phone,
-  role: user.role,
-  salary: payroll.baseSalary,
-  workStartTime: user.workStartTime,
-  workEndTime: user.workEndTime,
-  workingDaysNames: user.workingDaysNames,
-  workingHoursPerDay: user.workingHoursPerDay,
-  requiredWorkingDays: user.requiredWorkingDays,
-  isNightShift: user.isNightShift,
-  workTimezone: user.workTimezone || null,
-  allowedTransitMinutes: user.allowedTransitMinutes ?? null,
-  employmentStartDate: user.employmentStartDate,
-  employmentHistory: user.employmentHistory,
-  branches: (user.branches || []).map(b => ({
-    _id: b._id || b,
-    name: b.name || null
-  })),
- departments: (user.departments || []).map(d => ({
-  _id: d._id || d,
-  name: d.name || null
-})),
-  adminScope: user.adminScope,
-};
+          name: user.name,
+          email: user.email,
+          phone: user.phone,
+          role: user.role,
+          salary: payroll.baseSalary,
+          workStartTime: user.workStartTime,
+          workEndTime: user.workEndTime,
+          workingDaysNames: user.workingDaysNames,
+          workingHoursPerDay: user.workingHoursPerDay,
+          requiredWorkingDays: user.requiredWorkingDays,
+          isNightShift: user.isNightShift,
+          workTimezone: user.workTimezone || null,
+          allowedTransitMinutes: user.allowedTransitMinutes ?? null,
+          employmentStartDate: user.employmentStartDate,
+          employmentHistory: user.employmentHistory,
+          branches: (user.branches || []).map(b => ({
+            _id: b._id || b,
+            name: b.name || null,
+          })),
+          departments: (user.departments || []).map(d => ({
+            _id: d._id || d,
+            name: d.name || null,
+          })),
+          adminScope: user.adminScope,
+        };
 
-const run = await PayrollRun.create({
+        const run = await PayrollRun.create({
           tenantId:            req.tenantId,
           user:                user._id,
           period:              { year: y, month: m },
@@ -551,56 +514,48 @@ const run = await PayrollRun.create({
           overtime:            payroll.overtime,
           bonus:               payroll.bonus,
           netSalary:           payroll.netSalary,
-          // ✅ نفس منطق generatePayroll تمامًا
           netSalaryBeforeAdjustment: payroll.netSalary,
           manualAdjustment:    { amount: 0, reason: null, appliedBy: null, appliedAt: null },
           details:             payroll.details,
           policyTimeline:      enrichedPolicies,
-          audit:               { source: payroll.audit?.source,
-           daily: payroll.audit?.daily || [],
-
-           },
-            employeeSnapshot,
-     timezone: tenantTz,
-       generatedAt: normalizeDay(new Date(), tenantTz),
-          generatedBy:         req.user._id,
+          audit: {
+            source: payroll.audit?.source,
+            daily:  payroll.audit?.daily || [],
+          },
+          employeeSnapshot,
+          timezone:    tenantTz,
+          generatedAt: new Date(),
+          generatedBy: req.user._id,
         });
 
-//         const run = await PayrollRun.create({
-//           tenantId:            req.tenantId,
-//           user:                user._id,
-//           period:              { year: y, month: m },
-//           baseSalary:          payroll.baseSalary,
-//           dailySalary:         payroll.dailySalary,
-//           hourlySalary:        payroll.hourlySalary,
-//           expectedWorkingDays: payroll.expectedWorkingDays,
-//           actualWorkingDays:   payroll.actualWorkingDays,
-//           deductions:          payroll.deductions,
-//           overtime:            payroll.overtime,
-//           bonus:               payroll.bonus,
-//           netSalary:           payroll.netSalary,
-//           details:             payroll.details,
-//           policyTimeline:      enrichedPolicies,
-//           audit:               { source: payroll.audit?.source },
-//             employeeSnapshot,
-//      timezone: tenantTz,
-// // generatedAt: normalizeDay(new   Date(), tz),
-//        generatedAt: normalizeDay(new Date(), tenantTz),
-//          // generatedAt:         now,
-//           generatedBy:         req.user._id,
-//         });
-
-        return { userId: user._id.toString(), userName: user.name || '—', status: 'generated', payrollRunId: String(run._id), netSalary: run.netSalary };
+        return {
+          userId: user._id.toString(),
+          userName: user.name || '—',
+          status: 'generated',
+          payrollRunId: String(run._id),
+          netSalary: run.netSalary,
+        };
       }));
 
       settled.forEach((result, idx) => {
         const currentUser = batch[idx];
-const uid = currentUser?._id?.toString();
+        const uid = currentUser?._id?.toString();
+
         if (result.status === 'fulfilled') {
           results.push(result.value);
         } else {
-          results.push({ userId: uid, userName: toProcess[i + idx]?.name || '—', status: 'error', reason: result.reason?.message || 'Unknown error' });
-          Log.create({ tenantId: req.tenantId, userId: req.user._id, action: 'bulkGeneratePayroll', status: 'error', reason: result.reason?.message, metadata: { targetUserId: uid, year: y, month: m } }).catch(() => {});
+          results.push({
+            userId: uid,
+            userName: currentUser?.name || '—',
+            status: 'error',
+            reason: result.reason?.message || 'Unknown error',
+          });
+          Log.create({
+            tenantId: req.tenantId, userId: req.user._id,
+            action: 'bulkGeneratePayroll', status: 'error',
+            reason: result.reason?.message,
+            metadata: { targetUserId: uid, year: y, month: m },
+          }).catch(() => {});
         }
       });
     }
@@ -612,16 +567,13 @@ const uid = currentUser?._id?.toString();
       errors:    results.filter(r => r.status === 'error').length,
     };
 
-    // ✅ Log للعملية
-    Log.create({ tenantId: req.tenantId, userId: req.user._id,
-       action: 'bulkGeneratePayroll', status: 'success', metadata: { year: y, month: m, ...summary } }).catch(() => {});
+    Log.create({
+      tenantId: req.tenantId, userId: req.user._id,
+      action: 'bulkGeneratePayroll', status: 'success',
+      metadata: { year: y, month: m, ...summary },
+    }).catch(() => {});
 
-    return res.json({
-      year: y, month: m,
-      pagination: { page: pageNum, limit: limitNum, total: totalUsers, pages: Math.ceil(totalUsers / limitNum) },
-      summary,
-      results,
-    });
+    return res.json({ year: y, month: m, pagination, summary, results });
 
   } catch (err) {
     console.error('[Payroll] bulkGeneratePayroll error:', err);
@@ -642,22 +594,26 @@ exports.bulkApprovePayroll = async (req, res) => {
   try {
     const { year, month, branchId, departmentId, page = 1, limit = 50 } = req.body;
 
-    if (!year || !month) {
+    if (!year || !month)
       return res.status(400).json({ message: 'year and month are required' });
-    }
 
     const y = Number(year), m = Number(month);
-    if (m < 1 || m > 12) {
-      return res.status(400).json({ message: 'Invalid month' });
-    }
+    if (!Number.isInteger(y) || !Number.isInteger(m) || m < 1 || m > 12)
+      return res.status(400).json({ message: 'Invalid year or month' });
 
-    const pageNum  = Math.max(Number(page), 1);
+    const pageNum  = Math.max(Number(page) || 1, 1);
     const limitNum = Math.min(Number(limit) || 50, 200);
     const skip     = (pageNum - 1) * limitNum;
 
-    // ✅ نجيب draft payroll runs (generated فقط)
+    // ✅ نفس الـ query اللي بيستخدمها bulkGenerate: tenant + branch/dept + workforce + scope
+    // (مرة واحدة، قبل الـ pagination)
+    const userQuery = await buildUserQuery(req, { branchId, departmentId, year: y, month: m });
+    const eligibleUsers = await User.find(userQuery).select('_id').lean();
+    const eligibleIds   = eligibleUsers.map(u => u._id);
+
     const baseQuery = {
       tenantId: req.tenantId,
+      user: { $in: eligibleIds },
       'period.year': y,
       'period.month': m,
       status: 'draft',
@@ -665,123 +621,56 @@ exports.bulkApprovePayroll = async (req, res) => {
 
     const [runs, totalRuns] = await Promise.all([
       PayrollRun.find(baseQuery)
-        .populate({
-          path: 'user',
-          select: 'name branches departments',
-          populate: [
-            { path: 'branches', select: 'name' },
-            { path: 'departments', select: 'name' },
-          ],
-        })
-        .skip(skip)
-        .limit(limitNum)
+        .select('_id user')
+        .populate('user', 'name')
+        .sort({ _id: 1 })
+        .skip(skip).limit(limitNum)
         .lean(),
-
       PayrollRun.countDocuments(baseQuery),
     ]);
 
+    const pagination = {
+      page: pageNum, limit: limitNum, total: totalRuns,
+      pages: Math.ceil(totalRuns / limitNum),
+    };
+
     if (!runs.length) {
       return res.json({
-        year: y,
-        month: m,
-        pagination: {
-          page: pageNum,
-          limit: limitNum,
-          total: totalRuns,
-          pages: Math.ceil(totalRuns / limitNum),
-        },
+        year: y, month: m, pagination,
         summary: { total: 0, approved: 0, skipped: 0 },
         results: [],
       });
     }
 
-    // ✅ فلترة بالـ branch / department (لو موجودين)
-    const filteredRuns = runs.filter(run => {
-      if (!run.user) return false;
+    const now = new Date(); // ✅ الوقت الفعلي، مش منتصف الليل
+    const runIds = runs.map(r => r._id);
 
-      if (branchId) {
-        return run.user.branches?.some(b => String(b._id) === String(branchId));
-      }
-
-      if (departmentId) {
-        return run.user.departments?.some(d => String(d._id) === String(departmentId));
-      }
-
-      return true;
-    });
-
-    const runIds = filteredRuns.map(r => r._id);
-
-//     const [tenant, branchDoc] = await Promise.all([
-//   req.tenantId ? Tenant.findById(req.tenantId).select('timezone').lean() : null,
-//   branchId ? Branch.findById(branchId).select('timezone').lean() : null,
-// ]);
-
-// const tz = resolveTimezone(branchDoc, tenant);
-
-const tenantTz = req.tenantTimezone;
-
-
- let tz = tenantTz;
-
-// if (branchId) {
-//   const branch = await Branch.findById(branchId).select('timezone').lean();
-//   // tz = branch?.timezone || tenantTz;
-//   tz = resolveTimezone(branch, req.tenant);
-
-// }
-
-const now = normalizeDay(new Date(), tz);
-
-
-    // ✅ approve مرة واحدة
+    // ✅ status: 'draft' في الـ filter → مفيش إعادة اعتماد لـ run معتمد
     const updateResult = await PayrollRun.updateMany(
-      { _id: { $in: runIds }, tenantId: req.tenantId },
-      {
-        $set: {
-          status: 'approved',
-          approvedBy: req.user._id,
-          approvedAt: now,
-        },
-      }
+      { _id: { $in: runIds }, tenantId: req.tenantId, status: 'draft' },
+      { $set: { status: 'approved', approvedBy: req.user._id, approvedAt: now } }
     );
 
-    // ✅ build results
-    const results = filteredRuns.map(run => ({
+    const summary = {
+      total: runs.length,
+      approved: updateResult.modifiedCount,
+      skipped: runs.length - updateResult.modifiedCount,
+    };
+
+    const results = runs.map(run => ({
       userId: run.user?._id?.toString(),
       userName: run.user?.name || '—',
       status: 'approved',
       payrollRunId: String(run._id),
     }));
 
-    const summary = {
-      // total: runs.length,
-      total: filteredRuns.length,
-      approved: updateResult.modifiedCount,
-      skipped: runs.length - updateResult.modifiedCount,
-    };
-
-    // ✅ Log
     Log.create({
-      tenantId: req.tenantId,
-      userId: req.user._id,
-      action: 'bulkApprovePayroll',
-      status: 'success',
+      tenantId: req.tenantId, userId: req.user._id,
+      action: 'bulkApprovePayroll', status: 'success',
       metadata: { year: y, month: m, branchId, departmentId, ...summary },
     }).catch(() => {});
 
-    return res.json({
-      year: y,
-      month: m,
-      pagination: {
-        page: pageNum,
-        limit: limitNum,
-        total: totalRuns,
-        pages: Math.ceil(totalRuns / limitNum),
-      },
-      summary,
-      results,
-    });
+    return res.json({ year: y, month: m, pagination, summary, results });
 
   } catch (err) {
     console.error('[Payroll] bulkApprovePayroll error:', err);
@@ -912,11 +801,16 @@ exports.listPayrollRuns = async (req, res) => {
             { path: 'departments', select: 'name' },
           ]
         })
-        .sort({ createdAt: -1 }).skip(skip).limit(limitNum),
+        .sort({ createdAt: -1 }).skip(skip).limit(limitNum)
+        .lean(),
       PayrollRun.countDocuments(query),
     ]);
 
-    res.json({ data: runs, pagination: { page: pageNum, pages: Math.ceil(total / limitNum), total } });
+    const data = await attachUserAvatars(runs, { tenantId: req.tenantId });
+ 
+
+    res.json({ data, pagination: { page: pageNum, pages: Math.ceil(total / limitNum), total } });
+
   } catch (err) {
     console.error('[Payroll] listPayrollRuns error:', err);
     res.status(500).json({ message: 'Failed to list payroll runs' });
@@ -940,13 +834,15 @@ exports.getPayrollRunById = async (req, res) => {
     if (!await scopeGuard.canAccessUser(req.user, run.user._id)) return res.status(403).json({ message: 'User outside your scope' });
 
     // ده display فقط للفرونت
-    run.timezone = run.timezone || req.tenantTimezone;
+       const response = run.toObject();
+    response.timezone = run.timezone || req.tenantTimezone;
 
-    const response = run.toObject();
+    const [payrollRun] = await attachUserAvatars([response], {
+      tenantId: req.tenantId,
+      sizes: ['lg'],            // صفحة التفاصيل بتعرض صورة واحدة كبيرة بس
+    });
 
-response.timezone = run.timezone || req.tenantTimezone;
-
-res.json({ payrollRun: response });
+    res.json({ payrollRun });
 
 
     // res.json({ payrollRun: run });

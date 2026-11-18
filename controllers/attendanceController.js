@@ -114,6 +114,10 @@ const verifyAndRegisterDevice = async (user, deviceInfo,branch, req) => {
       existingInactiveDevice.platform = platform;
       await existingInactiveDevice.save();
 
+      if (!isFirstDevice) {
+  notifyDashboardChanged(user.tenantId, (user.branches || []).map(b => b._id || b));
+}
+
       return {
         approved:    isFirstDevice,
         isNewDevice: true,
@@ -146,6 +150,9 @@ const verifyAndRegisterDevice = async (user, deviceInfo,branch, req) => {
         status:   'pending',
       }).catch(() => {});
 
+
+       notifyDashboardChanged(user.tenantId, (user.branches || []).map(b => b._id || b));
+
       await   DeviceNotificationService.sendPendingApproval({
     tenantId: user.tenantId,
     employee: user,
@@ -156,7 +163,8 @@ const verifyAndRegisterDevice = async (user, deviceInfo,branch, req) => {
     deviceId,
  
     registeredAt: device.registeredAt,
-  });
+  }).catch(err => console.warn('[Device] sendPendingApproval failed:', err.message));
+
     }
 
     return {
@@ -1568,7 +1576,7 @@ const dateStr = _localDateStr(summary.date, tz);
   await _invalidateUserCache(summary.user, dateStr, req.tenantId);
 
   notifyDashboardChanged(req.tenantId, summary.branch);
-  
+
   Log.create({ tenantId: req.tenantId, userId: adminId, action: 'adminOverrideDay', metadata: { employee: summary.user, date: summary.date, decision, reason } }).catch(() => {});
 
   res.json({ message: 'Decision applied', summary });

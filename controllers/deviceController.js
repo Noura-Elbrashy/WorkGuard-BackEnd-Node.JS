@@ -8,10 +8,23 @@ const scopeGuard     = require('../security/scopeGuard');
 
 const DeviceNotificationService = require('../services/notifications/locales/deviceNotification.service')
 
+const { notifyDashboardChanged } = require('../services/notifications/dashboardRealtime.service');
 
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
 
 const { attachUserAvatars } = require('../services/profilePicture.service');
+
+
+//helper
+async function notifyForUser(tenantId, userId) {
+  try {
+    const u = await User.findOne({ _id: userId, tenantId }).select('branches').lean();
+    notifyDashboardChanged(tenantId, u?.branches || []);
+  } catch (err) {
+    console.warn('[Device] notifyForUser failed:', err.message);
+  }
+}
+
 /* ============================================================
    REGISTER DEVICE
     ""is no longer supported.""
@@ -124,14 +137,14 @@ if (conflict) {
     device.approvedAt = new Date();
     await device.save();
 
-
+   notifyForUser(req.tenantId, userId);
     //notification
    await  DeviceNotificationService.sendApproved({
   tenantId: req.tenantId,
   employee: { _id: userId },
   deviceName: device.platform,
    mongoDeviceId: device._id, 
-});
+}).catch(err => console.warn('[Device] sendApproved failed:', err.message));
 
     res.json({
       message: 'Device approved successfully',
@@ -169,6 +182,10 @@ if (!(await scopeGuard.canAccessUser(req.user, userId))) {
     });
 
     if (!removed) return res.status(404).json({ message: 'Device not found' });
+
+    if (!removed.approved) {
+  notifyForUser(req.tenantId, userId);
+}
 
     res.json({
       message:       'Device removed successfully',

@@ -14,7 +14,7 @@ const Log                    = require('../../models/Log');
 const User                   = require('../../models/User');
 const Branch = require('../../models/Branch');
 
-
+const { attachUserAvatars } = require('../../services/profilePicture.service');
 
 const VALID_TYPES = ['BEFORE_SHIFT', 'AFTER_SHIFT_DAY', 'AFTER_SHIFT_NIGHT', 'WEEKLY_OFF', 'HOLIDAY', 'EXCEPTIONAL'];
 
@@ -179,8 +179,12 @@ OvertimeEntry.countDocuments({
 }),
     ]);
 
+    const entriesWithAvatars = await attachUserAvatars(entries, {
+  tenantId: req.tenantId,
+});
+
     res.json({
-       data: entries, 
+     data: entriesWithAvatars,
       pagination: {
   page: pageNum,
   limit: limitNum,

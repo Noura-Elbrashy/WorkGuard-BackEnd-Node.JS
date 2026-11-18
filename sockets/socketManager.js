@@ -26,10 +26,6 @@ function emitToRoom(room, event, payload) {
 }
 
 function emitToUser(userId, event, payload) {
-    console.log("📨 emitToUser", {
-    room: `user:${String(userId)}`,
-    event,
-  });
   
   emitToRoom(`user:${String(userId)}`, event, payload);
 }

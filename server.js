@@ -318,7 +318,7 @@ process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 process.on('unhandledRejection', (reason) => {
   console.error('Unhandled Rejection:', reason);
-  gracefulShutdown('unhandledRejection');
+  // gracefulShutdown('unhandledRejection');
 });
 process.on('uncaughtException', (err) => {
   console.error('Uncaught Exception:', err);

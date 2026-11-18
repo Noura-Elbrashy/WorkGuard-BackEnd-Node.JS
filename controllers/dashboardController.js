@@ -5,6 +5,9 @@ const Leave      = require('../models/leave.model');
 const { workforceFilter } = require('../helpers/workforce');
 const cache      = require('../services/cacheService');
 
+const Device     = require('../models/Device');
+const scopeGuard = require('../security/scopeGuard');
+
 exports.getDashboardStats = async (req, res) => {
   try {
     const admin    = req.user;
@@ -19,7 +22,7 @@ exports.getDashboardStats = async (req, res) => {
 
     // branch admin بدون فروع → أصفار
     if (!isGlobal && !branchIds.length) {
-      return res.json({ activeEmployees: 0, checkedInNow: 0, pendingLeaves: 0 });
+      return res.json({ activeEmployees: 0, checkedInNow: 0, pendingLeaves: 0, pendingDevices: 0 });
     }
 
     // كاش قصير لكل أدمن
@@ -49,13 +52,24 @@ exports.getDashboardStats = async (req, res) => {
       ...(isGlobal ? {} : { branch: { $in: branchIds } }),
     };
 
-    const [activeEmployees, checkedInNow, pendingLeaves] = await Promise.all([
-      User.countDocuments(userFilter),
-      Attendance.distinct('user', attendanceFilter).then(a => a.length),
-      Leave.countDocuments(leaveFilter),
-    ]);
+    // ── Pending devices: نفس منطق getPendingDevices ──
+const scopedUserIds = await scopeGuard.getScopedUserIds(admin); // null = Global
 
-    const result = { activeEmployees, checkedInNow, pendingLeaves };
+const deviceFilter = {
+  tenantId,
+  approved: false,
+  ...(scopedUserIds ? { user: { $in: scopedUserIds } } : {}),
+};
+
+const [activeEmployees, checkedInNow, pendingLeaves, pendingDevices] = await Promise.all([
+  User.countDocuments(userFilter),
+  Attendance.distinct('user', attendanceFilter).then(a => a.length),
+  Leave.countDocuments(leaveFilter),
+  Device.countDocuments(deviceFilter),
+]);
+
+const result = { activeEmployees, checkedInNow, pendingLeaves, pendingDevices };
+
     await cache.set(cacheKey, result, 30);
 
     return res.json(result);
