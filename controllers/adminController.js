@@ -28,6 +28,7 @@ const { normalizeDay, resolveTimezone, getDayBoundaries ,getTimezoneOffsetMinute
 const { buildDateRange } = require('../helpers/buildDateRange');
 
 const scopeGuard              = require('../security/scopeGuard');
+const { attachUserAvatars } = require('../services/profilePicture.service');
 
 const AttendanceNotificationService = require('../services/notifications/attendanceNotification.service');
 const cache     = require('../services/cacheService');
@@ -55,9 +56,9 @@ function applyBranchFilter(query, branchId) {
 exports.getAllAttendance = async (req, res) => {
   try {
     const isDayDetails = req.query.mode === 'dayDetails';
-    return isDayDetails
-      ? _getAllAttendanceRaw(req, res)
-      : _getAllAttendanceSummary(req, res);
+        return isDayDetails
+      ? await _getAllAttendanceRaw(req, res)
+      : await _getAllAttendanceSummary(req, res);
   } catch (err) {
     console.error('getAllAttendance error:', err);
     res.status(500).json({ message: 'Failed to fetch attendance' });
@@ -130,8 +131,9 @@ async function _getAllAttendanceSummary(req, res) {
       .sort({ date: -1 }).skip(skip).limit(limit).lean(),
     DailyAttendanceSummary.countDocuments(query),
   ]);
+  const data = await attachUserAvatars(summaries, { tenantId: req.tenantId });
 
-  return res.json({ page, limit, total, pages: Math.ceil(total / limit), data: summaries });
+  return res.json({ page, limit, total, pages: Math.ceil(total / limit), data});
 }
 
 async function _getAllAttendanceRaw(req, res) {
@@ -187,8 +189,9 @@ async function _getAllAttendanceRaw(req, res) {
     Attendance.find(query).populate('user', 'name email').populate('branch', 'name timezone').sort({ checkInTime: -1 }).limit(500).lean(),
     Attendance.countDocuments(query),
   ]);
+  const data = await attachUserAvatars(attendance, { tenantId: req.tenantId });
 
-  return res.json({ total, data: attendance });
+  return res.json({ total, data });
 }
 
 /* ============================================================
@@ -208,10 +211,12 @@ exports.getAttendanceSummary = async (req, res) => {
     const skip = (page - 1) * limit;
 
     const cacheKey = cacheKeys.attSummary(String(req.user._id), req.query, req.tenantId);
-    const cached   = await cache.get(cacheKey);
-    if (cached) { 
-      // console.log('[Cache] HIT:', cacheKey); 
-      return res.json(cached); 
+       const cached   = await cache.get(cacheKey);
+    if (cached) {
+      return res.json({
+        ...cached,
+        data: await attachUserAvatars(cached.data, { tenantId: req.tenantId }),
+      });
     }
 
     const summaryQuery = { tenantId: req.tenantId };
@@ -272,7 +277,7 @@ const defaultTZ = req.tenant?.timezone || req.tenantTimezone || 'UTC';
     const [summaryRows, total] = await Promise.all([
       DailyAttendanceSummary.find(summaryQuery)
         .populate('user', 'name email isDeleted')
-        .populate('branch', 'name timezone')
+        .populate('branch', 'name timezone ')
         .select('-records -attendancePolicySnapshot')
         .sort({ date: -1 }).skip(skip).limit(limit).lean(),
       DailyAttendanceSummary.countDocuments(summaryQuery),
@@ -307,8 +312,10 @@ effectiveTimezone: row.branch?.timezone
 
     await cache.set(cacheKey, result, 60);
     // console.log('[Cache] SET:', cacheKey);
-
-    res.json(result);
+    return res.json({
+      ...result,
+      data: await attachUserAvatars(result.data, { tenantId: req.tenantId }),
+    });
 
   } catch (err) {
     console.error('getAttendanceSummary error:', err);
@@ -340,10 +347,10 @@ exports.getAttendanceDayDetails = async (req, res) => {
 
     // Cache
     const cacheKey = cacheKeys.attDayDetails(userId, date, req.tenantId);
-    const cached = await cache.get(cacheKey);
+        const cached = await cache.get(cacheKey);
     if (cached) {
-      // console.log('[Cache] HIT day-details:', cacheKey);
-      return res.json(cached);
+      const [out] = await attachUserAvatars([cached], { tenantId: req.tenantId });
+      return res.json(out);
     }
 
     const user = await User.findOne({ _id: userId, tenantId: req.tenantId })
@@ -428,7 +435,8 @@ totalGapMinutes:
     // Save to cache
     await cache.set(cacheKey, responseData, 30);
 
-    return res.json(responseData);
+    const [out] = await attachUserAvatars([responseData], { tenantId: req.tenantId });
+    return res.json(out);
 
   } catch (err) {
     console.error('getAttendanceDayDetails error:', err);

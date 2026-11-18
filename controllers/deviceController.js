@@ -11,7 +11,7 @@ const DeviceNotificationService = require('../services/notifications/locales/dev
 
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
 
-
+const { attachUserAvatars } = require('../services/profilePicture.service');
 /* ============================================================
    REGISTER DEVICE
     ""is no longer supported.""
@@ -256,17 +256,45 @@ exports.getUserDevices = async (req, res) => {
       Device.countDocuments({ tenantId: req.tenantId, user: userId }),
     ]);
 
-    res.json({
-      user:       { id: user._id, name: user.name, email: user.email },
-      devices,
-      pagination: { total, page, pages: Math.ceil(total / limit) },
-      meta: {
-  timezone:
-    user.workTimezone ||
-    req.tenantTimezone
-}
+//     res.json({
+//       user:       { id: user._id, name: user.name, email: user.email },
+//       devices,
+//       pagination: { total, page, pages: Math.ceil(total / limit) },
+//       meta: {
+//   timezone:
+//     user.workTimezone ||
+//     req.tenantTimezone
+// }
 
-    });
+//     });
+const [avatarRow] = await attachUserAvatars(
+  [{
+    user: {
+      _id: user._id,
+      name: user.name,
+      email: user.email,
+    },
+  }],
+  { tenantId: req.tenantId }
+);
+
+res.json({
+  user: {
+    id: user._id,
+    name: user.name,
+    email: user.email,
+    avatar: avatarRow?.user?.avatar ?? null,
+  },
+  devices,
+  pagination: {
+    total,
+    page,
+    pages: Math.ceil(total / limit),
+  },
+  meta: {
+    timezone: user.workTimezone || req.tenantTimezone,
+  },
+});
 
   } catch (err) {
     console.error('getUserDevices error:', err);
@@ -388,12 +416,39 @@ exports.getPendingDevices = async (req, res) => {
       Device.aggregate(statsPipeline),
     ]);
 
-    const devices = dataResult[0]?.data                   || [];
-    const total   = dataResult[0]?.totalCount?.[0]?.count || 0;
-    const stats   = statsResult[0] || { total: 0, pending: 0, approved: 0, disabled: 0 };
+    // const devices = dataResult[0]?.data                   || [];
+    // const total   = dataResult[0]?.totalCount?.[0]?.count || 0;
+    // const stats   = statsResult[0] || { total: 0, pending: 0, approved: 0, disabled: 0 };
+
+
+    const devices = dataResult[0]?.data || [];
+const total   = dataResult[0]?.totalCount?.[0]?.count || 0;
+const stats   = statsResult[0] || {
+  total: 0,
+  pending: 0,
+  approved: 0,
+  disabled: 0
+};
+
+// Attach avatars in one query
+const devicesWithAvatars = await attachUserAvatars(
+  devices.map(d => ({
+    ...d,
+    user: { _id: d.userId },
+  })),
+  { tenantId: req.tenantId }
+);
+
+const finalDevices = devicesWithAvatars.map(d => ({
+  ...d,
+  userAvatar: d.user?.avatar ?? null,
+  user: undefined,
+}));
+
 
     res.json({
-      data:       devices,
+      // data:       devices,
+      data: finalDevices,
       pagination: { total, page, pages: Math.ceil(total / limit) },
       
       stats:      { total: stats.total,

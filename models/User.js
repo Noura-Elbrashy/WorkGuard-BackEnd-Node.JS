@@ -268,7 +268,13 @@ leaveYear: {
 biometricsRegisteredAt: Date,
 biometricsLastVerifiedAt: Date,
 
+  profilePicture: {
+    publicId:  { type: String, default: null },
+    bytes:     { type: Number, default: null },
+    updatedAt: { type: Date,   default: null },
+  },
 
+  
 language: {
   type: String,
   enum: ['en', 'ar'],

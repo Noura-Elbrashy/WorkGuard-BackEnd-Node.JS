@@ -52,6 +52,11 @@ const isPayrollLocked                                     = require('../helpers/
 const scopeGuard                                          = require('../security/scopeGuard');
 
 const {buildFrontendUrl}=require('../helpers/urlBuilder');
+
+const {
+  withAvatar, withAvatars, buildAvatar, deleteStoredAvatar,
+} = require('../services/profilePicture.service');
+
 // ─────────────────────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────────────────────
@@ -256,7 +261,7 @@ if (workforceParticipation === 'view_control') {
       .limit(limit)
       .lean();
 
-    res.json({ totalUsers, totalPages, currentPage, users });
+    res.json({ totalUsers, totalPages, currentPage, users: withAvatars(users)});
   } catch (err) {
     console.error('getAllUsers error:', err);
     res.status(500).json({ message: 'Failed to fetch users' });
@@ -297,8 +302,9 @@ exports.getUserById = async (req, res) => {
     const tenant = await Tenant.findById(req.tenantId).select('timezone').lean();
     const effectiveWorkTimezone = user.workTimezone || resolveTimezone(effectiveBranch, tenant);
 
-    res.json({ user: { ...user, effectiveWorkTimezone } });
-    
+    // res.json({ user: { ...user, effectiveWorkTimezone } });
+        res.json({ user: withAvatar({ ...user, effectiveWorkTimezone }, ['sm', 'lg']) });
+
   } catch (err) {
     console.error('getUserById error:', err);
     res.sendStatus(500);
@@ -332,12 +338,14 @@ exports.searchUsers = async (req, res) => {
     if (branch) query.branches = branch;
 
     const users = await User.find(query)
-      .select('_id name email branches departments  workTimezone currentEmploymentStatus')
+      .select('_id name email branches departments  workTimezone currentEmploymentStatus profilePicture ')
       .limit(20)
       .lean();
 
-   const data = users.map(({ departments, ...user }) => ({
+   const data = users.map(({ departments, profilePicture, ...user }) => ({
   ...user,
+   avatar: buildAvatar(profilePicture),
+
   isAssignedToDepartment: department
     ? departments.some(d => String(d) === String(department))
     : false,
@@ -1840,7 +1848,7 @@ if (effectiveParticipation === 'VIEW_CONTROL' && effectiveRole !== 'admin') {
 
     return res.json({
       message: 'User updated successfully.',
-      user,
+      user: withAvatar(user),
       ...(workforceInclusionNotice ? { workforceInclusionNotice } : {}),
     });
 
@@ -1959,7 +1967,7 @@ exports.deleteUser = async (req, res) => {
       tenantId: req.tenantId,
     })
       .session(session)
-      .select('_id name email branches')
+      .select('_id name email branches profilePicture')
       .lean();
 
     if (!existingUser) {
@@ -2020,6 +2028,7 @@ exports.deleteUser = async (req, res) => {
     );
 
     await session.commitTransaction();
+    deleteStoredAvatar(existingUser.profilePicture?.publicId); // fire-and-forget
 
     notifyDashboardChanged(req.tenantId, existingUser.branches);
 
@@ -2722,7 +2731,7 @@ exports.updateEmploymentStatus = async (req, res) => {
       return res.status(400).json({ message: 'Invalid employment status' });
     }
 
-    const user = await User.findOne({ _id: id, tenantId: req.tenantId });
+    const user = await User.findOne({ _id: id, tenantId: req.tenantId }).select('-password');
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
@@ -2919,6 +2928,7 @@ if (user.workTimezone) {
     res.json({
       _id:                user._id,
       name:               user.name,
+      avatar: buildAvatar(user.profilePicture, ['sm', 'lg']),
       email:              user.email,
       phone: user.phone,
       address: user.address,

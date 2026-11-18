@@ -64,6 +64,9 @@ const { toCalendarDay, calendarDayToInstant } = require('../helpers/calendarDay'
 
 const { notifyDashboardChanged } =
 require('../services/notifications/dashboardRealtime.service')
+
+const { attachUserAvatars } = require('../services/profilePicture.service');
+
 // ─────────────────────────────────────────────────────────────
 // Helpers
 // ─────────────────────────────────────────────────────────────
@@ -718,15 +721,23 @@ const leavesWithTZ = leaves.map(l => ({
   // timezone: branchMap.get(l.branch?.toString()) || req.tenant.timezone || 'UTC'
 }));
 
-return res.json({
-  leaves: leavesWithTZ,
-   pagination: { total, page: pageNum, pages: Math.ceil(total / limitNum) }
+const leavesWithAvatar = await attachUserAvatars(leavesWithTZ, {
+  tenantId: req.tenantId,
 });
+return res.json({
+  leaves: leavesWithAvatar,
+  pagination: {
+    total,
+    page: pageNum,
+    pages: Math.ceil(total / limitNum),
+  },
+});
+// return res.json({
+//   leaves: leavesWithTZ,
+//    pagination: { total, page: pageNum, pages: Math.ceil(total / limitNum) }
+// });
 
-    // return res.json({
-    //   leaves,
-    //   pagination: { total, page: pageNum, pages: Math.ceil(total / limitNum) }
-    // });
+   
 
   } catch (err) {
     console.error('getLeaves error:', err);
@@ -761,12 +772,26 @@ const branchDoc = await Branch.findOne({ _id: leave.branch, tenantId: req.tenant
 const timezone =
   leave.metadata?.timezoneSnapshot?.timezone ||
   resolveTimezone(branchDoc, req.tenant);
-return res.json({
-  leave: {
-    ...leave,
-    timezone
-  }
+
+const leaveWithTZ = {
+  ...leave,
+  timezone,
+};
+
+const [leaveWithAvatar] = await attachUserAvatars([leaveWithTZ], {
+  tenantId: req.tenantId,
 });
+
+return res.json({
+  leave: leaveWithAvatar,
+});
+
+// return res.json({
+//   leave: {
+//     ...leave,
+//     timezone
+//   }
+// });
     // return res.json({ leave });
 
   } catch (err) {
@@ -1087,6 +1112,23 @@ const isWeeklyOff =
       };
     });
 
+
+    const responseUser = {
+  _id: user._id,
+  name: user.name,
+  email: user.email,
+  departments: (user.departments || [])
+    .map(d => typeof d === 'object' ? d.name : d)
+    .filter(Boolean),
+};
+
+const [avatarRow] = await attachUserAvatars(
+  [{ user: responseUser }],
+  { tenantId: req.tenantId }
+);
+
+const userWithAvatar = avatarRow.user;
+
     return res.json({
       leave: {
         _id:             leave._id,
@@ -1122,14 +1164,15 @@ partialCancel:     meta.partialCancel || false,
   timezoneSnapshot:  meta.timezoneSnapshot || null,
         }
       },
-      user: {
-        _id:         user._id,
-        name:        user.name,
-        email:       user.email,
-        departments: (user.departments || []).map(d =>
-          typeof d === 'object' ? d.name : d
-        ).filter(Boolean)
-      },
+      user: userWithAvatar,
+      // user: {
+      //   _id:         user._id,
+      //   name:        user.name,
+      //   email:       user.email,
+      //   departments: (user.departments || []).map(d =>
+      //     typeof d === 'object' ? d.name : d
+      //   ).filter(Boolean)
+      // },
       branch:    { _id: branch?._id, name: branch?.name || '—' },
       breakdown,
     });

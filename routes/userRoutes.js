@@ -44,7 +44,9 @@ const superAdminOnly = require('../middleware/superAdminOnly.middleware');
 const enforceScopedAccess =require('../middleware/enforceScopedAccess')
 
 
-
+const uploadAvatar  = require('../middleware/uploadAvatar.middleware');
+const avatarLimiter = require('../middleware/avatarLimiter');
+const { uploadMyAvatar, removeMyAvatar } = require('../controllers/profilePicture.controller');
 
 /* =====================
    Auth / Activation (no protect)
@@ -53,9 +55,13 @@ const enforceScopedAccess =require('../middleware/enforceScopedAccess')
 router.get("/profile", protect, getProfile);
 
 router.patch('/me/language', protect, updateLanguage);
-/* =====================
-   Static/specific routes FIRST
-===================== */
+
+
+router.put('/me/avatar',    protect, avatarLimiter, uploadAvatar, uploadMyAvatar);
+router.delete('/me/avatar', protect, removeMyAvatar);
+
+
+
 /* =====================
    Current user
 ===================== */
