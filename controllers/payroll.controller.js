@@ -33,6 +33,10 @@ const {
   refreshDraftRunAdvances, findAdvanceMismatches, applyAdvancesForRuns,
   refreshCarryTargets, REFRESH_SELECT,
 } = require('../helpers/payroll/salaryAdvanceCore');
+
+const AdvanceNotification = require('../helpers/../services/notifications/advances/salaryAdvanceNotification.service');
+
+
 const BULK_BATCH_SIZE = 10; // parallel workers في الـ bulk generate
 
 
@@ -843,6 +847,8 @@ exports.bulkApprovePayroll = async (req, res) => {
 
         if (out.status === 'approved') {
           carryTargets.push(...out.carryTargets);
+          approvedRuns.push(out.run);
+
           return { ...base, status: 'approved' };
         }
 
@@ -866,6 +872,10 @@ exports.bulkApprovePayroll = async (req, res) => {
       }
     };
 
+
+    const approvedRuns = [];
+
+
     for (let i = 0; i < runs.length; i += BULK_APPROVE_CONCURRENCY) {
       const chunk = runs.slice(i, i + BULK_APPROVE_CONCURRENCY);
       results.push(...await Promise.all(chunk.map(processRun)));
@@ -873,6 +883,10 @@ exports.bulkApprovePayroll = async (req, res) => {
 
     logAdvanceIssues(req, allIssues, { year: y, month: m, bulk: true });
     refreshCarryTargets({ tenantId: req.tenantId, targets: carryTargets }); // fire-and-forget
+
+    //Advance Notification
+    AdvanceNotification.sendInstallmentsDeducted({ tenantId: req.tenantId, runs: approvedRuns });
+
 
     const approved = results.filter(r => r.status === 'approved').length;
     const summary = {
@@ -1068,6 +1082,10 @@ exports.approvePayroll = async (req, res) => {
 
       default: // approved
         refreshCarryTargets({ tenantId: req.tenantId, targets: out.carryTargets }); // fire-and-forget
+       
+        //Advance Notification
+AdvanceNotification.sendInstallmentsDeducted({ tenantId: req.tenantId, runs: [out.run] });
+
         return res.json({ payrollRun: out.run });
     }
 

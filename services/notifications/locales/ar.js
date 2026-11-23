@@ -3,6 +3,18 @@
 // Adding this file + registering it in ./index.js is the ENTIRE cost
 // of supporting a new language — no controller or service changes.
 
+
+
+const n2 = (v) =>
+  Number(v ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const ADVANCE_SETTLEMENT = {
+  written_off:      'تم التنازل عنه',
+  repaid_cash:      'تم سداده نقدًا',
+  final_settlement: 'سيُسوّى في التسوية النهائية',
+};
+
+
 module.exports = {
   GENERIC: (p = {}) => ({
     title: p.title || 'إشعار',
@@ -156,6 +168,63 @@ REMOTE_PERMISSION_REVOKED: (p) => {
   }),
 
 
+
+   // Salary Advances
+  SALARY_ADVANCE_APPROVED: (p) => ({
+    title: 'تمت الموافقة على سلفة راتب',
+    message: [
+      `تمت الموافقة على سلفة راتب بمبلغ ${n2(p.amount)} لك، تُخصم على ${p.installmentsCount} قسط بدءًا من ${p.firstPeriod}.`,
+      '',
+      'سيصلك إشعار عند صرف المبلغ.',
+    ].join('\n'),
+  }),
+
+  SALARY_ADVANCE_DISBURSED: (p) => ({
+    title: 'تم صرف سلفة الراتب',
+    message: `تم صرف سلفة الراتب بمبلغ ${n2(p.amount)} إليك. يبدأ الخصم من راتب ${p.firstPeriod} على ${p.installmentsCount} قسط.`,
+  }),
+
+  SALARY_ADVANCE_CANCELLED: (p) => ({
+    title: 'تم إلغاء سلفة الراتب',
+    message: p.wasDisbursed
+      ? [
+          `تم إلغاء سلفة الراتب بمبلغ ${n2(p.amount)}.`,
+          p.remainingAmount > 0
+            ? `الرصيد المتبقي (${n2(p.remainingAmount)}) ${ADVANCE_SETTLEMENT[p.settlementMethod] || 'تمت تسويته'}.`
+            : null,
+        ].filter(Boolean).join('\n')
+      : `تم إلغاء سلفة الراتب بمبلغ ${n2(p.amount)} قبل صرفها.`,
+  }),
+
+  SALARY_ADVANCE_INSTALLMENT_DEDUCTED: (p) => {
+    const deducted = Number(p.deductedAmount) || 0;
+
+    if (deducted <= 0) {
+      return {
+        title: 'تأجيل قسط سلفة الراتب',
+        message: [
+          `لم يُخصم قسط السلفة من راتب ${p.period} لأن صافي الراتب لم يكفِ.`,
+          `تمت إضافة المبلغ المستحق (${n2(p.dueAmount)}) إلى قسط الشهر القادم.`,
+        ].join('\n'),
+      };
+    }
+
+    const lines = [`تم خصم قسط سلفة بمبلغ ${n2(deducted)} من راتب ${p.period}.`];
+
+    if (p.carriedAmount > 0) {
+      lines.push(
+        `صافي الراتب لم يغطِّ القسط كاملًا (المستحق ${n2(p.dueAmount)}). تمت إضافة ${n2(p.carriedAmount)} إلى قسط الشهر القادم.`
+      );
+    }
+
+    lines.push(p.completed ? 'تم سداد السلفة بالكامل.' : `الرصيد المتبقي: ${n2(p.remainingAmount)}.`);
+
+    return {
+      title: p.completed ? 'تم سداد سلفة الراتب بالكامل' : 'تم خصم قسط من سلفة الراتب',
+      message: lines.join('\n'),
+    };
+  },
+  
   // Automated Jobs
 
 JOB_DAILY_ATTENDANCE_SUMMARY_COMPLETED: (p) => ({

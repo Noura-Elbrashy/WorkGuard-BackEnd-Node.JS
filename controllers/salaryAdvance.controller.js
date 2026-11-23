@@ -38,6 +38,12 @@ const {
   updateAdvanceSettings,
 } = require('../helpers/payroll/advanceSettings');
 
+
+
+const AdvanceNotification = require('../services/notifications/advances/salaryAdvanceNotification.service');
+ 
+
+
 const MAX_LIMIT            = 50;
 const QUERY_TIMEOUT_MS     = 5000;
 const SETTLEMENT_METHODS   = ['written_off', 'repaid_cash', 'final_settlement'];
@@ -280,6 +286,10 @@ exports.createAdvance = async (req, res) => {
       advanceId: advance._id, targetUser: user._id, amount: advance.amount, installmentsCount: count,
     }, reason.trim());
 
+
+    AdvanceNotification.sendApproved(advance.toObject());
+
+
     return res.status(201).json({ data: toAdminDTO(advance.toObject()) });
   } catch (err) {
     console.error('[SalaryAdvance] create error:', err);
@@ -347,6 +357,11 @@ exports.disburseAdvance = async (req, res) => {
     audit(req, 'disburseSalaryAdvance', {
       advanceId: updated._id, targetUser: updated.user, method, ...refresh,
     });
+
+
+    //Advance Notification
+AdvanceNotification.sendDisbursed(updated);
+
 
     return res.json({ data: toAdminDTO(updated), ...refresh });
   } catch (err) {
@@ -437,6 +452,10 @@ exports.cancelAdvance = async (req, res) => {
     }, reason.trim());
 
     const final = await SalaryAdvance.findOne({ _id: advance._id, tenantId: req.tenantId }).lean();
+
+    //Advance Notification
+    AdvanceNotification.sendCancelled(final);
+
     return res.json({ data: toAdminDTO(final), ...refresh });
   } catch (err) {
     console.error('[SalaryAdvance] cancel error:', err);

@@ -3,6 +3,16 @@
 // Each key is a notification `type`. Each value is a pure function
 // (params) => { title, message }. No I/O, no business logic here.
 
+
+const n2 = (v) =>
+  Number(v ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const ADVANCE_SETTLEMENT = {
+  written_off:      'was waived',
+  repaid_cash:      'was repaid in cash',
+  final_settlement: 'will be settled in your final settlement',
+};
+
 module.exports = {
   GENERIC: (p = {}) => ({
     title: p.title || 'Notification',
@@ -158,6 +168,64 @@ REMOTE_PERMISSION_REVOKED: (p) => {
     ].join('\n'),
   }),
 
+
+
+   // Salary Advances
+  SALARY_ADVANCE_APPROVED: (p) => ({
+    title: 'Salary Advance Approved',
+    message: [
+      `A salary advance of ${n2(p.amount)} has been approved for you, deducted in ${p.installmentsCount} installment(s) starting from ${p.firstPeriod}.`,
+      '',
+      'You will be notified once it is paid out.',
+    ].join('\n'),
+  }),
+
+  SALARY_ADVANCE_DISBURSED: (p) => ({
+    title: 'Salary Advance Paid Out',
+    message: `Your salary advance of ${n2(p.amount)} has been paid out. Deductions start from your ${p.firstPeriod} salary (${p.installmentsCount} installment(s)).`,
+  }),
+
+  SALARY_ADVANCE_CANCELLED: (p) => ({
+    title: 'Salary Advance Cancelled',
+    message: p.wasDisbursed
+      ? [
+          `Your salary advance of ${n2(p.amount)} has been cancelled.`,
+          p.remainingAmount > 0
+            ? `The remaining balance (${n2(p.remainingAmount)}) ${ADVANCE_SETTLEMENT[p.settlementMethod] || 'has been settled'}.`
+            : null,
+        ].filter(Boolean).join('\n')
+      : `Your salary advance of ${n2(p.amount)} was cancelled before it was paid out.`,
+  }),
+
+  SALARY_ADVANCE_INSTALLMENT_DEDUCTED: (p) => {
+    const deducted = Number(p.deductedAmount) || 0;
+
+    if (deducted <= 0) {
+      return {
+        title: 'Salary Advance Installment Postponed',
+        message: [
+          `No advance installment could be deducted from your ${p.period} salary because your net salary was not enough.`,
+          `The due amount (${n2(p.dueAmount)}) was added to next month's installment.`,
+        ].join('\n'),
+      };
+    }
+
+    const lines = [`An advance installment of ${n2(deducted)} was deducted from your ${p.period} salary.`];
+
+    if (p.carriedAmount > 0) {
+      lines.push(
+        `Your net salary could only cover part of the installment (due ${n2(p.dueAmount)}). ${n2(p.carriedAmount)} was added to next month's installment.`
+      );
+    }
+
+    lines.push(p.completed ? 'Your salary advance is now fully repaid.' : `Remaining balance: ${n2(p.remainingAmount)}.`);
+
+    return {
+      title: p.completed ? 'Salary Advance Fully Repaid' : 'Salary Advance Installment Deducted',
+      message: lines.join('\n'),
+    };
+  },
+  
 // Automated Jobs
 
 JOB_DAILY_ATTENDANCE_SUMMARY_COMPLETED: (p) => ({
