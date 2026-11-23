@@ -43,6 +43,21 @@ function resolveDecision(summary) {
   }
 }
 
+/*============================================================
+partialMonthFactor
+============================================================
+*/ 
+const PARTIAL_MONTH_MODES = ['prorate', 'none', 'full'];
+
+function partialMonthFactor(rule, employmentRatio) {
+  if (employmentRatio >= 1) return 1;
+
+  const mode = PARTIAL_MONTH_MODES.includes(rule?.partialMonth) ? rule.partialMonth : 'prorate';
+
+  if (mode === 'none') return 0;
+  if (mode === 'full') return 1;
+  return employmentRatio;
+}
 /* ============================================================
    🧾 calcPayrollForUser
    ✅ tenantId parameter مضاف
@@ -292,6 +307,9 @@ if (summaries.length !== summaryMap.size) {
   let lateDeductionDays = 0, totalLateMinutes = 0;
    let gapDeduction = 0;
    let notEmployedDeduction = 0;
+   let scheduledDays   = 0;   // أيام العمل المجدولة في الشهر حسب جدول الموظف
+let notEmployedDays = 0;   // منها: أيام قبل التعيين / بعد انتهاء الخدمة
+
    let historicalDeduction = 0;
    let historicalOvertimeAmount = 0;
    let historicalBonusAmount = 0;
@@ -350,6 +368,10 @@ const currentDate = normalizeDay(
     const summary     = summaryMap.get(dayTs);
 
 
+// currentDate = منتصف الليل UTC لليوم ده، فالـ weekday بنحسبه بـ UTC
+const hasScheduleList = Array.isArray(user.workingDaysNames) && user.workingDaysNames.length > 0;
+const scheduledWeekday = currentDate.toLocaleString('en-US', { weekday: 'long', timeZone: 'UTC' });
+if (!hasScheduleList || user.workingDaysNames.includes(scheduledWeekday)) scheduledDays++;
 
 
 
@@ -469,6 +491,8 @@ historicalOvertimeAmount += Number(summary.historicalImport.overtimeAmount || 0)
       // ⚠️ نجمّع القيمة الخام (dailySalary غير مقرّبة) لتفادي تراكم فروق التقريب
       // على مستوى الشهر كامل — نفس نمط absence بالظبط. التقريب بس وقت العرض.
       notEmployedDeduction += dailySalary;
+      notEmployedDays++;
+ 
       const notEmployedDisplay = Number(dailySalary.toFixed(2));
       dailyBreakdown.push({
         date: currentDate, decisionType: 'NOT_EMPLOYED',
@@ -927,6 +951,12 @@ if (entry.policySnapshot) {
       policySnapshot: null,
     });
   }
+//
+
+  const employedScheduledDays = Math.max(0, scheduledDays - notEmployedDays);
+const employmentRatio =
+  scheduledDays > 0 ? employedScheduledDays / scheduledDays : 1;
+
 
   /* =========================
      🎁 BONUS
@@ -961,193 +991,291 @@ if (entry.policySnapshot) {
   const bonusBreakdown = [];
 const bonusPoliciesUsed = [];
  
+if (bonusPolicy) {
+  // snapshot ثابت للسياسة وقت الحساب
+  const policySnapshot = () => ({
+    policyId:       bonusPolicy._id,
+    name:           bonusPolicy.name,
+    version:        bonusPolicy.version || 1,
+    scope:          bonusPolicy.scope,
+    scopeId:        bonusPolicy.scopeId || null,
+    role:           bonusPolicy.role || null,
+    branchName:     bonusBranchName,
+    effectiveFrom:  bonusPolicy.effectiveFrom || null,
+    effectiveTo:    bonusPolicy.effectiveTo || null,
+    timezone:       bonusPolicy._timezone || tenantTZ,
+    timezoneSource: bonusPolicy._timezoneSource || 'tenant',
+    rules:          bonusPolicy.rules || {},
+    capturedAt:     new Date(),
+  });
 
-  if (bonusPolicy) {
-    // Attendance Bonus
-    const ab = bonusPolicy.rules?.attendanceBonus;
-    if (ab?.enabled) {
-      const qualifies =
-        absences           <= (ab.condition.maxAbsences        ?? 0)        &&
-        lateDeductionDays  <= (ab.condition.maxLateDays        ?? Infinity) &&
-        totalLateMinutes   <= (ab.condition.maxLateMinutesTotal ?? Infinity) &&
-        approvedUnpaidDays <= (ab.condition.maxUnpaidDays      ?? Infinity);
-if (qualifies) {
+  // يضيف بونص واحد (بعد تطبيق قاعدة الشهر الجزئي) للإجمالي والـ breakdown والـ timeline
+  const addPolicyBonus = ({ type, fallbackName, rule, fullAmount, note }) => {
+    const full   = Number(fullAmount) || 0;
+    const factor = partialMonthFactor(rule, employmentRatio);
+    const amount = Number((full * factor).toFixed(2));
+    if (!(amount > 0)) return;
 
-  const bonusAmount =
-    ab.reward.type === 'fixed'
-      ? ab.reward.value
-      : baseSalary * (ab.reward.value / 100);
+    const snapshot = policySnapshot();
+    const listed = bonusPoliciesUsed.some(
+      (p) => String(p.policyId) === String(snapshot.policyId) &&
+             String(p.version)  === String(snapshot.version)
+    );
+    if (!listed) bonusPoliciesUsed.push(snapshot);
 
-  totalBonusAmount += bonusAmount;
+    const prorated = factor < 1;
+    totalBonusAmount += amount;
 
-  // ✅ immutable snapshot
-  const bonusSnapshot = {
-    policyId: bonusPolicy._id,
-
-    name: bonusPolicy.name,
-
-    version: bonusPolicy.version || 1,
-
-    scope: bonusPolicy.scope,
-
-    scopeId: bonusPolicy.scopeId || null,
-
-    role: bonusPolicy.role || null,
-    branchName: bonusBranchName,
-    effectiveFrom:
-      bonusPolicy.effectiveFrom || null,
-
-    effectiveTo:
-      bonusPolicy.effectiveTo || null,
-
-    timezone:
-      bonusPolicy._timezone || tenantTZ,
-
-    timezoneSource:
-      bonusPolicy._timezoneSource || 'tenant',
-
-    rules:
-      bonusPolicy.rules || {},
-
-    capturedAt: new Date(),
+    bonusBreakdown.push({
+      type,
+      policyName: bonusPolicy.name || fallbackName,
+      amount,
+      policySnapshot: snapshot,
+      status: 'approved',
+      date: new Date(),
+      notes: prorated
+        ? `${note} — prorated ${Math.round(factor * 100)}% (employed ${employedScheduledDays} of ${scheduledDays} scheduled working days)`
+        : note,
+      ...(prorated && {
+        proration: {
+          factor: Number(factor.toFixed(4)),
+          employedDays: employedScheduledDays,
+          scheduledDays,
+          fullAmount: Number(full.toFixed(2)),
+        },
+      }),
+    });
   };
 
-  // ✅ policy timeline
-  const exists = bonusPoliciesUsed.some(
-    p =>
-      String(p.policyId) ===
-        String(bonusSnapshot.policyId)
-      &&
-      String(p.version) ===
-        String(bonusSnapshot.version)
-  );
+  // Attendance Bonus
+  const ab = bonusPolicy.rules?.attendanceBonus;
+  if (ab?.enabled) {
+    const c = ab.condition || {};
+    const qualifies =
+      absences           <= (c.maxAbsences         ?? 0)        &&
+      lateDeductionDays  <= (c.maxLateDays         ?? Infinity) &&
+      totalLateMinutes   <= (c.maxLateMinutesTotal ?? Infinity) &&
+      approvedUnpaidDays <= (c.maxUnpaidDays       ?? Infinity);
 
-  if (!exists) {
-    bonusPoliciesUsed.push(bonusSnapshot);
+    if (qualifies) {
+      addPolicyBonus({
+        type: 'ATTENDANCE_BONUS',
+        fallbackName: 'Attendance Bonus',
+        rule: ab,
+        fullAmount: ab.reward.type === 'fixed'
+          ? ab.reward.value
+          : baseSalary * (ab.reward.value / 100),
+        note: 'Attendance bonus generated automatically',
+      });
+    }
   }
 
-  bonusBreakdown.push({
-    type: 'ATTENDANCE_BONUS',
+  // Fixed Bonus
+  const fb = bonusPolicy.rules?.fixedBonus;
+  if (fb?.enabled) {
+    const qualifies =
+      fb.condition === 'always' ||
+      (fb.condition === 'active_only' && approvedUnpaidDays === 0);
 
-    policyName:
-      bonusPolicy.name || 'Attendance Bonus',
-
-    amount:
-      Number(bonusAmount.toFixed(2)),
-
-    policySnapshot: bonusSnapshot,
-
-    status: 'approved',
-
-    date: new Date(),
-
-    notes:
-      'Attendance bonus generated automatically',
-  });
-}
+    if (qualifies) {
+      addPolicyBonus({
+        type: 'FIXED_BONUS',
+        fallbackName: 'Fixed Monthly Bonus',
+        rule: fb,
+        fullAmount: fb.amount,
+        note: 'Fixed monthly bonus',
+      });
     }
-
-
-
-    // Fixed Bonus
-    const fb = bonusPolicy.rules?.fixedBonus;
-    if (fb?.enabled) {
-      const qualifies = fb.condition === 'always' || (fb.condition === 'active_only' && approvedUnpaidDays === 0);
-      if (qualifies) {
-        totalBonusAmount += fb.amount;
-        const bonusSnapshot = {
-  policyId: bonusPolicy._id,
-
-  name: bonusPolicy.name,
-
-  version: bonusPolicy.version || 1,
-
-  scope: bonusPolicy.scope,
-
-  scopeId: bonusPolicy.scopeId || null,
-
-  role: bonusPolicy.role || null,
-  branchName: bonusBranchName,
-  effectiveFrom:
-    bonusPolicy.effectiveFrom || null,
-
-  effectiveTo:
-    bonusPolicy.effectiveTo || null,
-
-  timezone:
-    bonusPolicy._timezone || tenantTZ,
-
-  timezoneSource:
-    bonusPolicy._timezoneSource || 'tenant',
-
-  rules:
-    bonusPolicy.rules || {},
-
-  capturedAt: new Date(),
-};
-
-const exists = bonusPoliciesUsed.some(
-  p =>
-    String(p.policyId) ===
-      String(bonusSnapshot.policyId)
-    &&
-    String(p.version) ===
-      String(bonusSnapshot.version)
-);
-
-if (!exists) {
-  bonusPoliciesUsed.push(bonusSnapshot);
+  }
 }
 
 
-       bonusBreakdown.push({
-  type: 'FIXED_BONUS',
+//   if (bonusPolicy) {
+//     // Attendance Bonus
+//     const ab = bonusPolicy.rules?.attendanceBonus;
+//     if (ab?.enabled) {
+//       const qualifies =
+//         absences           <= (ab.condition.maxAbsences        ?? 0)        &&
+//         lateDeductionDays  <= (ab.condition.maxLateDays        ?? Infinity) &&
+//         totalLateMinutes   <= (ab.condition.maxLateMinutesTotal ?? Infinity) &&
+//         approvedUnpaidDays <= (ab.condition.maxUnpaidDays      ?? Infinity);
+// if (qualifies) {
 
-  policyName:
-    bonusPolicy.name || 'Fixed Monthly Bonus',
+//   const bonusAmount =
+//     ab.reward.type === 'fixed'
+//       ? ab.reward.value
+//       : baseSalary * (ab.reward.value / 100);
 
-  amount:
-    Number(fb.amount.toFixed(2)),
-policySnapshot: {
-  policyId: bonusPolicy._id,
+//   totalBonusAmount += bonusAmount;
 
-  name: bonusPolicy.name,
+//   // ✅ immutable snapshot
+//   const bonusSnapshot = {
+//     policyId: bonusPolicy._id,
 
-  version: bonusPolicy.version || 1,
+//     name: bonusPolicy.name,
 
-  scope: bonusPolicy.scope,
+//     version: bonusPolicy.version || 1,
 
-  scopeId: bonusPolicy.scopeId || null,
+//     scope: bonusPolicy.scope,
 
-  role: bonusPolicy.role || null,
+//     scopeId: bonusPolicy.scopeId || null,
 
-  effectiveFrom:
-    bonusPolicy.effectiveFrom || null,
+//     role: bonusPolicy.role || null,
+//     branchName: bonusBranchName,
+//     effectiveFrom:
+//       bonusPolicy.effectiveFrom || null,
 
-  effectiveTo:
-    bonusPolicy.effectiveTo || null,
+//     effectiveTo:
+//       bonusPolicy.effectiveTo || null,
 
-  timezone:
-    bonusPolicy._timezone || tenantTZ,
+//     timezone:
+//       bonusPolicy._timezone || tenantTZ,
 
-  timezoneSource:
-    bonusPolicy._timezoneSource || 'tenant',
+//     timezoneSource:
+//       bonusPolicy._timezoneSource || 'tenant',
 
-  rules:
-    bonusPolicy.rules || {},
+//     rules:
+//       bonusPolicy.rules || {},
 
-  capturedAt: new Date(),
-},
-  status: 'approved',
+//     capturedAt: new Date(),
+//   };
 
-  date: new Date(),
+//   // ✅ policy timeline
+//   const exists = bonusPoliciesUsed.some(
+//     p =>
+//       String(p.policyId) ===
+//         String(bonusSnapshot.policyId)
+//       &&
+//       String(p.version) ===
+//         String(bonusSnapshot.version)
+//   );
 
-  notes:
-    'Fixed monthly bonus',
-});
-      }
-    }
-  }
+//   if (!exists) {
+//     bonusPoliciesUsed.push(bonusSnapshot);
+//   }
+
+//   bonusBreakdown.push({
+//     type: 'ATTENDANCE_BONUS',
+
+//     policyName:
+//       bonusPolicy.name || 'Attendance Bonus',
+
+//     amount:
+//       Number(bonusAmount.toFixed(2)),
+
+//     policySnapshot: bonusSnapshot,
+
+//     status: 'approved',
+
+//     date: new Date(),
+
+//     notes:
+//       'Attendance bonus generated automatically',
+//   });
+// }
+//     }
+
+
+
+//     // Fixed Bonus
+//     const fb = bonusPolicy.rules?.fixedBonus;
+//     if (fb?.enabled) {
+//       const qualifies = fb.condition === 'always' || (fb.condition === 'active_only' && approvedUnpaidDays === 0);
+//       if (qualifies) {
+//         totalBonusAmount += fb.amount;
+//         const bonusSnapshot = {
+//   policyId: bonusPolicy._id,
+
+//   name: bonusPolicy.name,
+
+//   version: bonusPolicy.version || 1,
+
+//   scope: bonusPolicy.scope,
+
+//   scopeId: bonusPolicy.scopeId || null,
+
+//   role: bonusPolicy.role || null,
+//   branchName: bonusBranchName,
+//   effectiveFrom:
+//     bonusPolicy.effectiveFrom || null,
+
+//   effectiveTo:
+//     bonusPolicy.effectiveTo || null,
+
+//   timezone:
+//     bonusPolicy._timezone || tenantTZ,
+
+//   timezoneSource:
+//     bonusPolicy._timezoneSource || 'tenant',
+
+//   rules:
+//     bonusPolicy.rules || {},
+
+//   capturedAt: new Date(),
+// };
+
+// const exists = bonusPoliciesUsed.some(
+//   p =>
+//     String(p.policyId) ===
+//       String(bonusSnapshot.policyId)
+//     &&
+//     String(p.version) ===
+//       String(bonusSnapshot.version)
+// );
+
+// if (!exists) {
+//   bonusPoliciesUsed.push(bonusSnapshot);
+// }
+
+
+//        bonusBreakdown.push({
+//   type: 'FIXED_BONUS',
+
+//   policyName:
+//     bonusPolicy.name || 'Fixed Monthly Bonus',
+
+//   amount:
+//     Number(fb.amount.toFixed(2)),
+// policySnapshot: {
+//   policyId: bonusPolicy._id,
+
+//   name: bonusPolicy.name,
+
+//   version: bonusPolicy.version || 1,
+
+//   scope: bonusPolicy.scope,
+
+//   scopeId: bonusPolicy.scopeId || null,
+
+//   role: bonusPolicy.role || null,
+
+//   effectiveFrom:
+//     bonusPolicy.effectiveFrom || null,
+
+//   effectiveTo:
+//     bonusPolicy.effectiveTo || null,
+
+//   timezone:
+//     bonusPolicy._timezone || tenantTZ,
+
+//   timezoneSource:
+//     bonusPolicy._timezoneSource || 'tenant',
+
+//   rules:
+//     bonusPolicy.rules || {},
+
+//   capturedAt: new Date(),
+// },
+//   status: 'approved',
+
+//   date: new Date(),
+
+//   notes:
+//     'Fixed monthly bonus',
+// });
+//       }
+//     }
+//   }
 
   
 
@@ -1262,7 +1390,7 @@ overtime: {
  
     
     },
-    
+
     advances: {
   total:     Number(advances.total.toFixed(2)),
   breakdown: advances.breakdown,

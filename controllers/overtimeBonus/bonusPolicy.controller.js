@@ -35,6 +35,34 @@ const canManagePolicy        = require('../../security/policyGuard');
 const VALID_SCOPES = ['global', 'branch', 'department', 'role', 'user'];
 
 
+
+
+const PARTIAL_MONTH_MODES = ['prorate', 'none', 'full'];
+
+function validateBonusRules(rules) {
+  if (!rules) return null;
+  const { attendanceBonus: ab, fixedBonus: fb } = rules;
+
+  if (ab) {
+    if (ab.reward) {
+      if (!['fixed', 'percentage'].includes(ab.reward.type) || !(Number(ab.reward.value) >= 0))
+        return 'rules.attendanceBonus.reward needs type (fixed|percentage) and value >= 0';
+      if (ab.reward.type === 'percentage' && Number(ab.reward.value) > 100)
+        return 'rules.attendanceBonus.reward percentage cannot exceed 100';
+    }
+    if (ab.partialMonth !== undefined && !PARTIAL_MONTH_MODES.includes(ab.partialMonth))
+      return `rules.attendanceBonus.partialMonth must be one of: ${PARTIAL_MONTH_MODES.join(', ')}`;
+  }
+
+  if (fb) {
+    if (fb.amount !== undefined && !(Number(fb.amount) >= 0)) return 'rules.fixedBonus.amount must be >= 0';
+    if (fb.condition !== undefined && !['always', 'active_only'].includes(fb.condition))
+      return 'rules.fixedBonus.condition must be always or active_only';
+    if (fb.partialMonth !== undefined && !PARTIAL_MONTH_MODES.includes(fb.partialMonth))
+      return `rules.fixedBonus.partialMonth must be one of: ${PARTIAL_MONTH_MODES.join(', ')}`;
+  }
+  return null;
+}
 /* =========================================================
    CREATE BONUS POLICY
 ========================================================= */
@@ -54,6 +82,12 @@ if (scope === 'role' && !role)
     if (scope !== 'global' && !scopeId)
       return res.status(400).json({ message: 'scopeId is required' });
 
+if (['branch', 'department', 'user'].includes(scope) && !mongoose.Types.ObjectId.isValid(scopeId))
+  return res.status(400).json({ message: 'Invalid scopeId' });
+
+    const rulesErr = validateBonusRules(rules);
+if (rulesErr) return res.status(400).json({ message: rulesErr });
+
     // Security checks
     if (scope === 'branch' && !await scopeGuard.canAccessBranch(req.user, scopeId))
       return res.status(403).json({ message: 'Branch outside your scope' });
@@ -62,12 +96,17 @@ if (scope === 'role' && !role)
       return res.status(403).json({ message: 'User outside your scope' });
 
     if (scope === 'department') {
-      // ✅ tenantId في الـ Department query
-      const dept = await Department.findOne({ _id: scopeId, tenantId: req.tenantId }).select('branches').lean();
-      if (!dept) return res.status(400).json({ message: 'Department not found' });
-      const allowed = dept.branches.some(b => req.user.adminScope.branches.map(String).includes(String(b)));
-      if (!allowed) return res.status(403).json({ message: 'Department outside your scope' });
-    }
+  const dept = await Department.findOne({ _id: scopeId, tenantId: req.tenantId })
+    .select('branches').lean();
+  if (!dept) return res.status(400).json({ message: 'Department not found' });
+
+  const allowedSet = scopeGuard.getAllowedBranchesSet(req.user);
+  const allowed =
+    scopeGuard.isGlobalAdmin(req.user) ||
+    (dept.branches || []).some(b => allowedSet.has(String(b)));
+
+  if (!allowed) return res.status(403).json({ message: 'Department outside your scope' });
+}
 
 
 
@@ -76,14 +115,17 @@ if (scope === 'role' && !role)
     let timezoneSource = 'tenant';
 
     if (scope === 'branch' && scopeId) {
-      const branchDoc = await Branch.findById(scopeId).select('timezone').lean();
+      const branchDoc = await Branch.findOne({ _id: scopeId, tenantId: req.tenantId })
+  .select('timezone').lean();
+
       if (!branchDoc) return res.status(404).json({ message: 'Branch not found' });
       tz = resolveTimezone(branchDoc, req.tenant);
       timezoneSource = 'branch';
     }
 
     if (scope === 'user' && scopeId) {
-      const userDoc = await User.findById(scopeId).select('workTimezone').lean();
+      const userDoc = await User.findOne({ _id: scopeId, tenantId: req.tenantId })
+  .select('workTimezone').lean();
       if (!userDoc) return res.status(404).json({ message: 'User not found' });
       tz = userDoc.workTimezone || req.tenantTimezone;
       timezoneSource = 'user';
@@ -338,7 +380,17 @@ exports.updatePolicy = async (req, res) => {
     delete req.body.scope;
     delete req.body.scopeId;
 
-    const incoming = JSON.stringify(req.body);
+      const rulesErr = validateBonusRules(req.body.rules);
+    if (rulesErr) return res.status(400).json({ message: rulesErr });
+
+    const UPDATABLE = ['name', 'rules'];
+const updates = {};
+for (const f of UPDATABLE) {
+  if (req.body[f] !== undefined) updates[f] = req.body[f];
+}
+
+const incoming = JSON.stringify(updates);
+
     const current  = JSON.stringify({ name: policy.name, rules: policy.rules });
 
     if (incoming === current)
@@ -360,7 +412,7 @@ exports.updatePolicy = async (req, res) => {
       tz = userDoc?.workTimezone || req.tenantTimezone;
       timezoneSource = 'user';
     }
-    Object.assign(policy, req.body);
+    Object.assign(policy, updates);
         policy.timezoneSnapshot = { timezone: tz, source: timezoneSource, capturedAt: new Date() };
 
     policy.version = (policy.version || 1) + 1;

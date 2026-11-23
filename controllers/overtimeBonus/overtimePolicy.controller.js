@@ -335,6 +335,9 @@ let timezoneSource =
     if (scope !== 'global' && !scopeId)
       return res.status(400).json({ message: 'scopeId is required' });
 
+    if (['branch', 'department', 'user'].includes(scope) && !mongoose.Types.ObjectId.isValid(scopeId))
+  return res.status(400).json({ message: 'Invalid scopeId' });
+
     // Security checks
     if (scope === 'branch' && !await scopeGuard.canAccessBranch(req.user, scopeId))
       return res.status(403).json({ message: 'Branch outside your scope' });
@@ -343,12 +346,24 @@ let timezoneSource =
       return res.status(403).json({ message: 'User outside your scope' });
 
     if (scope === 'department') {
-      // ✅ tenantId في الـ Department query
-      const dept = await Department.findOne({ _id: scopeId, tenantId: req.tenantId }).select('branch').lean();
-      if (!dept) return res.status(400).json({ message: 'Department not found' });
-      if (!await scopeGuard.canAccessBranch(req.user, dept.branch))
-        return res.status(403).json({ message: 'Department outside your scope' });
-    }
+  const dept = await Department.findOne({ _id: scopeId, tenantId: req.tenantId })
+    .select('branches').lean();
+  if (!dept) return res.status(400).json({ message: 'Department not found' });
+
+  const allowedSet = scopeGuard.getAllowedBranchesSet(req.user);
+  const allowed =
+    scopeGuard.isGlobalAdmin(req.user) ||
+    (dept.branches || []).some(b => allowedSet.has(String(b)));
+
+  if (!allowed) return res.status(403).json({ message: 'Department outside your scope' });
+}
+    // if (scope === 'department') {
+    //   // ✅ tenantId في الـ Department query
+    //   const dept = await Department.findOne({ _id: scopeId, tenantId: req.tenantId }).select('branches').lean();
+    //   if (!dept) return res.status(400).json({ message: 'Department not found' });
+    //   if (!await scopeGuard.canAccessBranch(req.user, dept.branches))
+    //     return res.status(403).json({ message: 'Department outside your scope' });
+    // }
 
 
 //
@@ -357,10 +372,8 @@ if (
   scopeId
 ) {
 
-  const branchDoc =
-    await Branch.findById(scopeId)
-      .select('timezone')
-      .lean();
+  const branchDoc = await Branch.findOne({ _id: scopeId, tenantId: req.tenantId })
+  .select('timezone').lean();
 
   if (!branchDoc) {
     return res.status(404).json({
@@ -382,10 +395,8 @@ if (
   scopeId
 ) {
 
-  const userDoc =
-    await User.findById(scopeId)
-      .select('workTimezone')
-      .lean();
+  const userDoc = await User.findOne({ _id: scopeId, tenantId: req.tenantId })
+  .select('workTimezone').lean();
 
   if (!userDoc) {
     return res.status(404).json({
@@ -500,7 +511,14 @@ exports.updatePolicy = async (req, res) => {
 
     if (rulesErr) return res.status(400).json({ message: rulesErr });
 
-    const incoming = JSON.stringify(req.body);
+    const UPDATABLE = ['name', 'nightShift', 'rules', 'monthlyCap'];
+const updates = {};
+for (const f of UPDATABLE) {
+  if (req.body[f] !== undefined) updates[f] = req.body[f];
+}
+
+const incoming = JSON.stringify(updates);
+
     const current  = JSON.stringify({ name: policy.name, nightShift: policy.nightShift, rules: policy.rules, monthlyCap: policy.monthlyCap });
 
     if (incoming === current)
@@ -550,7 +568,7 @@ if (
     'user';
 }
 
-    Object.assign(policy, req.body);
+    Object.assign(policy, updates);
 
 //
 

@@ -328,8 +328,13 @@ OvertimePolicySchema.pre('save', function (next) {
 });
 
 
-OvertimePolicySchema.pre('save', function(next) {
-  if (!this.isNew) {
+OvertimePolicySchema.pre('save', function (next) {
+  if (!this.isNew && (
+    this.isModified('rules') ||
+    this.isModified('nightShift') ||
+    this.isModified('monthlyCap') ||
+    this.isModified('name')
+  )) {
     this.version += 1;
   }
   next();

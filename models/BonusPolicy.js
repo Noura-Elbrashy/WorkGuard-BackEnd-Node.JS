@@ -93,6 +93,12 @@ const AttendanceBonusRuleSchema = new Schema(
       default: false,
     },
 
+    partialMonth: {
+  type: String,
+  enum: ['prorate', 'none', 'full'],
+  default: 'prorate',
+},
+
     condition: {
       type: AttendanceBonusConditionSchema,
       default: () => ({
@@ -123,6 +129,12 @@ const FixedBonusRuleSchema = new Schema(
       type: Boolean,
       default: false,
     },
+
+    partialMonth: {
+  type: String,
+  enum: ['prorate', 'none', 'full'],
+  default: 'prorate',
+},
 
     amount: {
       type: Number,
