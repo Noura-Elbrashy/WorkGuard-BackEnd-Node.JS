@@ -423,6 +423,8 @@ if (!tenantResults.has(tenantKey)) {
     generated: 0,
     skipped: 0,
     errors: 0,
+    advancesInDrafts: 0,   // عدد الـ drafts اللي فيها قسط سلف
+  advancesTotal: 0,  
   });
 }
 
@@ -716,7 +718,16 @@ if (!employedDuringPayrollMonth) {
             await session.commitTransaction();
 
             results.generated++;
-            tenantResults.get(tenantKey).generated++;
+
+const tr = tenantResults.get(tenantKey);
+tr.generated++;
+
+// أي run فيه بند سلف (حتى لو اتخصم صفر لأن الراتب ما كفاش) محتاج مراجعة
+if (payroll.advances?.breakdown?.length) {
+  tr.advancesInDrafts++;
+  tr.advancesTotal += Number(payroll.advances.total) || 0;
+}
+            // tenantResults.get(tenantKey).generated++;
 
           } catch (err) {
             /**
@@ -796,16 +807,27 @@ await Promise.allSettled(
           errors: 0,
         };
 
-     await JobNotificationService.sendAutoPayrollCompleted({
+        await JobNotificationService.sendAutoPayrollCompleted({
   tenantId,
   processingPeriod,
-  processedUsers:
-    tenantResult.generated +
-    tenantResult.skipped,
+  processedUsers: tenantResult.generated + tenantResult.skipped,
   generated: tenantResult.generated,
   skipped: tenantResult.skipped,
+  advancesInDrafts: tenantResult.advancesInDrafts ?? 0,
+  advancesTotal: Number((tenantResult.advancesTotal ?? 0).toFixed(2)),
   timezone,
 });
+
+//      await JobNotificationService.sendAutoPayrollCompleted({
+//   tenantId,
+//   processingPeriod,
+//   processedUsers:
+//     tenantResult.generated +
+//     tenantResult.skipped,
+//   generated: tenantResult.generated,
+//   skipped: tenantResult.skipped,
+//   timezone,
+// });
     }
   )
 );

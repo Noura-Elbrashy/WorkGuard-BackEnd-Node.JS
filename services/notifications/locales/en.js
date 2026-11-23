@@ -225,6 +225,24 @@ REMOTE_PERMISSION_REVOKED: (p) => {
       message: lines.join('\n'),
     };
   },
+
+
+    SALARY_ADVANCE_ADMIN_NEW_REQUEST: (p) => ({
+    title: 'New Salary Advance Request',
+    message: `${p.employeeName} requested a salary advance of ${n2(p.amount)}. Review the request to set the installments and approve it.`,
+  }),
+
+  SALARY_ADVANCE_REQUEST_SUBMITTED: (p) => ({
+    title: 'Salary Advance Request Submitted',
+    message: `Your request for a salary advance of ${n2(p.amount)} has been submitted and is pending review.`,
+  }),
+
+  SALARY_ADVANCE_REJECTED: (p) => ({
+    title: 'Salary Advance Request Declined',
+    message: p.reason
+      ? `Your salary advance request of ${n2(p.amount)} was declined.\nReason: ${p.reason}`
+      : `Your salary advance request of ${n2(p.amount)} was declined.`,
+  }),
   
 // Automated Jobs
 
@@ -249,7 +267,11 @@ JOB_AUTO_PAYROLL_COMPLETED: (p) => ({
     `Generated: ${p.generated ?? 0}`,
     `Skipped: ${p.skipped ?? 0}`,
     `Timezone: ${p.timezone || 'UTC'}`,
-  ].join('\n'),
+    p.advancesInDrafts > 0 ? '' : null,
+    p.advancesInDrafts > 0
+      ? `${p.advancesInDrafts} payroll(s) include salary advance installments (total ${n2(p.advancesTotal)}). Review them before approving.`
+      : null,
+  ].filter((line) => line !== null).join('\n'),
 }),
 
 JOB_YEARLY_LEAVE_RESET_COMPLETED: (p) => ({

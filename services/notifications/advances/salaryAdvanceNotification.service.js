@@ -1,23 +1,26 @@
 // services/notifications/advances/salaryAdvanceNotification.service.js
 //
-// إشعارات السلف للموظف. نفس نمط deviceNotification.service:
+// إشعارات السلف. نفس نمط deviceNotification.service:
 //   - الكولر ما بيبنيش نصوص؛ بيبعت type + params، واللغة بتتحدد per-user من NotificationService.
 //   - ما بترميش error أبدًا: فشل إشعار ما يكسرش إنشاء/صرف/إلغاء سلفة ولا اعتماد راتب.
 
 const SalaryAdvance        = require('../../../models/SalaryAdvance');
+const User                 = require('../../../models/User');
+const scopeGuard           = require('../../../security/scopeGuard');
 const NotificationService  = require('../notification.service');
 const NOTIFICATION_TYPES   = require('../notification.types');
 const { sumCents }         = require('../../../helpers/payroll/salaryAdvanceCore');
 
-// route صفحة "راتبي" عند الموظف — حطيها لما تتأكد منها (null = الإشعار من غير لينك)
-const EMPLOYEE_PAYROLL_LINK = null;
+// routes الصفحات — حطها لما تتأكد منها (null = الإشعار من غير لينك)
+const ADMIN_ADVANCES_LINK = '/salary-advances?status=requested';
+const EMPLOYEE_PAYROLL_LINK = '/profile/me#advances';
 
 const ENTITY_TYPE = 'SalaryAdvance';
 
 const periodLabel = (year, month) => `${String(month).padStart(2, '0')}/${year}`;
 const idOf = (ref) => ref?._id ?? ref;
 
-function toItem(type, { tenantId, userId, advanceId, params }) {
+function toItem(type, { tenantId, userId, advanceId, params, link = EMPLOYEE_PAYROLL_LINK }) {
   return {
     tenantId,
     userId,
@@ -25,7 +28,7 @@ function toItem(type, { tenantId, userId, advanceId, params }) {
     params,
     entityType: ENTITY_TYPE,
     entityId: advanceId ?? null,
-    link: EMPLOYEE_PAYROLL_LINK,
+    link,
   };
 }
 
@@ -45,6 +48,97 @@ async function sendItems(items) {
   } catch (err) {
     console.warn('[SalaryAdvanceNotification] batch failed:', err.message);
     return { succeeded: 0, failed: items.length };
+  }
+}
+
+/* ─────────────── مستلمو إشعارات الأدمن ───────────────
+   نفس قواعد النطاق المستخدمة في الكنترولر (scopeGuard):
+     - GLOBAL admin → بيستلم كل طلبات الشركة
+     - أدمن فرع    → بيستلم بس طلبات موظفي نطاقه
+   الموظف نفسه بيتستبعد (لو أدمن قدّم طلب لنفسه ما يتبلغش بطلبه).
+   query واحدة للأدمنز النشطين في التانيت، والفلترة في الذاكرة. */
+async function resolveAdminRecipients(tenantId, employee) {
+  const admins = await User.find({
+    tenantId,
+    role: 'admin',
+    currentEmploymentStatus: 'active',
+  })
+    .select('_id role branches adminScope')
+    .lean();
+
+  return admins
+    .filter((admin) => String(admin._id) !== String(employee._id))
+    .filter((admin) => scopeGuard.isGlobalAdmin(admin) || scopeGuard.userWithinScope(admin, employee))
+    .map((admin) => admin._id);
+}
+
+/* ── طلب جديد من موظف → للأدمنز المسؤولين عنه ── */
+async function sendRequestedToAdmins(advance) {
+  try {
+    const employee = await User.findOne({ _id: idOf(advance.user), tenantId: advance.tenantId })
+      .select('_id name branches')
+      .lean();
+    if (!employee) return { succeeded: 0, failed: 0 };
+
+    const adminIds = await resolveAdminRecipients(advance.tenantId, employee);
+    if (!adminIds.length) return { succeeded: 0, failed: 0 };
+
+    const params = {
+      employeeName: employee.name || '—',
+      amount: advance.amount,
+    };
+
+    return await sendItems(
+      adminIds.map((adminId) =>
+        toItem(NOTIFICATION_TYPES.SALARY_ADVANCE_ADMIN_NEW_REQUEST, {
+          tenantId: advance.tenantId,
+          userId: adminId,
+          advanceId: advance._id,
+          params,
+          link: ADMIN_ADVANCES_LINK,
+        })
+      )
+    );
+  } catch (err) {
+    console.warn('[SalaryAdvanceNotification] sendRequestedToAdmins failed:', err.message);
+    return { succeeded: 0, failed: 0 };
+  }
+}
+
+/* ── تأكيد استلام الطلب للموظف ── */
+function sendRequestSubmitted(advance) {
+  try {
+    return sendItems([
+      toItem(NOTIFICATION_TYPES.SALARY_ADVANCE_REQUEST_SUBMITTED, {
+        tenantId: advance.tenantId,
+        userId: idOf(advance.user),
+        advanceId: advance._id,
+        params: { amount: advance.amount },
+      }),
+    ]);
+  } catch (err) {
+    console.warn('[SalaryAdvanceNotification] sendRequestSubmitted failed:', err.message);
+    return { succeeded: 0, failed: 0 };
+  }
+}
+
+/* ── رفض الطلب (سبب الرفض بيتبعت للموظف عن قصد) ── */
+function sendRejected(advance) {
+  try {
+    return sendItems([
+      toItem(NOTIFICATION_TYPES.SALARY_ADVANCE_REJECTED, {
+        tenantId: advance.tenantId,
+        userId: idOf(advance.user),
+        advanceId: advance._id,
+        params: {
+          amount: advance.amount,
+          reason: advance.rejection?.reason ?? null,
+        },
+      }),
+    ]);
+  } catch (err) {
+    console.warn('[SalaryAdvanceNotification] sendRejected failed:', err.message);
+    return { succeeded: 0, failed: 0 };
   }
 }
 
@@ -158,6 +252,9 @@ async function sendInstallmentsDeducted({ tenantId, runs }) {
 }
 
 module.exports = {
+  sendRequestedToAdmins,
+  sendRequestSubmitted,
+  sendRejected,
   sendApproved,
   sendDisbursed,
   sendCancelled,

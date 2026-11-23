@@ -8,8 +8,9 @@ const Tenant = require('../../models/Tenant');
 
 const ADVANCE_SETTINGS_DEFAULTS = Object.freeze({
   enabled: true,
-  maxInstallmentPercent: 30, // أقصى مجموع أقساط في الشهر الواحد كنسبة من الراتب
-  maxInstallments: 24,       // أقصى عدد أقساط للسلفة الواحدة
+  allowEmployeeRequests: true, // الموظف يقدر يقدّم طلب سلفة من حسابه (الأدمن لسه يقدر ينشئ مباشرة)
+  maxInstallmentPercent: 30,   // أقصى مجموع أقساط في الشهر الواحد كنسبة من الراتب
+  maxInstallments: 24,         // أقصى عدد أقساط للسلفة الواحدة
 });
 
 const ADVANCE_SETTINGS_LIMITS = Object.freeze({
@@ -17,8 +18,12 @@ const ADVANCE_SETTINGS_LIMITS = Object.freeze({
   maxInstallments:       { min: 1, max: 60 },
 });
 
+const BOOLEAN_KEYS = ['enabled', 'allowEmployeeRequests'];
+const NUMERIC_KEYS = ['maxInstallmentPercent', 'maxInstallments'];
+
 const resolveAdvanceSettings = (stored) => ({
   enabled:               stored?.enabled               ?? ADVANCE_SETTINGS_DEFAULTS.enabled,
+  allowEmployeeRequests: stored?.allowEmployeeRequests ?? ADVANCE_SETTINGS_DEFAULTS.allowEmployeeRequests,
   maxInstallmentPercent: stored?.maxInstallmentPercent ?? ADVANCE_SETTINGS_DEFAULTS.maxInstallmentPercent,
   maxInstallments:       stored?.maxInstallments       ?? ADVANCE_SETTINGS_DEFAULTS.maxInstallments,
 });
@@ -32,12 +37,13 @@ async function getAdvanceSettings(tenantId) {
 function validateAdvanceSettingsPatch(body = {}) {
   const value = {};
 
-  if (body.enabled !== undefined) {
-    if (typeof body.enabled !== 'boolean') return { error: 'enabled must be a boolean' };
-    value.enabled = body.enabled;
+  for (const key of BOOLEAN_KEYS) {
+    if (body[key] === undefined) continue;
+    if (typeof body[key] !== 'boolean') return { error: `${key} must be a boolean` };
+    value[key] = body[key];
   }
 
-  for (const key of ['maxInstallmentPercent', 'maxInstallments']) {
+  for (const key of NUMERIC_KEYS) {
     if (body[key] === undefined) continue;
     const v = Number(body[key]);
     const { min, max } = ADVANCE_SETTINGS_LIMITS[key];

@@ -1,9 +1,10 @@
 // controllers/dashboardController.js
-const User       = require('../models/User');
-const Attendance = require('../models/Attendance');
-const Leave      = require('../models/leave.model');
+const User          = require('../models/User');
+const Attendance    = require('../models/Attendance');
+const Leave         = require('../models/leave.model');
+const SalaryAdvance = require('../models/SalaryAdvance');
 const { workforceFilter } = require('../helpers/workforce');
-const cache      = require('../services/cacheService');
+const cache         = require('../services/cacheService');
 
 const Device     = require('../models/Device');
 const scopeGuard = require('../security/scopeGuard');
@@ -22,7 +23,9 @@ exports.getDashboardStats = async (req, res) => {
 
     // branch admin بدون فروع → أصفار
     if (!isGlobal && !branchIds.length) {
-      return res.json({ activeEmployees: 0, checkedInNow: 0, pendingLeaves: 0, pendingDevices: 0 });
+      return res.json({
+        activeEmployees: 0, checkedInNow: 0, pendingLeaves: 0, pendingDevices: 0, pendingAdvances: 0,
+      });
     }
 
     // كاش قصير لكل أدمن
@@ -34,7 +37,7 @@ exports.getDashboardStats = async (req, res) => {
     const userFilter = {
       tenantId,
       currentEmploymentStatus: 'active',
-       ...workforceFilter(),
+      ...workforceFilter(),
       ...(isGlobal ? {} : { branches: { $in: branchIds } }),
     };
 
@@ -52,23 +55,33 @@ exports.getDashboardStats = async (req, res) => {
       ...(isGlobal ? {} : { branch: { $in: branchIds } }),
     };
 
-    // ── Pending devices: نفس منطق getPendingDevices ──
-const scopedUserIds = await scopeGuard.getScopedUserIds(admin); // null = Global
+    // ── نطاق الموظفين (null = Global) — بيتحسب مرة واحدة للأجهزة والسلف ──
+    const scopedUserIds = await scopeGuard.getScopedUserIds(admin);
+    const userScope = scopedUserIds ? { $in: scopedUserIds } : null;
 
-const deviceFilter = {
-  tenantId,
-  approved: false,
-  ...(scopedUserIds ? { user: { $in: scopedUserIds } } : {}),
-};
+    const deviceFilter = {
+      tenantId,
+      approved: false,
+      ...(userScope ? { user: userScope } : {}),
+    };
 
-const [activeEmployees, checkedInNow, pendingLeaves, pendingDevices] = await Promise.all([
-  User.countDocuments(userFilter),
-  Attendance.distinct('user', attendanceFilter).then(a => a.length),
-  Leave.countDocuments(leaveFilter),
-  Device.countDocuments(deviceFilter),
-]);
+    // طلبات السلف المعلقة (partial index: one_pending_request_per_user)
+    const advanceFilter = {
+      tenantId,
+      status: SalaryAdvance.PENDING_STATUS,
+      ...(userScope ? { user: userScope } : {}),
+    };
 
-const result = { activeEmployees, checkedInNow, pendingLeaves, pendingDevices };
+    const [activeEmployees, checkedInNow, pendingLeaves, pendingDevices, pendingAdvances] =
+      await Promise.all([
+        User.countDocuments(userFilter),
+        Attendance.distinct('user', attendanceFilter).then(a => a.length),
+        Leave.countDocuments(leaveFilter),
+        Device.countDocuments(deviceFilter),
+        SalaryAdvance.countDocuments(advanceFilter),
+      ]);
+
+    const result = { activeEmployees, checkedInNow, pendingLeaves, pendingDevices, pendingAdvances };
 
     await cache.set(cacheKey, result, 30);
 

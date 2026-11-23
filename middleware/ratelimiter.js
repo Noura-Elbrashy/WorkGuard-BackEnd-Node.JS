@@ -34,3 +34,14 @@ exports.biometricLimiter = rateLimit({
         message: 'Too many biometric attempts. Please try again in one minute.'
     }
 });
+
+
+
+exports.myAdvanceWriteLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `${req.tenantId || 'x'}:${req.user?._id || 'anon'}`,
+  message: { message: 'Too many advance requests, please try again later' },
+});

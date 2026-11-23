@@ -3,10 +3,16 @@
 // سلفة راتب (Salary Advance) — بدون فوائد، بدون قروض.
 //
 // دورة الحياة:
-//   approved   → اتعمل/اتعتمد، لكن لسه ما اتصرفش (مفيش خصم)
-//   disbursed  → اتصرف فعلًا → الأقساط 'scheduled' بتتخصم في الـ payroll
+//   requested  → الموظف قدّم طلب (مفيش أقساط، مفيش خصم)
+//   rejected   → الأدمن رفض الطلب (نهائي)
+//   approved   → اتعتمدت (الأدمن حدد الأقساط)، لكن لسه ما اتصرفتش (مفيش خصم)
+//   disbursed  → اتصرفت فعلًا → الأقساط 'scheduled' بتتخصم في الـ payroll
 //   completed  → كل الأقساط اتخصمت (بيتحدّث وقت approve الـ payroll)
-//   cancelled  → ملغية (قبل الصرف أو بعده مع تسوية موثقة) — مفيش حذف أبدًا
+//   cancelled  → ملغية (سحب الموظف لطلبه، أو إلغاء قبل/بعد الصرف مع تسوية موثقة) — مفيش حذف أبدًا
+//
+// المسارات:
+//   أدمن ينشئ مباشرة:  approved → disbursed → completed | cancelled
+//   موظف يطلب:         requested → approved → ... | rejected | cancelled (سحب)
 //
 // القسط (installment):
 //   amount         = المستحق في الشهر ده (شامل أي مرحَّل من شهر سابق)
@@ -20,7 +26,10 @@ const mongoose = require('mongoose');
 const { Schema } = mongoose;
 const tenantPlugin = require('../plugins/tenant.plugin');
 
-const STATUSES = ['approved', 'disbursed', 'completed', 'cancelled'];
+const STATUSES = ['requested', 'approved', 'disbursed', 'completed', 'cancelled', 'rejected'];
+
+// حالات "الطلب لسه مفتوح" — مفيش أقساط ولا اعتماد
+const PENDING_STATUS = 'requested';
 
 const InstallmentSchema = new Schema(
   {
@@ -45,11 +54,13 @@ const SalaryAdvanceSchema = new Schema(
     tenantId: { type: Schema.Types.ObjectId, ref: 'Tenant', required: true, index: true },
     user:     { type: Schema.Types.ObjectId, ref: 'User',   required: true },
 
-    amount:            { type: Number, required: true, min: 0.01 },
-    installmentsCount: { type: Number, required: true, min: 1, max: 60 },
+    amount: { type: Number, required: true, min: 0.01 },
+
+    // بتتحدد وقت الاعتماد (لو الطلب جه من موظف) أو وقت الإنشاء (لو أدمن)
+    installmentsCount: { type: Number, min: 1, max: 60, default: null },
     startPeriod: {
-      year:  { type: Number, required: true, min: 2000, max: 2100 },
-      month: { type: Number, required: true, min: 1, max: 12 },
+      year:  { type: Number, min: 2000, max: 2100, default: null },
+      month: { type: Number, min: 1, max: 12, default: null },
     },
     installments: { type: [InstallmentSchema], default: [] },
 
@@ -59,9 +70,21 @@ const SalaryAdvanceSchema = new Schema(
     // optimistic-concurrency counter: بيتزود مع كل تعديل على الأقساط وقت approve الـ payroll
     rev: { type: Number, default: 0 },
 
-    // الاعتماد (الأدمن اللي أنشأها = اللي اعتمدها)
-    approvedBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
-    approvedAt: { type: Date, required: true },
+    // طلب الموظف (requestedBy = null → الأدمن أنشأها مباشرة)
+    requestedBy:           { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    requestedAt:           { type: Date, default: null },
+    preferredInstallments: { type: Number, min: 1, max: 60, default: null }, // اقتراح بس، الأدمن هو اللي يقرر
+
+    // الاعتماد (بيتملى وقت الاعتماد؛ null طول ما الحالة requested/rejected)
+    approvedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
+    approvedAt: { type: Date, default: null },
+
+    // الرفض (توثيق — مفيش حذف)
+    rejection: {
+      by:     { type: Schema.Types.ObjectId, ref: 'User', default: null },
+      at:     { type: Date, default: null },
+      reason: { type: String, trim: true, maxlength: 500, default: null },
+    },
 
     // الصرف (منفصل عن الاعتماد)
     disbursedBy:        { type: Schema.Types.ObjectId, ref: 'User', default: null },
@@ -69,7 +92,7 @@ const SalaryAdvanceSchema = new Schema(
     disbursementMethod: { type: String, enum: ['cash', 'bank_transfer', 'other', null], default: null },
     disbursementNote:   { type: String, trim: true, maxlength: 500, default: null },
 
-    // الإلغاء / التسوية (توثيق مالي — مفيش حذف)
+    // الإلغاء / التسوية / سحب الطلب (توثيق مالي — مفيش حذف)
     cancellation: {
       by:               { type: Schema.Types.ObjectId, ref: 'User', default: null },
       at:               { type: Date, default: null },
@@ -90,13 +113,37 @@ const SalaryAdvanceSchema = new Schema(
 SalaryAdvanceSchema.index({ tenantId: 1, user: 1, status: 1 });
 SalaryAdvanceSchema.index({ tenantId: 1, status: 1, createdAt: -1 });
 
-/* ── Validation: مجموع الأقساط = المبلغ بالظبط (بالقروش) ── */
+// ✅ ضمان على مستوى الداتابيز: طلب مفتوح واحد بس لكل موظف.
+// بيقفل الـ race بين "exists ثم create" (طلبين متزامنين) من غير query زيادة،
+// وكمان بيخدم لوحة "الطلبات المعلقة" لأنه partial (صغير جدًا).
+SalaryAdvanceSchema.index(
+  { tenantId: 1, user: 1 },
+  { unique: true, partialFilterExpression: { status: PENDING_STATUS }, name: 'one_pending_request_per_user' }
+);
+
+/* ── Validation ── */
 SalaryAdvanceSchema.pre('validate', function (next) {
   if (!this.isNew) return next();
+
+  // الطلب: مفيش أقساط ولا اعتماد لسه، لكن لازم يكون من موظف
+  if (this.status === PENDING_STATUS) {
+    if (!this.requestedBy || !this.requestedAt)
+      return next(new Error('SalaryAdvance: a request requires requestedBy and requestedAt'));
+    if (this.installments?.length)
+      return next(new Error('SalaryAdvance: a pending request cannot have installments'));
+    return next();
+  }
+
+  // أي إنشاء مباشر تاني (أدمن): لازم الاعتماد والأقساط كاملين
+  if (!this.approvedBy || !this.approvedAt)
+    return next(new Error('SalaryAdvance: approvedBy and approvedAt are required'));
+  if (!this.startPeriod?.year || !this.startPeriod?.month)
+    return next(new Error('SalaryAdvance: startPeriod is required'));
 
   if (!this.installments?.length || this.installments.length !== this.installmentsCount)
     return next(new Error('SalaryAdvance: installments must match installmentsCount'));
 
+  // مجموع الأقساط = المبلغ بالظبط (بالقروش)
   const total = this.installments.reduce((s, i) => s + Math.round(i.amount * 100), 0);
   if (total !== Math.round(this.amount * 100))
     return next(new Error('SalaryAdvance: installments total must equal amount'));
@@ -104,7 +151,10 @@ SalaryAdvanceSchema.pre('validate', function (next) {
   next();
 });
 
-/* ── Immutability: الحقول المالية الأساسية ما تتغيرش بعد الإنشاء ── */
+/* ── Immutability: الحقول المالية الأساسية ما تتغيرش بعد الإنشاء ──
+   ملحوظة: installmentsCount / startPeriod / installments بتتكتب مرة واحدة وقت الاعتماد
+   عن طريق findOneAndUpdate ذري بشرط status:'requested' (مش عن طريق save)،
+   فالقيد ده ما بيتعارضش معاها. */
 const IMMUTABLE = ['tenantId', 'user', 'amount', 'installmentsCount', 'startPeriod.year', 'startPeriod.month'];
 SalaryAdvanceSchema.pre('save', function (next) {
   if (this.isNew) return next();
@@ -118,3 +168,4 @@ SalaryAdvanceSchema.plugin(tenantPlugin);
 
 module.exports = mongoose.model('SalaryAdvance', SalaryAdvanceSchema);
 module.exports.STATUSES = STATUSES;
+module.exports.PENDING_STATUS = PENDING_STATUS;

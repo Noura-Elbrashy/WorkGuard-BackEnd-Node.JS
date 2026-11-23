@@ -224,7 +224,24 @@ REMOTE_PERMISSION_REVOKED: (p) => {
       message: lines.join('\n'),
     };
   },
-  
+
+    SALARY_ADVANCE_ADMIN_NEW_REQUEST: (p) => ({
+    title: 'طلب سلفة راتب جديد',
+    message: `قدّم ${p.employeeName} طلب سلفة راتب بمبلغ ${n2(p.amount)}. راجع الطلب لتحديد الأقساط والموافقة عليه.`,
+  }),
+
+  SALARY_ADVANCE_REQUEST_SUBMITTED: (p) => ({
+    title: 'تم إرسال طلب السلفة',
+    message: `تم إرسال طلب سلفة الراتب بمبلغ ${n2(p.amount)} وهو الآن قيد المراجعة.`,
+  }),
+
+  SALARY_ADVANCE_REJECTED: (p) => ({
+    title: 'تم رفض طلب السلفة',
+    message: p.reason
+      ? `تم رفض طلب سلفة الراتب بمبلغ ${n2(p.amount)}.\nالسبب: ${p.reason}`
+      : `تم رفض طلب سلفة الراتب بمبلغ ${n2(p.amount)}.`,
+  }),
+
   // Automated Jobs
 
 JOB_DAILY_ATTENDANCE_SUMMARY_COMPLETED: (p) => ({
@@ -248,7 +265,11 @@ JOB_AUTO_PAYROLL_COMPLETED: (p) => ({
     `تم الإنشاء: ${p.generated ?? 0}`,
     `تم التخطي: ${p.skipped ?? 0}`,
     `المنطقة الزمنية: ${p.timezone || 'UTC'}`,
-  ].join('\n'),
+    p.advancesInDrafts > 0 ? '' : null,
+    p.advancesInDrafts > 0
+      ? `يوجد ${p.advancesInDrafts} راتب يتضمن أقساط سلف (إجمالي ${n2(p.advancesTotal)}). يرجى مراجعتها قبل الاعتماد.`
+      : null,
+  ].filter((line) => line !== null).join('\n'),
 }),
 
 JOB_YEARLY_LEAVE_RESET_COMPLETED: (p) => ({

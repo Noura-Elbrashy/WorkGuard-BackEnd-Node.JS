@@ -129,7 +129,7 @@ async function canAccessUserOrSelf(admin, userId) {
 
   } catch (err) {
     console.error('[canAccessUserOrSelf] error:', err);
-    return false; // 🔒 fail safe
+    return false; //  fail safe
   }
 }
 
@@ -137,35 +137,18 @@ async function canAccessUserOrSelf(admin, userId) {
 
 //
 async function getScopedAdmins(user) {
-
-    return User.find({
-
-        tenantId: user.tenantId,
-
-        role: 'admin',
-
-        isActive: true,
-
-        $or: [
-
-            {
-                'adminScope.type': 'GLOBAL'
-            },
-
-            {
-                'adminScope.type': 'BRANCH',
-
-                'adminScope.branches': {
-                    $in: user.branches
-                }
-            }
-
-        ]
-
-    })
+  return User.find({
+    tenantId: user.tenantId,
+    role: 'admin',
+    isActive: true,
+    currentEmploymentStatus: 'active',   
+    $or: [
+      { 'adminScope.type': 'GLOBAL' },
+      { 'adminScope.type': 'BRANCH', 'adminScope.branches': { $in: user.branches || [] } },
+    ],
+  })
     .select('_id')
     .lean();
-
 }
 
 module.exports = {

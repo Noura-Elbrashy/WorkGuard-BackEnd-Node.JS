@@ -112,7 +112,7 @@ exports.addFeedback = async (req, res) => {
 
           entityType: 'Feedback',
           entityId: feedback._id,
-          link: `/profile/${userId}`,
+          link: `/profile/${userId}#feedback`,
         });
       } catch (err) {
         console.warn('Feedback notification failed:', err);

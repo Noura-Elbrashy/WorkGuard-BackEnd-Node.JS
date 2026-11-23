@@ -15,7 +15,8 @@ async function getTenantAdmins(tenantId) {
     tenantId,
     role: 'admin',
     isActive: true,
-    workforceParticipation: { $ne: 'VIEW_CONTROL' },
+    currentEmploymentStatus: 'active',
+    // workforceParticipation: { $ne: 'VIEW_CONTROL' },
   })
     .select('_id')
     .lean();
@@ -70,14 +71,7 @@ async function sendToTenantAdmins({
       failed: failedCount,
     };
 
-    console.log(
-  '[JobNotification] Admin recipients:',
-  {
-    tenantId: String(tenantId),
-    count: admins.length,
-    adminIds: admins.map(a => String(a._id)),
-  }
-);
+
 
   } catch (err) {
     /**
@@ -135,6 +129,8 @@ async function sendAutoPayrollCompleted({
   processedUsers = 0,
   generated = 0,
   skipped = 0,
+  advancesInDrafts = 0,
+  advancesTotal = 0,
   timezone = 'UTC',
 }) {
   return sendToTenantAdmins({
@@ -149,6 +145,8 @@ async function sendAutoPayrollCompleted({
       processedUsers,
       generated,
       skipped,
+      advancesInDrafts,
+      advancesTotal,
       timezone,
     },
 
