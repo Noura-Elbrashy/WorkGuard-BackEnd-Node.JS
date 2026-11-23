@@ -180,6 +180,14 @@ module.exports = function buildCompanyExecutiveDashboard(wb, report) {
     { label: 'Total Overtime',      value: fmtNum(t.overtimeTotal   ?? 0), color: 'FEF3C7' },
     { label: 'Total Bonus',         value: fmtNum(t.bonusTotal      ?? 0), color: 'FEF3C7' },
     // { label: 'Avg Net Salary / Emp',value: avgNetSalary,                   color: 'EDE9FE' },
+// ✅ السلف
+  { label: 'Salary Advances (Deducted)',
+    value: fmtNum(t.advancesTotal ?? 0),
+    color: 'E0E7FF' },
+  { label: 'Outstanding Advances (as of export)',
+    value: fmtNum(report.advancesSummary?.outstandingTotal ?? 0),
+    color: 'FFEDD5' },
+    
   ]);
 
   ws.addRow([]);
@@ -248,13 +256,22 @@ writeCardGrid([
     value: fmtNum(m.multibranchEmployees ?? 0, 0),
     color: 'EDE9FE',
   },
+
   {
-  label: 'Payroll Mode',
-  value: m.payrollApprovedOnly
-    ? 'Approved'
-    : 'All',
-  color: 'DBEAFE',
+  label: 'Employees With Open Advances',
+  value: fmtNum(report.advancesSummary?.employeesWithOpenAdvances ?? 0, 0),
+  color: 'FFEDD5',
 },
+
+//   {
+//   label: 'Payroll Mode',
+//   value: m.payrollApprovedOnly
+//     ? 'Approved'
+//     : 'All',
+//   color: 'DBEAFE',
+// },
+
+
 ]);
   ws.addRow([]);
 

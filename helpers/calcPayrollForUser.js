@@ -7,6 +7,7 @@ const mongoose = require('mongoose');
 const User                   = require('../models/User');
 const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
 const Attendance = require('../models/Attendance');
+const { calcAdvanceDeductions } = require('./payroll/salaryAdvanceCore');
 
 const OvertimeEntry          = require('../models/OvertimeEntry');
 const getHolidaysMap         = require('./holiday/getHolidaysMap');
@@ -1204,7 +1205,11 @@ policySnapshot: {
   /* =========================
      🧮 Net Salary
   ========================= */
-  const netSalary = baseSalary - totalDeductions + totalOvertimeAmount + totalBonusAmount;
+  const netBeforeAdvances = baseSalary - totalDeductions + totalOvertimeAmount + totalBonusAmount;
+const advances = await calcAdvanceDeductions({
+  tenantId, userId, year, month, available: netBeforeAdvances,
+});
+const netSalary = netBeforeAdvances - advances.total;
 
   /* =========================
      📤 Result
@@ -1257,6 +1262,12 @@ overtime: {
  
     
     },
+    
+    advances: {
+  total:     Number(advances.total.toFixed(2)),
+  breakdown: advances.breakdown,
+},
+
     netSalary: Number(netSalary.toFixed(2)),
     bonusPolicySnapshot,
     // overtimePolicySnapshot,

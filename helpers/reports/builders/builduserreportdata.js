@@ -482,6 +482,8 @@ const calcPayrollForUser = require('../../calcPayrollForUser');
 
 const {normalizeDay,resolveTimezone,isValidTimezone} = require('../../normalizeDay');
 const { emptyAttendanceStats, accumulateDayIntoStats, roundObject } = require('../shared/reportHelpers');
+const SalaryAdvance = require('../../../models/SalaryAdvance');
+
 
 /* ============================================================
    DATE HELPERS
@@ -516,6 +518,8 @@ function normalisePayrollRun(run) {
     // historical: run.deductions?.historical ?? 0,
     overtime: { total: run.overtime?.total ?? 0, breakdown: run.overtime?.breakdown ?? [] },
     bonus:    { total: run.bonus?.total    ?? 0, breakdown: run.bonus?.breakdown    ?? [] },
+
+    advances: { total: run.advances?.total ?? 0, breakdown: run.advances?.breakdown ?? [] },
     details: { paidLeaveDays: run.details?.paidLeaveDays ?? 0, approvedUnpaidDays: run.details?.approvedUnpaidDays ?? 0, absences: run.details?.absences ?? 0, lateDeductionDays: run.details?.lateDeductionDays ?? 0 },
     policyTimeline: run.policyTimeline ?? [],
     audit: {
@@ -605,6 +609,49 @@ function normaliseFeedback(entries) {
   }));
 };
 
+function normaliseAdvances(advances, y, m) {
+  const c = (list, status, field) =>
+    (list || []).reduce(
+      (s, i) => (!status || i.status === status ? s + Math.round((i[field] || 0) * 100) : s), 0);
+
+  const items = (advances || []).map(a => {
+    const p = (a.installments || []).find(i => i.year === y && i.month === m) || null;
+    return {
+      id: String(a._id),
+      status: a.status,
+      amount: a.amount,
+      installmentsCount: a.installmentsCount,
+      reason: a.reason,
+      approvedAt: a.approvedAt || null,
+      disbursedAt: a.disbursedAt || null,
+      disbursedBy: a.disbursedBy?.name || null,
+      deductedAmount: c(a.installments, 'deducted', 'deductedAmount') / 100,
+      remainingAmount: a.status === 'cancelled'
+        ? (a.cancellation?.remainingAmount ?? 0)
+        : c(a.installments, 'scheduled', 'amount') / 100,
+      cancellation: a.status === 'cancelled' ? {
+        reason: a.cancellation?.reason || null,
+        settlementMethod: a.cancellation?.settlementMethod || null,
+        remainingAmount: a.cancellation?.remainingAmount ?? 0,
+        at: a.cancellation?.at || null,
+      } : null,
+      thisPeriod: p ? {
+        year: p.year, month: p.month, amount: p.amount,
+        deductedAmount: p.deductedAmount || 0, carriedAmount: p.carriedAmount || 0, status: p.status,
+      } : null,
+      installments: (a.installments || []).map(i => ({
+        year: i.year, month: i.month, amount: i.amount,
+        deductedAmount: i.deductedAmount || 0, carriedAmount: i.carriedAmount || 0, status: i.status,
+      })),
+    };
+  });
+
+  const outstandingTotal = items
+    .filter(a => a.status === 'disbursed')
+    .reduce((s, a) => s + Math.round(a.remainingAmount * 100), 0) / 100;
+
+  return { items, outstandingTotal };
+}
 
 /* ============================================================
    MAIN
@@ -620,6 +667,8 @@ async function buildUserReportData(userId, year, month, options = {}) {
      includeFeedback        = true, 
      timezone ,
      allowInactiveEmployee = false,
+     includeAdvances = true,
+
   } = options;
 
       let tz = timezone;
@@ -709,6 +758,18 @@ if (!tz || !isValidTimezone(tz)) {
     );
   }
 
+if (includeAdvances) {
+  queries.push(
+    SalaryAdvance.find({
+      user: uid, ...tenantFilter,
+      $or: [
+        { status: { $in: ['approved', 'disbursed'] } },
+        { installments: { $elemMatch: { year: y, month: m } } },
+      ],
+    }).populate('disbursedBy', 'name').sort({ createdAt: -1 }).lean()
+  );
+}
+  
   const results = await Promise.all(queries);
 
   let qi = 0;
@@ -749,6 +810,7 @@ if (!tz || !isValidTimezone(tz)) {
   const leaveYearRaw  = includeLeaveBalance ? results[qi++] : null;
 const feedbackRaw   = includeFeedback     ? results[qi++] : [];  
 
+const advancesRaw = includeAdvances ? results[qi++] : [];
 
 const reportOvertime =
   payrollRunRaw?.overtime?.breakdown?.length
@@ -926,6 +988,9 @@ days: normalisedDays,  // ← بدل normaliseDays(daysRaw, tz)
     overtime:       normaliseOvertime(reportOvertime),
 
     leaveBalance:   normaliseLeaveBalance(leaveYearRaw),
+
+    salaryAdvances: normaliseAdvances(advancesRaw, y, m),
+
      feedback:        feedbackSummary, 
 // attendancePolicies:
 //   await enrichPoliciesWithBranchNames(

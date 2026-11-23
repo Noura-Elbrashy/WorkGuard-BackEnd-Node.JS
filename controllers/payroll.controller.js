@@ -28,6 +28,11 @@ const { workforceFilter } = require('../helpers/workforce');
 const { attachUserAvatars } = require('../services/profilePicture.service');
 
 
+
+const {
+  refreshDraftRunAdvances, findAdvanceMismatches, applyAdvancesForRuns,
+  refreshCarryTargets, REFRESH_SELECT,
+} = require('../helpers/payroll/salaryAdvanceCore');
 const BULK_BATCH_SIZE = 10; // parallel workers في الـ bulk generate
 
 
@@ -107,90 +112,253 @@ monthEnd.setUTCDate(monthEnd.getUTCDate() + 1); // exclusive
   return query;
 }
 
+   /*============================================================ */
+
+// أي قسط ما اتثبّتش بعد approve = لازم مراجعة (بيتسجل بـ requiresAttention)
+const logAdvanceIssues = (req, issues, ctx) => {
+  if (!issues?.length) return;
+  console.error('[Payroll] advance installments not fully recorded:', ctx, issues);
+  Log.create({
+    tenantId: req.tenantId,
+    userId:   req.user._id,
+    action:   'salaryAdvanceApplyIssue',
+    status:   'error',
+    requiresAttention: true,
+    reason:   'Payroll approved but some advance installments were not recorded',
+    metadata: { ...ctx, issues },
+  }).catch(() => {});
+};
+
+
+
+
+/* ============================================================
+   راتب معتمد → نعرض الـ run المحفوظ بنفس شكل ناتج calcPayrollForUser
+   (الفرونت اللي بيقرا `payroll` يفضل شغال من غير تغيير)
+============================================================ */
+const payrollShapeFromRun = (run) => ({
+  period:       run.period,
+  userId:       run.user,
+  baseSalary:   run.baseSalary,
+  dailySalary:  run.dailySalary,
+  hourlySalary: run.hourlySalary,
+  expectedWorkingDays: run.expectedWorkingDays,
+  actualWorkingDays:   run.actualWorkingDays,
+  deductions: run.deductions,
+  overtime:   run.overtime,
+  bonus:      run.bonus,
+  advances:   run.advances || { total: 0, breakdown: [] },
+  netSalary:  run.netSalary, // النهائي (شامل أي Manual Adjustment)
+  netSalaryBeforeAdjustment: run.netSalaryBeforeAdjustment ?? run.netSalary,
+  manualAdjustment: run.manualAdjustment || null,
+  details: run.details,
+  audit: {
+    daily: run.audit?.daily || [],
+    // runs اللي بيعملها الكونترولر بتخزّن السياسات في policyTimeline (متعوّضة بأسماء الفروع)
+    policies: (run.audit?.policies?.length ? run.audit.policies : run.policyTimeline) || [],
+    source: run.audit?.source || null,
+  },
+  status:      run.status,
+  approvedAt:  run.approvedAt  || null,
+  generatedAt: run.generatedAt || null,
+});
+
+
+
+class ApplyAbort extends Error {
+  constructor(issues) {
+    super('Advance installments could not be recorded');
+    this.issues = issues;
+  }
+}
+
+/* ============================================================
+   approve run واحد داخل transaction
+   بيرجّع واحد من:
+     { status: 'approved',     run, carryTargets }
+     { status: 'not_found' }
+     { status: 'not_draft' }
+     { status: 'mismatch',     run }        ← السلف اتغيرت؛ مفيش كتابة اتعملت
+     { status: 'apply_failed', issues }     ← الـ transaction اتلغت؛ الـ run لسه draft
+============================================================ */
+async function approveRunInTransaction({ tenantId, runId, actorId }) {
+  const session = await mongoose.startSession();
+  let outcome = null;
+
+  try {
+    await session.withTransaction(async () => {
+      outcome = null; // withTransaction ممكن يعيد الـ callback
+
+      const run = await PayrollRun.findOne({ _id: runId, tenantId })
+        .select(REFRESH_SELECT)
+        .session(session)
+        .lean();
+
+      if (!run)                  { outcome = { status: 'not_found' }; return; }
+      if (run.status !== 'draft'){ outcome = { status: 'not_draft' }; return; }
+
+      const mismatched = await findAdvanceMismatches({ tenantId, runs: [run], session });
+      if (mismatched.size)       { outcome = { status: 'mismatch', run }; return; }
+
+      const updated = await PayrollRun.findOneAndUpdate(
+        { _id: runId, tenantId, status: 'draft' },
+        { $set: { status: 'approved', approvedBy: actorId, approvedAt: new Date() } },
+        { new: true, session }
+      ).lean();
+
+      if (!updated) { outcome = { status: 'not_draft' }; return; }
+
+      const applied = await applyAdvancesForRuns({ tenantId, runs: [updated], session });
+      if (applied.issues.length) throw new ApplyAbort(applied.issues);
+
+      outcome = { status: 'approved', run: updated, carryTargets: applied.carryTargets };
+    });
+
+    return outcome;
+  } catch (err) {
+    if (err instanceof ApplyAbort) return { status: 'apply_failed', issues: err.issues };
+    throw err;
+  } finally {
+    await session.endSession();
+  }
+}
 
 /* ============================================================
    PREVIEW PAYROLL
 ============================================================ */
+// exports.previewPayroll = async (req, res) => {
+//   try {
+//     const { userId, year, month } = req.query;
+// //     const user = await User.findById(userId).select('branches').lean();
+
+// // const branchId = user?.branches?.[0];
+
+//     if (!userId || !year || !month) return res.status(400).json({ message: 'Missing parameters' });
+//     if (!mongoose.Types.ObjectId.isValid(userId)) return res.status(400).json({ message: 'Invalid userId' });
+
+//     const userExists = await User.exists({ _id: userId, tenantId: req.tenantId });
+//     if (!userExists) return res.status(404).json({ message: 'User not found' });
+
+// //workforce Participation
+// const targetUser = await User.findOne({ _id: userId, tenantId: req.tenantId })
+//   .select('workforceParticipation').lean();
+// if (targetUser?.workforceParticipation === 'VIEW_CONTROL') {
+//   return res.status(400).json({ message: 'This user does not participate in payroll calculations' });
+// }
+
+//     if (!await scopeGuard.canAccessUser(req.user, userId)) return res.status(403).json({ message: 'User outside your scope' });
+
+// // //     const payroll = await calcPayrollForUser(userId, req.tenantId, year, month);
+// // //     const [tenant, branchDoc] = await Promise.all([
+// // //   req.tenantId ? Tenant.findById(req.tenantId).select('timezone').lean() : null,
+
+  
+// // //   branchId ? Branch.findById(branchId).select('timezone').lean() : null,
+// // // ]);
+
+// // // const tz = resolveTimezone(branchDoc, tenant);
+
+// // // const tenantTz = req.tenantTimezone;
+
+// // const user = await User.findById(userId).select('branches').lean();
+
+// // const isSingleBranch = user?.branches?.length === 1;
+// // const branchId = isSingleBranch ? user.branches[0] : null;
+
+
+
+// // // let tz = tenantTz;
+
+
+// // if (branchId) {
+// //   const branch = await Branch.findById(branchId).select('timezone').lean();
+// //   //tz = branch?.timezone || tenantTz;
+// //   tz = resolveTimezone(branch, req.tenant);
+
+// // }
+
+//   let tz = req.tenantTimezone;
+
+//   const payroll = await calcPayrollForUser(
+//     userId,
+//     req.tenantId,
+//     year,
+//     month,
+//     tz // display only
+// );
+
+//   payroll.meta = {
+//   generatedAt: new Date(),
+//   preview: true
+//   };
+
+//     payroll.audit.policies = await enrichPoliciesWithBranchNames(payroll.audit.policies, req.tenantId);
+
+//     res.json({ preview: true, payroll ,
+//         meta: {
+//     timezone: req.tenantTimezone
+//   }
+//     });
+    
+//   } catch (err) {
+//     console.error('[Payroll] previewPayroll error:', err);
+//     res.status(500).json({ message: 'Failed to calculate payroll preview' });
+//   }
+// };
+
+
 exports.previewPayroll = async (req, res) => {
   try {
     const { userId, year, month } = req.query;
-//     const user = await User.findById(userId).select('branches').lean();
-
-// const branchId = user?.branches?.[0];
 
     if (!userId || !year || !month) return res.status(400).json({ message: 'Missing parameters' });
     if (!mongoose.Types.ObjectId.isValid(userId)) return res.status(400).json({ message: 'Invalid userId' });
 
-    const userExists = await User.exists({ _id: userId, tenantId: req.tenantId });
-    if (!userExists) return res.status(404).json({ message: 'User not found' });
+    const y = Number(year), m = Number(month);
+    if (!Number.isInteger(y) || !Number.isInteger(m) || m < 1 || m > 12)
+      return res.status(400).json({ message: 'Invalid year or month' });
 
-//workforce Participation
-const targetUser = await User.findOne({ _id: userId, tenantId: req.tenantId })
-  .select('workforceParticipation').lean();
-if (targetUser?.workforceParticipation === 'VIEW_CONTROL') {
-  return res.status(400).json({ message: 'This user does not participate in payroll calculations' });
-}
+    const targetUser = await User.findOne({ _id: userId, tenantId: req.tenantId })
+      .select('workforceParticipation').lean();
+    if (!targetUser) return res.status(404).json({ message: 'User not found' });
+
+    if (targetUser.workforceParticipation === 'VIEW_CONTROL') {
+      return res.status(400).json({ message: 'This user does not participate in payroll calculations' });
+    }
 
     if (!await scopeGuard.canAccessUser(req.user, userId)) return res.status(403).json({ message: 'User outside your scope' });
 
-// //     const payroll = await calcPayrollForUser(userId, req.tenantId, year, month);
-// //     const [tenant, branchDoc] = await Promise.all([
-// //   req.tenantId ? Tenant.findById(req.tenantId).select('timezone').lean() : null,
+    const approvedRun = await PayrollRun.findOne({
+      tenantId: req.tenantId, user: userId,
+      'period.year': y, 'period.month': m, status: 'approved',
+    }).lean();
 
-  
-// //   branchId ? Branch.findById(branchId).select('timezone').lean() : null,
-// // ]);
+    if (approvedRun) {
+      return res.json({
+        preview: false,
+        locked: true,
+        payrollRunId: approvedRun._id,
+        approvedAt: approvedRun.approvedAt || null,
+        payroll: payrollShapeFromRun(approvedRun),
+        meta: { timezone: approvedRun.timezone || req.tenantTimezone },
+      });
+    }
 
-// // const tz = resolveTimezone(branchDoc, tenant);
+    const tz = req.tenantTimezone;
 
-// // const tenantTz = req.tenantTimezone;
+    const payroll = await calcPayrollForUser(userId, req.tenantId, y, m, tz /* display only */);
 
-// const user = await User.findById(userId).select('branches').lean();
-
-// const isSingleBranch = user?.branches?.length === 1;
-// const branchId = isSingleBranch ? user.branches[0] : null;
-
-
-
-// // let tz = tenantTz;
-
-
-// if (branchId) {
-//   const branch = await Branch.findById(branchId).select('timezone').lean();
-//   //tz = branch?.timezone || tenantTz;
-//   tz = resolveTimezone(branch, req.tenant);
-
-// }
-
-  let tz = req.tenantTimezone;
-
-  const payroll = await calcPayrollForUser(
-    userId,
-    req.tenantId,
-    year,
-    month,
-    tz // display only
-);
-
-  payroll.meta = {
-  generatedAt: new Date(),
-  preview: true
-  };
+    payroll.meta = { generatedAt: new Date(), preview: true };
 
     payroll.audit.policies = await enrichPoliciesWithBranchNames(payroll.audit.policies, req.tenantId);
 
-    res.json({ preview: true, payroll ,
-        meta: {
-    timezone: req.tenantTimezone
-  }
-    });
-    
+    res.json({ preview: true, locked: false, payroll, meta: { timezone: req.tenantTimezone } });
+
   } catch (err) {
     console.error('[Payroll] previewPayroll error:', err);
     res.status(500).json({ message: 'Failed to calculate payroll preview' });
   }
 };
-
 
 /* ============================================================
    GENERATE PAYROLL (single)
@@ -313,7 +481,9 @@ const tenantTz = req.tenantTimezone;
     const payrollData = {
       baseSalary: payroll.baseSalary, dailySalary: payroll.dailySalary, hourlySalary: payroll.hourlySalary,
       expectedWorkingDays: payroll.expectedWorkingDays, actualWorkingDays: payroll.actualWorkingDays,
-      deductions: payroll.deductions, overtime: payroll.overtime, bonus: payroll.bonus,
+      deductions: payroll.deductions, overtime: payroll.overtime,
+       bonus: payroll.bonus,
+       advances: payroll.advances,
       netSalary: payroll.netSalary,
       // ✅ عند كل generate/regenerate: الرقم بيتصفر ويترجع لناتج النظام الخام،
       // والأدمن لازم يطبّق الـ Manual Adjustment تاني لو حابب (لأن بيانات الحضور ممكن تكون اتغيرت)
@@ -513,6 +683,7 @@ exports.bulkGeneratePayroll = async (req, res) => {
           deductions:          payroll.deductions,
           overtime:            payroll.overtime,
           bonus:               payroll.bonus,
+          advances: payroll.advances,
           netSalary:           payroll.netSalary,
           netSalaryBeforeAdjustment: payroll.netSalary,
           manualAdjustment:    { amount: 0, reason: null, appliedBy: null, appliedAt: null },
@@ -582,13 +753,25 @@ exports.bulkGeneratePayroll = async (req, res) => {
 };
 
 
+
+
 /* ============================================================
    BULK APPROVE PAYROLL
-   ✅ فلتر: year, month, branchId, departmentId
-   ✅ pagination من الباك
-   ✅ بيـ approve draft runs بس — approved بيتـ skip
-   ✅ scope-aware
+   ✅ فلتر: year, month, branchId, departmentId + scope (قبل الـ pagination)
+   ✅ بيعتمد draft فقط
+   ✅ run سلفه اتغيرت → بيتحدّث تلقائيًا (السلف بس) ويتعمل له skipped بسبب advances_refreshed.
+      الأدمن يشوف الرقم الجديد، وأي Continue/استدعاء تاني بيعتمده.
+   ✅ بعد القلب: بنقرأ الـ runs اللي اتعتمدت في الاستدعاء ده بالظبط ونثبّت أقساطها
 ============================================================ */
+
+/* ============================================================
+   BULK APPROVE PAYROLL
+   ✅ فلتر: year, month, branchId, departmentId + scope (قبل الـ pagination)
+   ✅ كل run في transaction مستقل (فشل run واحد ما بيعطّلش الباقي)
+   ✅ run سلفه اتغيرت → بيتحدّث (السلف بس) ويتعمل له skipped: advances_refreshed
+   ✅ run فشل تثبيت قسطه → skipped: advance_apply_failed (لسه draft، مفيش حاجة اتغيرت)
+============================================================ */
+const BULK_APPROVE_CONCURRENCY = 5;
 
 exports.bulkApprovePayroll = async (req, res) => {
   try {
@@ -605,8 +788,6 @@ exports.bulkApprovePayroll = async (req, res) => {
     const limitNum = Math.min(Number(limit) || 50, 200);
     const skip     = (pageNum - 1) * limitNum;
 
-    // ✅ نفس الـ query اللي بيستخدمها bulkGenerate: tenant + branch/dept + workforce + scope
-    // (مرة واحدة، قبل الـ pagination)
     const userQuery = await buildUserQuery(req, { branchId, departmentId, year: y, month: m });
     const eligibleUsers = await User.find(userQuery).select('_id').lean();
     const eligibleIds   = eligibleUsers.map(u => u._id);
@@ -642,27 +823,64 @@ exports.bulkApprovePayroll = async (req, res) => {
       });
     }
 
-    const now = new Date(); // ✅ الوقت الفعلي، مش منتصف الليل
-    const runIds = runs.map(r => r._id);
+    const results = [];
+    const allIssues = [];
+    const carryTargets = [];
 
-    // ✅ status: 'draft' في الـ filter → مفيش إعادة اعتماد لـ run معتمد
-    const updateResult = await PayrollRun.updateMany(
-      { _id: { $in: runIds }, tenantId: req.tenantId, status: 'draft' },
-      { $set: { status: 'approved', approvedBy: req.user._id, approvedAt: now } }
-    );
+    const processRun = async (run) => {
+      const base = {
+        userId: run.user?._id?.toString(),
+        userName: run.user?.name || '—',
+        payrollRunId: String(run._id),
+      };
 
-    const summary = {
-      total: runs.length,
-      approved: updateResult.modifiedCount,
-      skipped: runs.length - updateResult.modifiedCount,
+      if (!run.user) return { ...base, status: 'skipped', reason: 'user_missing' };
+
+      try {
+        const out = await approveRunInTransaction({
+          tenantId: req.tenantId, runId: run._id, actorId: req.user._id,
+        });
+
+        if (out.status === 'approved') {
+          carryTargets.push(...out.carryTargets);
+          return { ...base, status: 'approved' };
+        }
+
+        if (out.status === 'mismatch') {
+          const refreshed = await refreshDraftRunAdvances({ tenantId: req.tenantId, run: out.run });
+          return {
+            ...base, status: 'skipped',
+            reason: refreshed === 'refreshed' ? 'advances_refreshed' : 'advances_changed',
+          };
+        }
+
+        if (out.status === 'apply_failed') {
+          allIssues.push(...out.issues);
+          return { ...base, status: 'skipped', reason: 'advance_apply_failed' };
+        }
+
+        return { ...base, status: 'skipped', reason: out.status }; // not_found / not_draft
+      } catch (err) {
+        console.error('[Payroll] bulk approve run failed:', run._id, err.message);
+        return { ...base, status: 'error', reason: err.message };
+      }
     };
 
-    const results = runs.map(run => ({
-      userId: run.user?._id?.toString(),
-      userName: run.user?.name || '—',
-      status: 'approved',
-      payrollRunId: String(run._id),
-    }));
+    for (let i = 0; i < runs.length; i += BULK_APPROVE_CONCURRENCY) {
+      const chunk = runs.slice(i, i + BULK_APPROVE_CONCURRENCY);
+      results.push(...await Promise.all(chunk.map(processRun)));
+    }
+
+    logAdvanceIssues(req, allIssues, { year: y, month: m, bulk: true });
+    refreshCarryTargets({ tenantId: req.tenantId, targets: carryTargets }); // fire-and-forget
+
+    const approved = results.filter(r => r.status === 'approved').length;
+    const summary = {
+      total: runs.length,
+      approved,
+      skipped: results.filter(r => r.status === 'skipped').length,
+      errors:  results.filter(r => r.status === 'error').length,
+    };
 
     Log.create({
       tenantId: req.tenantId, userId: req.user._id,
@@ -677,9 +895,131 @@ exports.bulkApprovePayroll = async (req, res) => {
     res.status(500).json({ message: 'Failed to bulk approve payroll' });
   }
 };
+
+// exports.bulkApprovePayroll = async (req, res) => {
+//   try {
+//     const { year, month, branchId, departmentId, page = 1, limit = 50 } = req.body;
+
+//     if (!year || !month)
+//       return res.status(400).json({ message: 'year and month are required' });
+
+//     const y = Number(year), m = Number(month);
+//     if (!Number.isInteger(y) || !Number.isInteger(m) || m < 1 || m > 12)
+//       return res.status(400).json({ message: 'Invalid year or month' });
+
+//     const pageNum  = Math.max(Number(page) || 1, 1);
+//     const limitNum = Math.min(Number(limit) || 50, 200);
+//     const skip     = (pageNum - 1) * limitNum;
+
+//     const userQuery = await buildUserQuery(req, { branchId, departmentId, year: y, month: m });
+//     const eligibleUsers = await User.find(userQuery).select('_id').lean();
+//     const eligibleIds   = eligibleUsers.map(u => u._id);
+
+//     const baseQuery = {
+//       tenantId: req.tenantId,
+//       user: { $in: eligibleIds },
+//       'period.year': y,
+//       'period.month': m,
+//       status: 'draft',
+//     };
+
+//     const [runs, totalRuns] = await Promise.all([
+//       PayrollRun.find(baseQuery)
+//         .select('_id user period advances')
+//         .populate('user', 'name')
+//         .sort({ _id: 1 })
+//         .skip(skip).limit(limitNum)
+//         .lean(),
+//       PayrollRun.countDocuments(baseQuery),
+//     ]);
+
+//     const pagination = {
+//       page: pageNum, limit: limitNum, total: totalRuns,
+//       pages: Math.ceil(totalRuns / limitNum),
+//     };
+
+//     if (!runs.length) {
+//       return res.json({
+//         year: y, month: m, pagination,
+//         summary: { total: 0, approved: 0, skipped: 0 },
+//         results: [],
+//       });
+//     }
+
+//     // 1) فحص السلف
+//     const mismatched = await findAdvanceMismatches({
+//       tenantId: req.tenantId,
+//       runs: runs
+//         .filter(r => r.user)
+//         .map(r => ({ _id: r._id, user: r.user._id, period: r.period, advances: r.advances })),
+//     });
+
+//     const approvable = runs.filter(r => r.user && !mismatched.has(String(r._id)));
+
+//     // 2) قلب الحالة (status: 'draft' → مفيش إعادة اعتماد)
+//     const now = new Date();
+//     let modifiedCount = 0;
+//     let issues = [];
+
+//     if (approvable.length) {
+//       const approvableIds = approvable.map(r => r._id);
+
+//       const updateResult = await PayrollRun.updateMany(
+//         { _id: { $in: approvableIds }, tenantId: req.tenantId, status: 'draft' },
+//         { $set: { status: 'approved', approvedBy: req.user._id, approvedAt: now } }
+//       );
+//       modifiedCount = updateResult.modifiedCount;
+
+//       // 3) تثبيت الأقساط للـ runs اللي اتعتمدت في الاستدعاء ده بالظبط (approvedAt = now)
+//       const approvedRuns = await PayrollRun.find({
+//         _id: { $in: approvableIds }, tenantId: req.tenantId, status: 'approved', approvedAt: now,
+//       }).select('_id user advances').lean();
+
+//       ({ issues } = await applyAdvancesForRuns({ tenantId: req.tenantId, runs: approvedRuns }));
+//       logAdvanceIssues(req, issues, { year: y, month: m, bulk: true });
+//     }
+
+//     const summary = {
+//       total: runs.length,
+//       approved: modifiedCount,
+//       skipped: runs.length - modifiedCount,
+//     };
+
+//     const results = runs.map(run => {
+//       const isMismatch = mismatched.has(String(run._id));
+//       return {
+//         userId: run.user?._id?.toString(),
+//         userName: run.user?.name || '—',
+//         status: isMismatch ? 'skipped' : 'approved',
+//         ...(isMismatch && { reason: 'advances_changed' }),
+//         payrollRunId: String(run._id),
+//       };
+//     });
+
+//     Log.create({
+//       tenantId: req.tenantId, userId: req.user._id,
+//       action: 'bulkApprovePayroll', status: 'success',
+//       metadata: { year: y, month: m, branchId, departmentId, ...summary },
+//     }).catch(() => {});
+
+//     return res.json({
+//       year: y, month: m, pagination, summary, results,
+//       ...(issues.length && {
+//         warnings: { advances: 'Some advance installments could not be recorded. Please review.' },
+//       }),
+//     });
+
+//   } catch (err) {
+//     console.error('[Payroll] bulkApprovePayroll error:', err);
+//     res.status(500).json({ message: 'Failed to bulk approve payroll' });
+//   }
+// };
+
 /* ============================================================
    APPROVE PAYROLL (single)
 ============================================================ */
+
+
 
 exports.approvePayroll = async (req, res) => {
   try {
@@ -687,70 +1027,111 @@ exports.approvePayroll = async (req, res) => {
       return res.status(400).json({ message: 'Invalid id' });
     }
 
-    // ✅ نجيب run خفيف بس للـ scope check
-    const run = await PayrollRun.findOne({
-      _id: req.params.id,
-      tenantId: req.tenantId,
-    }).select('user status');
+    // scope check قبل ما نفتح transaction
+    const light = await PayrollRun.findOne({ _id: req.params.id, tenantId: req.tenantId })
+      .select('user status').lean();
 
-    if (!run) {
-      return res.status(404).json({ message: 'Payroll not found' });
-    }
+    if (!light) return res.status(404).json({ message: 'Payroll not found' });
 
-    if (!await scopeGuard.canAccessUser(req.user, run.user)) {
+    if (!await scopeGuard.canAccessUser(req.user, light.user)) {
       return res.status(403).json({ message: 'User outside your scope' });
     }
 
- const user = await User.findById(run.user).select('branches').lean();
+    const out = await approveRunInTransaction({
+      tenantId: req.tenantId, runId: req.params.id, actorId: req.user._id,
+    });
 
-const branchId = user?.branches?.[0];
+    switch (out.status) {
+      case 'not_found':
+        return res.status(404).json({ message: 'Payroll not found' });
 
-// const [tenant, branchDoc] = await Promise.all([
-//   req.tenantId ? Tenant.findById(req.tenantId).select('timezone').lean() : null,
-//   branchId ? Branch.findById(branchId).select('timezone').lean() : null,
-// ]);
+      case 'not_draft':
+        return res.status(400).json({ message: 'Payroll already approved' });
 
-const tenantTz = req.tenantTimezone;
+      case 'mismatch': {
+        // السلف اتغيرت بعد الـ generate → نحدّثها في الـ draft والأدمن يراجع الرقم الجديد
+        const refreshed = await refreshDraftRunAdvances({ tenantId: req.tenantId, run: out.run });
+        return res.status(409).json({
+          code: refreshed === 'refreshed' ? 'ADVANCES_REFRESHED' : 'ADVANCES_CHANGED',
+          message: refreshed === 'refreshed'
+            ? 'Advance deductions changed and were refreshed in this payroll. Please review the new net salary and approve again.'
+            : 'Advance deductions changed. Please reload the payroll and try again.',
+        });
+      }
 
-let tz = tenantTz;
+      case 'apply_failed':
+        logAdvanceIssues(req, out.issues, { payrollRunId: req.params.id });
+        return res.status(409).json({
+          code: 'ADVANCES_APPLY_FAILED',
+          message: 'Payroll was NOT approved because an advance installment could not be recorded. Nothing was changed. Please review the advances and try again.',
+        });
 
-// if (branchId) {
-//   const branch = await Branch.findById(branchId).select('timezone').lean();
-//   // tz = branch?.timezone || tenantTz;
-//   tz = resolveTimezone(branch, req.tenant);
-
-// }
-
-//const tz = resolveTimezone(branchDoc, tenant);
-
-    // ✅ approve atomic
-    const updated = await PayrollRun.findOneAndUpdate(
-      {
-        _id: req.params.id,
-        tenantId: req.tenantId,
-        status: 'draft',
-      },
-      {
-        $set: {
-          status: 'approved',
-          approvedBy: req.user._id,
-approvedAt: normalizeDay(new Date(), tz),
-        },
-      },
-      { new: true }
-    );
-
-    if (!updated) {
-      return res.status(400).json({ message: 'Payroll already approved' });
+      default: // approved
+        refreshCarryTargets({ tenantId: req.tenantId, targets: out.carryTargets }); // fire-and-forget
+        return res.json({ payrollRun: out.run });
     }
-
-    return res.json({ payrollRun: updated });
 
   } catch (err) {
     console.error('[Payroll] approvePayroll error:', err);
     res.status(500).json({ message: 'Failed to approve payroll' });
   }
 };
+
+
+// exports.approvePayroll = async (req, res) => {
+//   try {
+//     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+//       return res.status(400).json({ message: 'Invalid id' });
+//     }
+
+//     const run = await PayrollRun.findOne({ _id: req.params.id, tenantId: req.tenantId })
+//       .select('user status period advances')
+//       .lean();
+
+//     if (!run) return res.status(404).json({ message: 'Payroll not found' });
+
+//     if (!await scopeGuard.canAccessUser(req.user, run.user)) {
+//       return res.status(403).json({ message: 'User outside your scope' });
+//     }
+
+//     if (run.status !== 'draft') {
+//       return res.status(400).json({ message: 'Payroll already approved' });
+//     }
+
+//     const mismatched = await findAdvanceMismatches({ tenantId: req.tenantId, runs: [run] });
+//     if (mismatched.size) {
+//       return res.status(409).json({
+//         code: 'ADVANCES_CHANGED',
+//         message: 'Advance deductions changed since this payroll was generated. Regenerate the payroll before approving.',
+//       });
+//     }
+
+//     // ✅ approve atomic — الوقت الفعلي (instant)، الفرونت يعرضه بالتايم زون
+//     const updated = await PayrollRun.findOneAndUpdate(
+//       { _id: req.params.id, tenantId: req.tenantId, status: 'draft' },
+//       { $set: { status: 'approved', approvedBy: req.user._id, approvedAt: new Date() } },
+//       { new: true }
+//     ).lean();
+
+//     if (!updated) {
+//       return res.status(400).json({ message: 'Payroll already approved' });
+//     }
+
+//     const { issues } = await applyAdvancesForRuns({ tenantId: req.tenantId, runs: [updated] });
+//     logAdvanceIssues(req, issues, { payrollRunId: String(updated._id) });
+
+//     return res.json({
+//       payrollRun: updated,
+//       ...(issues.length && {
+//         warnings: { advances: 'Some advance installments could not be recorded. Please review.' },
+//       }),
+//     });
+
+//   } catch (err) {
+//     console.error('[Payroll] approvePayroll error:', err);
+//     res.status(500).json({ message: 'Failed to approve payroll' });
+//   }
+// };
 
 /* ============================================================
    LIST PAYROLL RUNS
@@ -795,6 +1176,8 @@ exports.listPayrollRuns = async (req, res) => {
 
     const [runs, total] = await Promise.all([
       PayrollRun.find(query)
+        .select('user period status baseSalary deductions.total overtime.total bonus.total advances.total netSalary manualAdjustment.amount manualAdjustment.reason policyTimeline.policyId policyTimeline.version approvedAt generatedAt timezone')
+
         .populate({ path: 'user', select: 'name email branches departments',
           populate: [
             { path: 'branches',    select: 'name' },

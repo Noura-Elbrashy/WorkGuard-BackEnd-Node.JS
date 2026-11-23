@@ -1147,7 +1147,7 @@ const endTz =
         '',
         '',
       ],
-
+['Salary Advances (deducted)', fmtNum(pr.advances?.total ?? 0), '', ''],
       [
         'System Calculated Net',
         fmtNum(pr.netSalaryBeforeAdjustment ?? pr.netSalary),

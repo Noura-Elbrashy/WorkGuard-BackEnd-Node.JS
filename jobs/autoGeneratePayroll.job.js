@@ -209,6 +209,8 @@ module.exports = async function autoGeneratePayrollJob(job) {
         'phone',
         'role',
         'salary',
+        'workTimezone',
+        'allowedTransitMinutes',
         'workStartTime',
         'workEndTime',
         'workingDaysNames',
@@ -558,7 +560,8 @@ if (!employedDuringPayrollMonth) {
 
               salary:
                 payroll.baseSalary,
-
+             workTimezone: user.workTimezone || null,
+            allowedTransitMinutes: user.allowedTransitMinutes ?? null,
               workStartTime:
                 user.workStartTime,
 
@@ -655,7 +658,8 @@ if (!employedDuringPayrollMonth) {
 
                   bonus:
                     payroll.bonus,
-
+                 advances:
+                    payroll.advances, 
                   netSalary:
                     payroll.netSalary,
 
@@ -698,7 +702,7 @@ if (!employedDuringPayrollMonth) {
 
 
                   generatedAt: now,
-
+                  timezone,
                   generatedFrom:
                     'system',
                 },

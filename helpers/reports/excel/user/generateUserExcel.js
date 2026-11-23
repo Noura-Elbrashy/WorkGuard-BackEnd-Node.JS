@@ -1423,6 +1423,7 @@ const buildLeavesSheet = require('./sheets/leavesSheet');
 const buildOvertimeSheet = require('./sheets/overtimeBonusSheet');
 const buildAttendanceSheet = require('./sheets/attendanceSheet');
 const buildFeedbackSheet = require('./sheets/feedbackSheet');
+const buildAdvancesSheet = require('./sheets/advancesSheet');
 
 async function generateUserExcel(reportData, outputPath) {
   const wb = new ExcelJS.Workbook();
@@ -1430,6 +1431,7 @@ async function generateUserExcel(reportData, outputPath) {
   buildSummarySheet(wb, reportData);
   buildLeavesSheet(wb, reportData);
   buildOvertimeSheet(wb, reportData);
+  buildAdvancesSheet(wb, reportData);
   buildAttendanceSheet(wb, reportData);
   buildFeedbackSheet(wb, reportData);
 

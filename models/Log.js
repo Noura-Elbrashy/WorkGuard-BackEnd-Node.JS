@@ -171,6 +171,9 @@ const LOG_ACTIONS = [
 'update_job_schedule_preference',
 'update_job_schedule_preferences',
 'payrollManualAdjustment',
+
+'createSalaryAdvance', 'disburseSalaryAdvance', 'cancelSalaryAdvance',
+'updatePayrollSettings', 'salaryAdvanceApplyIssue',
 ];
 
 const logSchema = new mongoose.Schema({

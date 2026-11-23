@@ -104,7 +104,13 @@ jobSchedulePreferences: {
   },
 },
 
-
+payrollSettings: {
+  advances: {
+    enabled:               { type: Boolean, default: true },
+    maxInstallmentPercent: { type: Number, min: 1, max: 100, default: 30 },
+    maxInstallments:       { type: Number, min: 1, max: 60, default: 24 },
+  },
+},
     
     // subscriptionStart: {
     //   type: Date,

@@ -26,7 +26,7 @@ const MAX_LIMIT        = 24;
 const LIST_SELECT = [
   'period', 'status', 'timezone', 'approvedAt',
   'baseSalary', 'netSalary',
-  'deductions.total', 'overtime.total', 'bonus.total',
+  'deductions.total', 'overtime.total', 'bonus.total','advances.total',
   'manualAdjustment.amount',
 ].join(' ');
 
@@ -39,6 +39,10 @@ const DETAIL_SELECT = [
   'deductions.historical', 'deductions.total',
   'overtime.total', 'overtime.actualMinutes', 'overtime.paidMinutes',
   'bonus.total',
+  'advances.total', 'advances.breakdown.dueAmount',
+'advances.breakdown.deductedAmount', 'advances.breakdown.carriedAmount',
+
+
   'details.paidLeaveDays', 'details.approvedUnpaidDays',
   'details.absences', 'details.lateDeductionDays',
   'netSalary',
@@ -59,6 +63,8 @@ const toListDTO = (r) => ({
   deductions: { total: n(r.deductions?.total) },
   overtime:   { total: n(r.overtime?.total) },
   bonus:      { total: n(r.bonus?.total) },
+  advances: { total: n(r.advances?.total) },
+
   manualAdjustment: n(r.manualAdjustment?.amount),
 });
 
@@ -93,6 +99,14 @@ const toDetailDTO = (r) => ({
   },
 
   bonus: { total: n(r.bonus?.total) },
+advances: {
+  total: n(r.advances?.total),
+  items: (Array.isArray(r.advances?.breakdown) ? r.advances.breakdown : []).map((i) => ({
+    dueAmount: n(i.dueAmount),
+    deductedAmount: n(i.deductedAmount),
+    carriedAmount: n(i.carriedAmount),
+  })),
+},
 
   details: {
     paidLeaveDays:      n(r.details?.paidLeaveDays),

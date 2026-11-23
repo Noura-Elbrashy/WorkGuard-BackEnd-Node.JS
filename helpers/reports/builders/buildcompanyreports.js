@@ -539,6 +539,9 @@ const {
   formatEmploymentStatus,
 } = require('../shared/reportHelpers');
 
+const { getOutstandingAdvancesMap } = require('../../payroll/salaryAdvanceCore');
+
+
 /* ──────────────────────────────────────────────────────────
    CONSTANTS
 ────────────────────────────────────────────────────────── */
@@ -552,6 +555,12 @@ const MAX_PARALLEL_MONTHS = 3;
 ────────────────────────────────────────────────────────── */
 function monthStart(y, m) { return new Date(Date.UTC(y, m - 1, 1, 0, 0, 0, 0)); }
 function monthEnd(y, m)   { return new Date(Date.UTC(y, m,     1, 0, 0, 0, 0)); }
+
+const summariseOutstanding = (map) => ({
+  outstandingTotal: Math.round([...map.values()].reduce((s, v) => s + v, 0) * 100) / 100,
+  employeesWithOpenAdvances: map.size,
+  asOf: new Date(),
+});
 
 /* ──────────────────────────────────────────────────────────
    RESOLVE REPORT TIMEZONE
@@ -752,8 +761,7 @@ const days =
       totalLateMinutes
       totalEarlyLeaveMinutes
       totalTransitDeductionMinutes
-      // totalGapMinutes
-      // totalGapDeductionMinutes
+     
       earlyArrivalMinutes
       lateDepartureMinutes
       hasIncompleteRecord
@@ -830,6 +838,9 @@ function normaliseStoredPayroll(run) {
       total:     run.bonus?.total     ?? 0,
       breakdown: run.bonus?.breakdown ?? [],
     },
+    advances: { 
+      total: run.advances?.total ?? 0, breakdown: run.advances?.breakdown ?? []
+     },
     details: {
       paidLeaveDays:      run.details?.paidLeaveDays      ?? 0,
       approvedUnpaidDays: run.details?.approvedUnpaidDays ?? 0,
@@ -859,6 +870,7 @@ totalGapDeductionMinutes: 0,
 
 
     overtimeTotal: 0, bonusTotal: 0,
+    advancesTotal: 0,
     expectedWorkingDays: 0, actualWorkingDays: 0,
     workingDays: 0, paidLeaveDays: 0, unpaidLeaveDays: 0,
     absentDays: 0, holidayDays: 0, nonWorkingDays: 0,
@@ -900,6 +912,8 @@ totals.manualAdjustmentTotal +=
 
     totals.overtimeTotal       += payroll.overtime?.total ?? 0;
     totals.bonusTotal          += payroll.bonus?.total    ?? 0;
+    totals.advancesTotal += payroll.advances?.total ?? 0;
+
     totals.expectedWorkingDays += payroll.expectedWorkingDays;
     totals.actualWorkingDays   += payroll.actualWorkingDays;
   }
@@ -1134,9 +1148,16 @@ const reportContext =
 const tz = reportContext.timezone;
 
 
-  const pageNum  = Math.max(Number(page)  || 1, 1);
-  const pageSize = Math.min(Number(limit) || DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
-  const skip     = (pageNum - 1) * pageSize;
+  // const pageNum  = Math.max(Number(page)  || 1, 1);
+  // const pageSize = Math.min(Number(limit) || DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
+  // const skip     = (pageNum - 1) * pageSize;
+const fetchAll = Number(limit) >= 9999;   // الإكسل / السنوي = هات الكل
+const pageNum  = fetchAll ? 1 : Math.max(Number(page) || 1, 1);
+const pageSize = fetchAll
+  ? 9999
+  : Math.min(Number(limit) || DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
+const skip     = (pageNum - 1) * pageSize;
+
 
   /* ── Build user query ── */
   const userFilter = buildUserFilter(branchId, departmentId, tenantId);
@@ -1158,20 +1179,40 @@ const tz = reportContext.timezone;
   
   const totalEligible = eligibleUsers.length;
 
-  /* ── Paginate for processing ── */
-  const usersToProcess = (pageSize < 9999)
-    ? eligibleUsers.slice(skip, skip + pageSize)
-    : eligibleUsers;
+  // /* ── Paginate for processing ── */
+  // const usersToProcess = (pageSize < 9999)
+  //   ? eligibleUsers.slice(skip, skip + pageSize)
+  //   : eligibleUsers;
 
-  const userIds         = usersToProcess.map(u => u._id);
-  const allEligibleIds  = eligibleUsers.map(u => u._id);
+  // const userIds         = usersToProcess.map(u => u._id);
+  // const allEligibleIds  = eligibleUsers.map(u => u._id);
+
+
+  // ✅ الحساب على كل المؤهلين، والباجينيشن للعرض فقط (بعد الحلقة)
+const usersToProcess = eligibleUsers;
+const allEligibleIds = eligibleUsers.map(u => u._id);
 
   /* ── Batch fetch payroll & attendance ── */
-  const [payrollStatusMap, payrollMap, attendanceMap] = await Promise.all([
-    fetchPayrollStatusMap(allEligibleIds, y, m, tenantId),
-    fetchPayrollRunsForUsers(userIds, y, m, payrollApprovedOnly, tenantId),
-    fetchAttendanceForUsers(userIds, y, m, tenantId),
-  ]);
+  // const [payrollStatusMap, payrollMap, attendanceMap] = await Promise.all([
+  //   fetchPayrollStatusMap(allEligibleIds, y, m, tenantId),
+  //   fetchPayrollRunsForUsers(userIds, y, m, payrollApprovedOnly, tenantId),
+  //   fetchAttendanceForUsers(userIds, y, m, tenantId),
+  // ]);
+
+
+  const [payrollStatusMap, payrollMap, attendanceMap, outstandingMap] = await Promise.all([
+  fetchPayrollStatusMap(allEligibleIds, y, m, tenantId),
+  fetchPayrollRunsForUsers(allEligibleIds, y, m, payrollApprovedOnly, tenantId),
+  fetchAttendanceForUsers(allEligibleIds, y, m, tenantId),
+  getOutstandingAdvancesMap({ tenantId, userIds: allEligibleIds }),
+]);
+
+//   const [payrollStatusMap, payrollMap, attendanceMap, outstandingMap] = await Promise.all([
+//   fetchPayrollStatusMap(allEligibleIds, y, m, tenantId),
+//   fetchPayrollRunsForUsers(userIds, y, m, payrollApprovedOnly, tenantId),
+//   fetchAttendanceForUsers(userIds, y, m, tenantId),
+//   getOutstandingAdvancesMap({ tenantId, userIds: allEligibleIds }),
+// ]);
 
   /* ── Process employees ── */
   const employees     = [];
@@ -1310,6 +1351,9 @@ primaryBranch:
       originalEmploymentStartDate: user.originalEmploymentStartDate || null,
       payroll,
       payrollStatus,
+
+      advancesOutstanding: outstandingMap.get(uid) || 0,
+
       metrics: attStats,
       ...(includeDays && {
         // days: days.map(d => ({ ...d, _tz: tz })),
@@ -1323,20 +1367,34 @@ primaryBranch:
 
   roundObject(companyTotals);
 
+// ✅ الباجينيشن للجدول فقط
+    
+const totalIncluded  = employees.length;
+const pagedEmployees = fetchAll ? employees : employees.slice(skip, skip + pageSize);
+
   return {
     period:   { year: y, month: m },
     branchId: branchId     || 'all',
     deptId:   departmentId || 'all',
     totals:   companyTotals,
-    employees,
+    // employees,
+      employees: pagedEmployees,                        
+
     rankings: buildRankings(employees, topLimit),
+    
+    advancesSummary: summariseOutstanding(outstandingMap),
+
     skipped:  skipped.length ? skipped : undefined,
     pagination: {
       page:       pageNum,
       limit:      pageSize,
-      total:      totalEligible,
-      totalPages: Math.ceil(totalEligible / pageSize),
-      hasMore:    pageNum * pageSize < totalEligible,
+      total:      totalIncluded,  
+      // total:      totalEligible,
+      totalPages: fetchAll ? 1 : Math.ceil(totalIncluded / pageSize),
+  hasMore:    fetchAll ? false : pageNum * pageSize < totalIncluded,
+
+      // totalPages: Math.ceil(totalEligible / pageSize),
+      // hasMore:    pageNum * pageSize < totalEligible,
     },
     meta: {
       timezone:              tz,
@@ -1351,9 +1409,12 @@ primaryBranch:
 
       totalUsersMatched:     allUsers.length,
       totalUsersEligible:    totalEligible,  // after period filtering
-      totalUsersIncluded:    employees.length,
+      // totalUsersIncluded:    employees.length,
+      totalUsersIncluded:   totalIncluded, 
+
       totalUsersSkipped:     skipped.length,
       multibranchEmployees:  employees.filter(e => e.isMultiBranch).length,
+      
       payrollApprovedOnly,
       includeDays,
       generatedAt: new Date(),
@@ -1509,6 +1570,7 @@ eligibleMonths:   0,
               deductions:   { absence: 0, late: 0, earlyLeave: 0, transit: 0, gap: 0, notEmployed: 0, historical: 0, total: 0 },
               overtime:     { total: 0 },
               bonus:        { total: 0 },
+              advances: { total: 0 },
               expectedWorkingDays: 0,
               actualWorkingDays:   0,
               manualAdjustmentTotal: 0,
@@ -1551,6 +1613,9 @@ ep.deductions.historical += mp.deductions.historical ?? 0;
           ep.manualAdjustmentTotal += mp.manualAdjustment?.amount ?? 0;
           ep.overtime.total        += mp.overtime?.total       ?? 0;
           ep.bonus.total           += mp.bonus?.total          ?? 0;
+
+          ep.advances.total += mp.advances?.total ?? 0;
+
           ep.expectedWorkingDays   += mp.expectedWorkingDays   ?? 0;
           ep.actualWorkingDays     += mp.actualWorkingDays     ?? 0;
         }
@@ -1574,11 +1639,20 @@ ep.deductions.historical += mp.deductions.historical ?? 0;
   const allEmployees = Array.from(empYearMap.values())
     .sort((a, b) => a.name.localeCompare(b.name));
 
-  const pageNum  = Math.max(Number(page)  || 1, 1);
-  const pageSize = Math.min(Number(limit) || DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
-  const pagedEmps = (pageSize < 9999)
-    ? allEmployees.slice((pageNum - 1) * pageSize, pageNum * pageSize)
-    : allEmployees;
+    const outstandingMap = await getOutstandingAdvancesMap({
+  tenantId, userIds: allEmployees.map(e => e.userId),
+});
+allEmployees.forEach(e => { e.advancesOutstanding = outstandingMap.get(e.userId) || 0; });
+
+
+ const fetchAll  = Number(limit) >= 9999;
+const pageNum   = fetchAll ? 1 : Math.max(Number(page) || 1, 1);
+const pageSize  = fetchAll
+  ? Math.max(allEmployees.length, 1)
+  : Math.min(Number(limit) || DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
+const pagedEmps = fetchAll
+  ? allEmployees
+  : allEmployees.slice((pageNum - 1) * pageSize, pageNum * pageSize);
 
 
 //     const totalUsersEligible =
@@ -1639,6 +1713,7 @@ const yearlySkipped =
     totals:    yearTotals,
     months,
     skipped: yearlySkipped,
+    advancesSummary: summariseOutstanding(outstandingMap),
     employees: pagedEmps,
     rankings:  buildRankings(allEmployees, topLimit),
     pagination: {

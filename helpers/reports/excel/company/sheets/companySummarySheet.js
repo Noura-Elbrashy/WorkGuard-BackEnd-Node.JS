@@ -435,14 +435,17 @@ ws.views = [
     ['Total Base Salary',   fmtNum(t.baseSalary       ?? 0), 'Total Overtime',  fmtNum(t.overtimeTotal    ?? 0)],
     ['Total Net Salary',    fmtNum(t.netSalary        ?? 0), 'Total Bonus',     fmtNum(t.bonusTotal       ?? 0)],
 
-    ['Total Deductions',    fmtNum(t.totalDeductions  ?? 0), '',                ''],
+    ['Total Deductions', fmtNum(t.totalDeductions ?? 0), 'Salary Advances', fmtNum(t.advancesTotal ?? 0)],
+
     ['↳ Absence Ded.',      fmtNum(t.absenceDeduction ?? 0), '',                ''],
     ['↳ Late Ded.',         fmtNum(t.lateDeduction    ?? 0), '',                ''],
     ['↳ Early Leave Ded.',  fmtNum(t.earlyDeduction   ?? 0), '',                ''],
     ['↳ Transit Ded.',      fmtNum(t.transitDeduction ?? 0), '',                ''],
     ['↳ Break Ded.',        fmtNum(t.gapDeduction     ?? 0), '',                ''],
     ['↳ Not Employed Ded.', fmtNum(t.notEmployedDeduction ?? 0), '',            ''],
-
+['Outstanding Advances (as of export)', fmtNum(report.advancesSummary?.outstandingTotal ?? 0),
+ 'Employees With Open Advances', fmtNum(report.advancesSummary?.employeesWithOpenAdvances ?? 0, 0)],
+ 
   ];
 
   payRows.forEach((row, i) => {

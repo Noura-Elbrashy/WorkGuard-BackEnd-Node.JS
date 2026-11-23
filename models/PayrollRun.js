@@ -73,6 +73,8 @@ employeeSnapshot: {
     default: null
   },
 
+
+  
   // ✅ تعديل يدوي اختياري — الأدمن ممنوع يعدّل netSalary مباشرة، بس عن طريق ده،
   // فيفضل موثّق ومبرَّر ومربوط بمين عمله وإمتى
   manualAdjustment: {
@@ -127,6 +129,11 @@ bonus: {
     policyTimeline: [
     { type: mongoose.Schema.Types.Mixed }
   ]
+},
+
+advances: {
+  total: { type: Number, default: 0 },
+  breakdown: [{ type: mongoose.Schema.Types.Mixed }],
 },
 
 details: {
