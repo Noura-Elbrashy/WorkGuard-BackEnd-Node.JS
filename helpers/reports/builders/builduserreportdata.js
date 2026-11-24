@@ -635,6 +635,7 @@ function normaliseAdvances(advances, y, m) {
         remainingAmount: a.cancellation?.remainingAmount ?? 0,
         at: a.cancellation?.at || null,
       } : null,
+     
       thisPeriod: p ? {
         year: p.year, month: p.month, amount: p.amount,
         deductedAmount: p.deductedAmount || 0, carriedAmount: p.carriedAmount || 0, status: p.status,

@@ -18,10 +18,12 @@ const { fmtNum, fmtDateTime, periodLabel } = require('../../shared/formatters');
 const { createSheet } = require('../../shared/worksheetHelpers');
 
 const ADVANCE_STATUS = {
+  requested: 'Requested (pending review)',
   approved:  'Approved (not disbursed yet)',
   disbursed: 'Disbursed',
   completed: 'Completed',
   cancelled: 'Cancelled',
+  rejected:  'Rejected',
 };
 
 const INSTALLMENT_STATUS = {
@@ -116,7 +118,7 @@ module.exports = function buildAdvancesSheet(wb, reportData) {
         : '—',
       WHITE
     );
-    infoRow(ws, 'Installments', `${a.installmentsCount}`, GREY);
+    infoRow(ws, 'Installments', `${a.installmentsCount ?? '—'}`, GREY);
     infoRow(ws, 'Deducted So Far', fmtNum(a.deductedAmount), WHITE);
     infoRow(ws, 'Remaining', fmtNum(a.remainingAmount), GREY);
 
