@@ -1,181 +1,8 @@
 
-
-// /**
-//  * helpers/reports/reportHelpers.js
-//  * ─────────────────────────────────────────────────────────────
-//  * Shared helpers used by buildCompanyReports + buildUserReportData
-//  */
-
-// /* ══════════════════════════════════════════════════════════════
-//    emptyAttendanceStats
-// ══════════════════════════════════════════════════════════════ */
-// function emptyAttendanceStats() {
-//   return {
-//     workingDays:                  0,
-//     paidLeaveDays:                0,
-//     unpaidLeaveDays:              0,
-//     absentDays:                   0,
-//     holidayDays:                  0,
-//     nonWorkingDays:               0,
-//     // invalidDays:                  0,
-//     remoteWorkDays:               0,
-//     onsiteWorkDays:               0,
-//     totalLateMinutes:             0,
-//     totalEarlyLeaveMinutes:       0,
-//     totalTransitDeductionMinutes: 0,
-//     totalEarlyArrivalMinutes:     0,
-//     totalLateDepartureMinutes:    0,
-//   };
-// }
-
-// /* ══════════════════════════════════════════════════════════════
-//    accumulateDayIntoStats
-//    DailyAttendanceSummary decisionType values:
-//      WORKING_DAY | ABSENT_NO_PERMISSION | LEAVE_UNPAID | LEAVE_PAID
-//      NON_WORKING_DAY | NO_DATA
-// ══════════════════════════════════════════════════════════════ */
-// function accumulateDayIntoStats(stats, day) {
-//   if (!day || !day.decisionType) return;
-
-
-//   switch (day.decisionType) {
-//     case 'WORKING_DAY':           stats.workingDays++;      break;
-//     case 'LEAVE_PAID':            stats.paidLeaveDays++;    break;
-//     case 'LEAVE_UNPAID':          stats.unpaidLeaveDays++;  break;
-//     case 'ABSENT_NO_PERMISSION':  stats.absentDays++;       break;
-//     case 'NON_WORKING_DAY':
-//       if (day.nonWorkingReason === 'HOLIDAY') stats.holidayDays++;
-//       else stats.nonWorkingDays++;
-//       break;
-//       case 'NO_DATA':
-//   // خارج فترة التوظيف — لا نحسبه
-//   break;
-//     // case 'NO_DATA':  stats.invalidDays++;      break;
-//     default:
-//   if (process.env.NODE_ENV !== 'production') {
-//     console.warn('Unknown decisionType:', day.decisionType);
-//   }
-  
-//     //default: break;
-//   }
-
-//   // if (typeof day.lateMinutes === 'number')
-//   //   stats.totalLateMinutes += day.lateMinutes;
-
-//   // if (typeof day.earlyLeaveMinutes === 'number')
-//   //   stats.totalEarlyLeaveMinutes += day.earlyLeaveMinutes;
-
-//   // if (typeof day.transitDeductionMinutes === 'number')
-//   //   stats.totalTransitDeductionMinutes += day.transitDeductionMinutes;
-// if (typeof day.totalLateMinutes === 'number') {
-//   stats.totalLateMinutes += day.totalLateMinutes;
-// }
-
-// if (typeof day.totalEarlyLeaveMinutes === 'number') {
-//   stats.totalEarlyLeaveMinutes += day.totalEarlyLeaveMinutes;
-// }
-//   if (typeof day.totalTransitDeductionMinutes === 'number')
-//   stats.totalTransitDeductionMinutes += day.totalTransitDeductionMinutes;
-
-  
-//   if (typeof day.earlyArrivalMinutes === 'number')
-//     stats.totalEarlyArrivalMinutes += day.earlyArrivalMinutes;
-
-//   if (typeof day.lateDepartureMinutes === 'number')
-//     stats.totalLateDepartureMinutes += day.lateDepartureMinutes;
-// }
-
-// /* ══════════════════════════════════════════════════════════════
-//    normalisePayroll
-//    يحوّل نتيجة calcPayrollForUser لشكل ثابت
-// ══════════════════════════════════════════════════════════════ */
-// function normalisePayroll(rawResult, year, month) {
-//   if (!rawResult) {
-//     return {
-//       baseSalary: 0, netSalary: 0,
-//       deductions: { absence:0, late:0, earlyLeave:0, transit:0, total:0 },
-//       overtime:   { total: 0 }, bonus: { total: 0 },
-//       expectedWorkingDays: 0, actualWorkingDays: 0, unpaidDays: 0,
-//       year, month
-//     };
-//   }
-
-//   // Support both flat and nested formats
-//   const d = rawResult.deductions || {};
-//   return {
-//     baseSalary: rawResult.baseSalary ?? 0,
-//     netSalary:  rawResult.netSalary  ?? 0,
-//     deductions: {
-//       absence:    d.absence   ?? d.absenceDeduction  ?? 0,
-//       late:       d.late      ?? d.lateDeduction      ?? 0,
-//       earlyLeave: d.earlyLeave?? d.earlyDeduction     ?? 0,
-//       transit:    d.transit   ?? d.transitDeduction   ?? 0,
-//       total: d.total ?? (
-//         (d.absence ?? 0) + (d.late ?? 0) + (d.earlyLeave ?? 0) + (d.transit ?? 0)
-//       )
-//     },
-//     overtime:            rawResult.overtime   || { total: 0 },
-//     bonus:               rawResult.bonus      || { total: 0 },
-//     expectedWorkingDays: rawResult.expectedWorkingDays ?? 0,
-//     actualWorkingDays:   rawResult.actualWorkingDays   ?? 0,
-//     unpaidDays:          rawResult.unpaidDays          ?? 0,
-//     year, month
-//   };
-// }
-
-// /* ══════════════════════════════════════════════════════════════
-//    roundObject — يقرّب كل الأرقام لـ 2 decimal
-// ══════════════════════════════════════════════════════════════ */
-// // function roundObject(obj, dec = 2) {
-// //   const factor = 10 ** dec;
-// //   for (const key of Object.keys(obj)) {
-// //     if (typeof obj[key] === 'number') {
-// //       obj[key] = Math.round(obj[key] * factor) / factor;
-// //     }
-// //   }
-// //   return obj;
-// // }
-// function roundObject(obj, dec = 2) {
-//   const factor = 10 ** dec;
-
-//   for (const key of Object.keys(obj)) {
-//     if (typeof obj[key] === 'number') {
-//       obj[key] = Math.round(obj[key] * factor) / factor;
-//     } else if (typeof obj[key] === 'object' && obj[key] !== null) {
-//       roundObject(obj[key], dec); // 👈 recursion
-//     }
-//   }
-
-//   return obj;
-// }
-
-// module.exports = {
-//   emptyAttendanceStats,
-//   accumulateDayIntoStats,
-//   normalisePayroll,
-//   roundObject
-// };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 /* ══════════════════════════════════════════════════════════════
-   reportHelpers.js  —  v3 Professional
-   
+   reportHelpers.js  
+    * Shared helpers used by buildCompanyReports + buildUserReportData
+ 
    ✅ Uses correct User model fields:
       - employmentStartDate  (not hireDate)
       - employmentEndedAt    (not terminationDate)
@@ -519,6 +346,7 @@ function normalisePayroll(rawResult, year, month) {
       deductions: { absence: 0, late: 0, earlyLeave: 0, transit: 0, gap: 0, notEmployed: 0, total: 0 },
       overtime: { total: 0 }, bonus: { total: 0 },
       advances: { total: 0 },
+      allowances: { total: 0 },
       expectedWorkingDays: 0, actualWorkingDays: 0, unpaidDays: 0,
       manualAdjustment: null, netSalaryBeforeAdjustment: 0,
       year, month,
@@ -564,6 +392,7 @@ function normalisePayroll(rawResult, year, month) {
     overtime:            rawResult.overtime || { total: 0 },
     bonus:               rawResult.bonus    || { total: 0 },
     advances: rawResult.advances || { total: 0 },
+    allowances: rawResult.allowances || { total: 0 },
     expectedWorkingDays: rawResult.expectedWorkingDays ?? 0,
     actualWorkingDays:   rawResult.actualWorkingDays   ?? 0,
     unpaidDays:          rawResult.unpaidDays          ?? 0,

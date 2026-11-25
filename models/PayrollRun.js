@@ -136,6 +136,11 @@ advances: {
   breakdown: [{ type: mongoose.Schema.Types.Mixed }],
 },
 
+allowances: {
+  total:     { type: Number, default: 0 },
+  breakdown: [{ type: mongoose.Schema.Types.Mixed }],
+},
+
 details: {
   paidLeaveDays:      { type: Number, default: 0 },
   approvedUnpaidDays: { type: Number, default: 0 },

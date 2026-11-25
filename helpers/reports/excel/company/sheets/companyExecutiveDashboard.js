@@ -180,7 +180,10 @@ module.exports = function buildCompanyExecutiveDashboard(wb, report) {
     { label: 'Total Overtime',      value: fmtNum(t.overtimeTotal   ?? 0), color: 'FEF3C7' },
     { label: 'Total Bonus',         value: fmtNum(t.bonusTotal      ?? 0), color: 'FEF3C7' },
     // { label: 'Avg Net Salary / Emp',value: avgNetSalary,                   color: 'EDE9FE' },
-// ✅ السلف
+
+    { label: 'Total Allowances', value: fmtNum(t.allowancesTotal ?? 0), color: 'DBEAFE' },
+
+//  السلف
   { label: 'Salary Advances (Deducted)',
     value: fmtNum(t.advancesTotal ?? 0),
     color: 'E0E7FF' },

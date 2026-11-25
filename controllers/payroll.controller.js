@@ -36,6 +36,10 @@ const {
 
 const AdvanceNotification = require('../helpers/../services/notifications/advances/salaryAdvanceNotification.service');
 
+const { buildPayrollRunDoc } = require('../helpers/payroll/buildPayrollRunDoc');
+
+const { loadAllowanceContext } = require('../helpers/allowances/allowanceContext');
+
 
 const BULK_BATCH_SIZE = 10; // parallel workers في الـ bulk generate
 
@@ -152,6 +156,8 @@ const payrollShapeFromRun = (run) => ({
   overtime:   run.overtime,
   bonus:      run.bonus,
   advances:   run.advances || { total: 0, breakdown: [] },
+  allowances: run.allowances || { total: 0, breakdown: [] },
+
   netSalary:  run.netSalary, // النهائي (شامل أي Manual Adjustment)
   netSalaryBeforeAdjustment: run.netSalaryBeforeAdjustment ?? run.netSalary,
   manualAdjustment: run.manualAdjustment || null,
@@ -445,97 +451,110 @@ const tenantTz = req.tenantTimezone;
     const enrichedPolicies = await enrichPoliciesWithBranchNames(payroll.audit.policies, req.tenantId);
 
     // ✅ snapshot للموظف وقت الجنريت — مش بيتغير لو بيانات الموظف اتغيرت
-    const userSnap = await User.findById(userId)
+//     const userSnap = await User.findById(userId)
       
-      .select('name email phone role salary workStartTime workEndTime workingDaysNames workingHoursPerDay requiredWorkingDays isNightShift workTimezone allowedTransitMinutes employmentStartDate employmentHistory branches departments adminScope')
-      .populate('branches',    'name')
-      .populate('departments', 'name')
-      .lean();
+//       .select('name email phone role salary workStartTime workEndTime workingDaysNames workingHoursPerDay requiredWorkingDays isNightShift workTimezone allowedTransitMinutes employmentStartDate employmentHistory branches departments adminScope')
+//       .populate('branches',    'name')
+//       .populate('departments', 'name')
+//       .lean();
 
-    const employeeSnapshot = userSnap ? {
-      name:               userSnap.name,
-      email:              userSnap.email,
-      phone:              userSnap.phone,
-      role:               userSnap.role,
-      salary:             payroll.baseSalary,
-      workStartTime:      userSnap.workStartTime,
-      workEndTime:        userSnap.workEndTime,
-      workingDaysNames:   userSnap.workingDaysNames,
-      workingHoursPerDay: userSnap.workingHoursPerDay,
-      requiredWorkingDays:userSnap.requiredWorkingDays,
-      isNightShift:       userSnap.isNightShift,
-       workTimezone:        userSnap.workTimezone || null,
-      allowedTransitMinutes: userSnap.allowedTransitMinutes ?? null,
-      employmentStartDate:userSnap.employmentStartDate,
-      employmentHistory:  userSnap.employmentHistory,
-      branches:           (userSnap.branches || []).map(b => ({ _id: b._id, name: b.name })),
-      departments:        (userSnap.departments || []).map(d => ({ _id: d._id, name: d.name })),
-      adminScope:         userSnap.adminScope,
-    } : null;
+//     const employeeSnapshot = userSnap ? {
+//       name:               userSnap.name,
+//       email:              userSnap.email,
+//       phone:              userSnap.phone,
+//       role:               userSnap.role,
+//       salary:             payroll.baseSalary,
+//       workStartTime:      userSnap.workStartTime,
+//       workEndTime:        userSnap.workEndTime,
+//       workingDaysNames:   userSnap.workingDaysNames,
+//       workingHoursPerDay: userSnap.workingHoursPerDay,
+//       requiredWorkingDays:userSnap.requiredWorkingDays,
+//       isNightShift:       userSnap.isNightShift,
+//        workTimezone:        userSnap.workTimezone || null,
+//       allowedTransitMinutes: userSnap.allowedTransitMinutes ?? null,
+//       employmentStartDate:userSnap.employmentStartDate,
+//       employmentHistory:  userSnap.employmentHistory,
+//       branches:           (userSnap.branches || []).map(b => ({ _id: b._id, name: b.name })),
+//       departments:        (userSnap.departments || []).map(d => ({ _id: d._id, name: d.name })),
+//       adminScope:         userSnap.adminScope,
+//     } : null;
 
-    // const payrollData = {
-    //   baseSalary: payroll.baseSalary, dailySalary: payroll.dailySalary, hourlySalary: payroll.hourlySalary,
-    //   expectedWorkingDays: payroll.expectedWorkingDays, actualWorkingDays: payroll.actualWorkingDays,
-    //   deductions: payroll.deductions, overtime: payroll.overtime, bonus: payroll.bonus,
-    //   netSalary: payroll.netSalary, details: payroll.details,
-    //   policyTimeline: enrichedPolicies, audit: { source: payroll.audit.source },
-    //   employeeSnapshot,
-    // };
+   
 
-    const payrollData = {
-      baseSalary: payroll.baseSalary, dailySalary: payroll.dailySalary, hourlySalary: payroll.hourlySalary,
-      expectedWorkingDays: payroll.expectedWorkingDays, actualWorkingDays: payroll.actualWorkingDays,
-      deductions: payroll.deductions, overtime: payroll.overtime,
-       bonus: payroll.bonus,
-       advances: payroll.advances,
-      netSalary: payroll.netSalary,
-      // ✅ عند كل generate/regenerate: الرقم بيتصفر ويترجع لناتج النظام الخام،
-      // والأدمن لازم يطبّق الـ Manual Adjustment تاني لو حابب (لأن بيانات الحضور ممكن تكون اتغيرت)
-      netSalaryBeforeAdjustment: payroll.netSalary,
-      manualAdjustment: { amount: 0, reason: null, appliedBy: null, appliedAt: null },
-      details: payroll.details,
-      policyTimeline: enrichedPolicies,
-       audit: { 
-        source: payroll.audit.source,
-          daily: payroll.audit.daily,
+//     const payrollData = {
+//       baseSalary: payroll.baseSalary, dailySalary: payroll.dailySalary, hourlySalary: payroll.hourlySalary,
+//       expectedWorkingDays: payroll.expectedWorkingDays, actualWorkingDays: payroll.actualWorkingDays,
+//       deductions: payroll.deductions, overtime: payroll.overtime,
+//        bonus: payroll.bonus,
+//        advances: payroll.advances,
+//       netSalary: payroll.netSalary,
+//       // ✅ عند كل generate/regenerate: الرقم بيتصفر ويترجع لناتج النظام الخام،
+//       // والأدمن لازم يطبّق الـ Manual Adjustment تاني لو حابب (لأن بيانات الحضور ممكن تكون اتغيرت)
+//       netSalaryBeforeAdjustment: payroll.netSalary,
+//       manualAdjustment: { amount: 0, reason: null, appliedBy: null, appliedAt: null },
+//       details: payroll.details,
+//       policyTimeline: enrichedPolicies,
+//        audit: { 
+//         source: payroll.audit.source,
+//           daily: payroll.audit.daily,
 
-        },
-      employeeSnapshot,
-    };
+//         },
+//       employeeSnapshot,
+//     };
 
-    if (existing) {
-    //   existing.set({ ...payrollData,
-    //     timezone: tenantTz, regeneratedAt: normalizeDay(new Date(), tz),
-    //  regeneratedBy: req.user._id });
-    existing.set({
-  ...payrollData,
+//     if (existing) {
+//     //   existing.set({ ...payrollData,
+//     //     timezone: tenantTz, regeneratedAt: normalizeDay(new Date(), tz),
+//     //  regeneratedBy: req.user._id });
+//     existing.set({
+//   ...payrollData,
 
-  timezone: tenantTz,
+//   timezone: tenantTz,
 
-  // آخر generate فعلية
-  generatedAt: normalizeDay(new Date(), tz),
-  generatedBy: req.user._id,
+//   // آخر generate فعلية
+//   generatedAt: normalizeDay(new Date(), tz),
+//   generatedBy: req.user._id,
 
-  // optional audit
-  regeneratedAt: normalizeDay(new Date(), tz),
-  regeneratedBy: req.user._id
+//   // optional audit
+//   regeneratedAt: normalizeDay(new Date(), tz),
+//   regeneratedBy: req.user._id
+// });
+
+//       await existing.save();
+//       return res.json({ payrollRun: existing });
+//     }
+
+//     const run = await PayrollRun.create({
+//       tenantId: req.tenantId, user: userId, period: { year, month },
+//       ...payrollData, 
+
+//       timezone: tenantTz,
+
+//       generatedAt: normalizeDay(new Date(), tz),
+//        generatedBy: req.user._id,
+//     });
+
+//     res.status(201).json({ payrollRun: run });
+    
+
+const userSnap = await User.findById(userId)
+  .select('name email phone role salary workStartTime workEndTime workingDaysNames workingHoursPerDay requiredWorkingDays isNightShift workTimezone allowedTransitMinutes employmentStartDate employmentHistory branches departments adminScope')
+  .populate('branches', 'name').populate('departments', 'name').lean();
+
+const doc = buildPayrollRunDoc({
+  tenantId: req.tenantId, userId, year, month,
+  payroll, user: userSnap, policies: enrichedPolicies,
+  timezone: tenantTz, generatedAt: new Date(), generatedBy: req.user._id,
 });
 
-      await existing.save();
-      return res.json({ payrollRun: existing });
-    }
+if (existing) {
+  existing.set({ ...doc, regeneratedAt: new Date(), regeneratedBy: req.user._id });
+  await existing.save();
+  return res.json({ payrollRun: existing });
+}
+const run = await PayrollRun.create(doc);
+return res.status(201).json({ payrollRun: run });
 
-    const run = await PayrollRun.create({
-      tenantId: req.tenantId, user: userId, period: { year, month },
-      ...payrollData, 
-
-      timezone: tenantTz,
-
-      generatedAt: normalizeDay(new Date(), tz),
-       generatedBy: req.user._id,
-    });
-
-    res.status(201).json({ payrollRun: run });
   } catch (err) {
     console.error('[Payroll] generatePayroll error:', err);
     res.status(500).json({ message: 'Failed to generate payroll' });
@@ -638,70 +657,92 @@ exports.bulkGeneratePayroll = async (req, res) => {
     // display only — الحسابات بتستخدم workTimezone جوه calcPayrollForUser
     const tenantTz = req.tenantTimezone;
 
+    const allowanceCtx = toProcess.length
+  ? await loadAllowanceContext({ tenantId: req.tenantId, year: y, month: m })
+  : null;
+
+
+  let calcCtx = {};
+if (toProcess.length) {
+  const [tenantDoc, branchRows] = await Promise.all([
+    Tenant.findById(req.tenantId).select('timezone').lean(),
+    Branch.find({ tenantId: req.tenantId }).select('_id name timezone').lean(),
+  ]);
+  calcCtx = { tenant: tenantDoc, branchesById: new Map(branchRows.map(b => [String(b._id), b])) };
+}
+
     // ── process in parallel batches ──
     for (let i = 0; i < toProcess.length; i += BULK_BATCH_SIZE) {
       const batch = toProcess.slice(i, i + BULK_BATCH_SIZE);
 
       const settled = await Promise.allSettled(batch.map(async (user) => {
-        const payroll = await calcPayrollForUser(user._id, req.tenantId, y, m, tenantTz);
-        const enrichedPolicies = await enrichPoliciesWithBranchNames(
-          payroll.audit?.policies || [], req.tenantId
-        );
+        // const payroll = await calcPayrollForUser(user._id, req.tenantId, y, m, tenantTz);
+        // const enrichedPolicies = await enrichPoliciesWithBranchNames(
+        //   payroll.audit?.policies || [], req.tenantId
+        // );
 
-        const employeeSnapshot = {
-          name: user.name,
-          email: user.email,
-          phone: user.phone,
-          role: user.role,
-          salary: payroll.baseSalary,
-          workStartTime: user.workStartTime,
-          workEndTime: user.workEndTime,
-          workingDaysNames: user.workingDaysNames,
-          workingHoursPerDay: user.workingHoursPerDay,
-          requiredWorkingDays: user.requiredWorkingDays,
-          isNightShift: user.isNightShift,
-          workTimezone: user.workTimezone || null,
-          allowedTransitMinutes: user.allowedTransitMinutes ?? null,
-          employmentStartDate: user.employmentStartDate,
-          employmentHistory: user.employmentHistory,
-          branches: (user.branches || []).map(b => ({
-            _id: b._id || b,
-            name: b.name || null,
-          })),
-          departments: (user.departments || []).map(d => ({
-            _id: d._id || d,
-            name: d.name || null,
-          })),
-          adminScope: user.adminScope,
-        };
+        const payroll = await calcPayrollForUser(user._id, req.tenantId, y, m, tenantTz, { allowanceCtx, ...calcCtx });
+const enrichedPolicies = await enrichPoliciesWithBranchNames(payroll.audit?.policies || [], req.tenantId);
+const run = await PayrollRun.create(buildPayrollRunDoc({
+  tenantId: req.tenantId, userId: user._id, year: y, month: m,
+  payroll, user, policies: enrichedPolicies,
+  timezone: tenantTz, generatedBy: req.user._id,
+}));
 
-        const run = await PayrollRun.create({
-          tenantId:            req.tenantId,
-          user:                user._id,
-          period:              { year: y, month: m },
-          baseSalary:          payroll.baseSalary,
-          dailySalary:         payroll.dailySalary,
-          hourlySalary:        payroll.hourlySalary,
-          expectedWorkingDays: payroll.expectedWorkingDays,
-          actualWorkingDays:   payroll.actualWorkingDays,
-          deductions:          payroll.deductions,
-          overtime:            payroll.overtime,
-          bonus:               payroll.bonus,
-          advances: payroll.advances,
-          netSalary:           payroll.netSalary,
-          netSalaryBeforeAdjustment: payroll.netSalary,
-          manualAdjustment:    { amount: 0, reason: null, appliedBy: null, appliedAt: null },
-          details:             payroll.details,
-          policyTimeline:      enrichedPolicies,
-          audit: {
-            source: payroll.audit?.source,
-            daily:  payroll.audit?.daily || [],
-          },
-          employeeSnapshot,
-          timezone:    tenantTz,
-          generatedAt: new Date(),
-          generatedBy: req.user._id,
-        });
+        // const employeeSnapshot = {
+        //   name: user.name,
+        //   email: user.email,
+        //   phone: user.phone,
+        //   role: user.role,
+        //   salary: payroll.baseSalary,
+        //   workStartTime: user.workStartTime,
+        //   workEndTime: user.workEndTime,
+        //   workingDaysNames: user.workingDaysNames,
+        //   workingHoursPerDay: user.workingHoursPerDay,
+        //   requiredWorkingDays: user.requiredWorkingDays,
+        //   isNightShift: user.isNightShift,
+        //   workTimezone: user.workTimezone || null,
+        //   allowedTransitMinutes: user.allowedTransitMinutes ?? null,
+        //   employmentStartDate: user.employmentStartDate,
+        //   employmentHistory: user.employmentHistory,
+        //   branches: (user.branches || []).map(b => ({
+        //     _id: b._id || b,
+        //     name: b.name || null,
+        //   })),
+        //   departments: (user.departments || []).map(d => ({
+        //     _id: d._id || d,
+        //     name: d.name || null,
+        //   })),
+        //   adminScope: user.adminScope,
+        // };
+
+        // const run = await PayrollRun.create({
+        //   tenantId:            req.tenantId,
+        //   user:                user._id,
+        //   period:              { year: y, month: m },
+        //   baseSalary:          payroll.baseSalary,
+        //   dailySalary:         payroll.dailySalary,
+        //   hourlySalary:        payroll.hourlySalary,
+        //   expectedWorkingDays: payroll.expectedWorkingDays,
+        //   actualWorkingDays:   payroll.actualWorkingDays,
+        //   deductions:          payroll.deductions,
+        //   overtime:            payroll.overtime,
+        //   bonus:               payroll.bonus,
+        //   advances: payroll.advances,
+        //   netSalary:           payroll.netSalary,
+        //   netSalaryBeforeAdjustment: payroll.netSalary,
+        //   manualAdjustment:    { amount: 0, reason: null, appliedBy: null, appliedAt: null },
+        //   details:             payroll.details,
+        //   policyTimeline:      enrichedPolicies,
+        //   audit: {
+        //     source: payroll.audit?.source,
+        //     daily:  payroll.audit?.daily || [],
+        //   },
+        //   employeeSnapshot,
+        //   timezone:    tenantTz,
+        //   generatedAt: new Date(),
+        //   generatedBy: req.user._id,
+        // });
 
         return {
           userId: user._id.toString(),
@@ -885,7 +926,9 @@ exports.bulkApprovePayroll = async (req, res) => {
     refreshCarryTargets({ tenantId: req.tenantId, targets: carryTargets }); // fire-and-forget
 
     //Advance Notification
-    AdvanceNotification.sendInstallmentsDeducted({ tenantId: req.tenantId, runs: approvedRuns });
+    Promise.resolve()
+  .then(() => AdvanceNotification.sendInstallmentsDeducted({ tenantId: req.tenantId, runs: approvedRuns }))
+  .catch(err => console.error('[Payroll] advance notification failed:', err.message));
 
 
     const approved = results.filter(r => r.status === 'approved').length;
@@ -1084,7 +1127,12 @@ exports.approvePayroll = async (req, res) => {
         refreshCarryTargets({ tenantId: req.tenantId, targets: out.carryTargets }); // fire-and-forget
        
         //Advance Notification
-AdvanceNotification.sendInstallmentsDeducted({ tenantId: req.tenantId, runs: [out.run] });
+// AdvanceNotification.sendInstallmentsDeducted({ tenantId: req.tenantId, runs: [out.run] });
+
+
+Promise.resolve()
+  .then(() => AdvanceNotification.sendInstallmentsDeducted({ tenantId: req.tenantId, runs: [out.run]}))
+  .catch(err => console.error('[Payroll] advance notification failed:', err.message));
 
         return res.json({ payrollRun: out.run });
     }
@@ -1194,7 +1242,7 @@ exports.listPayrollRuns = async (req, res) => {
 
     const [runs, total] = await Promise.all([
       PayrollRun.find(query)
-        .select('user period status baseSalary deductions.total overtime.total bonus.total advances.total netSalary manualAdjustment.amount manualAdjustment.reason policyTimeline.policyId policyTimeline.version approvedAt generatedAt timezone')
+        .select('user period status baseSalary deductions.total overtime.total bonus.total advances.total allowances.total netSalary manualAdjustment.amount manualAdjustment.reason policyTimeline.policyId policyTimeline.version approvedAt generatedAt timezone')
 
         .populate({ path: 'user', select: 'name email branches departments',
           populate: [
@@ -1266,8 +1314,10 @@ exports.getPayrollStats = async (req, res) => {
 
     const y = Number(year), m = Number(month);
     const userQuery = await buildUserQuery(req, { branchId, departmentId, year: y, month: m });
-    const totalUsers = await User.countDocuments(userQuery);
-    const userIds    = await User.find(userQuery).select('_id').lean().then(u => u.map(x => x._id));
+    // const totalUsers = await User.countDocuments(userQuery);
+    // const userIds    = await User.find(userQuery).select('_id').lean().then(u => u.map(x => x._id));
+const userIds = await User.find(userQuery).select('_id').lean().then(u => u.map(x => x._id));
+const totalUsers = userIds.length;
 
     const [draft, approved, notGenerated] = await Promise.all([
       PayrollRun.countDocuments({ tenantId: req.tenantId, user: { $in: userIds }, 'period.year': y, 'period.month': m, status: 'draft' }),

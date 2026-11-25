@@ -1413,17 +1413,16 @@
 
 
 
-
-
 //  * generateUserExcel.js
 const ExcelJS = require('exceljs');
 
-const buildSummarySheet = require('./sheets/summarySheet');
-const buildLeavesSheet = require('./sheets/leavesSheet');
-const buildOvertimeSheet = require('./sheets/overtimeBonusSheet');
+const buildSummarySheet    = require('./sheets/summarySheet');
+const buildLeavesSheet     = require('./sheets/leavesSheet');
+const buildOvertimeSheet   = require('./sheets/overtimeBonusSheet');
+const buildAllowancesSheet = require('./sheets/allowancesSheet');
+const buildAdvancesSheet   = require('./sheets/advancesSheet');
 const buildAttendanceSheet = require('./sheets/attendanceSheet');
-const buildFeedbackSheet = require('./sheets/feedbackSheet');
-const buildAdvancesSheet = require('./sheets/advancesSheet');
+const buildFeedbackSheet   = require('./sheets/feedbackSheet');
 
 async function generateUserExcel(reportData, outputPath) {
   const wb = new ExcelJS.Workbook();
@@ -1431,6 +1430,7 @@ async function generateUserExcel(reportData, outputPath) {
   buildSummarySheet(wb, reportData);
   buildLeavesSheet(wb, reportData);
   buildOvertimeSheet(wb, reportData);
+  buildAllowancesSheet(wb, reportData);   // يتخطى نفسه لو مفيش بدلات
   buildAdvancesSheet(wb, reportData);
   buildAttendanceSheet(wb, reportData);
   buildFeedbackSheet(wb, reportData);

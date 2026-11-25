@@ -422,7 +422,7 @@ const HEADERS = [
   // payroll
   'Base\nSalary',
   'Deductions',
-  'Total\nDed.', 'Overtime', 'Bonus', 'Net\nSalary',
+  'Total\nDed.', 'Overtime', 'Bonus', 'Allowances','Net\nSalary',
   'Payroll\nStatus',
   // info
   'Holiday\nDays', 'Remote\nDays', 'Onsite\nDays', 'Original\nHire\nDate',
@@ -455,6 +455,7 @@ const COL_WIDTHS = [
   13, // 20 Total Ded.
   12, // 21 Overtime
   10, // 22 Bonus
+  12, //allowances
   14, // 23 Net Salary
   16, // 24 Payroll Status
   // info
@@ -469,7 +470,7 @@ const COL_WIDTHS = [
 const COL = HEADERS.length; // 27
 
 // Currency columns (1-based): Base Salary, Total Ded., OT, Bonus, Net Salary
-const CURRENCY_COLS = [18, 20, 21, 22, 23, 29, 30];
+const CURRENCY_COLS = [18, 20, 21, 22, 23, 24, 30, 31];
 
 /* ─────────────────────────────────────────────
    BUILD DATA ROW
@@ -513,12 +514,13 @@ function buildDataRow(ws, emp, idx, report) {
     ded.total                 ?? 0,   // 20
     pay.overtime?.total       ?? 0,   // 21
     pay.bonus?.total          ?? 0,   // 22
-    pay.netSalary             ?? 0,   // 23
-    PAYROLL_LBL[emp.payrollStatus] || emp.payrollStatus || '—', // 24
+    pay.allowances?.total ?? 0,        //23
+    pay.netSalary             ?? 0,   // 24
+    PAYROLL_LBL[emp.payrollStatus] || emp.payrollStatus || '—', // 25
     // info
-    met.holidayDays           ?? 0,   // 25
-    met.remoteWorkDays        ?? 0,   // 26
-    met.onsiteWorkDays        ?? 0,   // 27
+    met.holidayDays           ?? 0,   // 26
+    met.remoteWorkDays        ?? 0,   // 27
+    met.onsiteWorkDays        ?? 0,   // 28
     // emp.originalEmploymentStartDate
     //   ? fmtDate(emp.originalEmploymentStartDate, emp.employmentHistory?.[0]?.startTimezoneSnapshot || TZ)
     //   : '—',                           // 28
@@ -527,7 +529,7 @@ function buildDataRow(ws, emp, idx, report) {
     // التاريخ ده لاحقًا، عشان يفضل مطابق تمامًا لما دخله HR فعليًا
     // emp.originalEmploymentStartDate
     //   ? fmtDate(emp.originalEmploymentStartDate, emp.employmentHistory?.[0]?.startTimezoneSnapshot || emp.workTimezone || TZ)
-    //   : '—',                           // 28
+    //   : '—',                           // 29
 emp.originalEmploymentStartDate
   ? `${fmtDate(
       emp.originalEmploymentStartDate,
@@ -541,8 +543,8 @@ emp.originalEmploymentStartDate
     })`
   : '—',
 
-  pay.advances?.total ?? 0,   // 29
-  emp.advancesOutstanding ?? 0,   // 30
+  pay.advances?.total ?? 0,   // 30
+  emp.advancesOutstanding ?? 0,   // 31
 
 
   ]);
@@ -599,8 +601,8 @@ emp.originalEmploymentStartDate
   // Payroll status cell coloring (col 24)
   const statusColor = PAYROLL_FILL[emp.payrollStatus] || WHITE;
   const statusArgb  = statusColor.startsWith('FF') ? statusColor : `FF${statusColor}`;
-  row.getCell(24).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: statusArgb } };
-  row.getCell(24).font = { bold: true, size: 8.5, name: 'Arial' };
+  row.getCell(25).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: statusArgb } };
+  row.getCell(25).font = { bold: true, size: 8.5, name: 'Arial' };
 
   return row;
 }
@@ -614,6 +616,9 @@ function buildTotalsRow(ws, employees) {
   const dedSum = key => employees.reduce((s, e) => s + (e.payroll?.deductions?.[key] ?? 0), 0);
   const otSum  = ()  => employees.reduce((s, e) => s + (e.payroll?.overtime?.total   ?? 0), 0);
   const bonSum = ()  => employees.reduce((s, e) => s + (e.payroll?.bonus?.total      ?? 0), 0);
+
+  
+  const allowSum = () => employees.reduce((s, e) => s + (e.payroll?.allowances?.total ?? 0), 0);   
 
   // Totals for the merged "Attendance Issues" summary
   const totalLate     = sum('totalLateMinutes');
@@ -659,15 +664,16 @@ function buildTotalsRow(ws, employees) {
     fmtNum(dedSum('total')),                   // 20
     fmtNum(otSum()),                           // 21
     fmtNum(bonSum()),                          // 22
-    fmtNum(paySum('netSalary')),               // 23
-    '',                                        // 24 payroll status
-    fmtNum(sum('holidayDays'),           0),  // 25
-    fmtNum(sum('remoteWorkDays'),        0),  // 26
-    fmtNum(sum('onsiteWorkDays'),        0),  // 27
-    '',                                        // 28 — Original Hire Date (فارغة في صف الإجمالي)
-    fmtNum(employees.reduce((s, e) => s + (e.payroll?.advances?.total ?? 0), 0)),   // 29
+    fmtNum(allowSum()),             // 23
+    fmtNum(paySum('netSalary')),               // 24
+    '',                                        // 25 payroll status
+    fmtNum(sum('holidayDays'),           0),  // 26
+    fmtNum(sum('remoteWorkDays'),        0),  // 27
+    fmtNum(sum('onsiteWorkDays'),        0),  // 28
+    '',                                        // 29 — Original Hire Date (فارغة في صف الإجمالي)
+    fmtNum(employees.reduce((s, e) => s + (e.payroll?.advances?.total ?? 0), 0)),   // 30
 
-    fmtNum(employees.reduce((s, e) => s + (e.advancesOutstanding ?? 0), 0)),   // 30
+    fmtNum(employees.reduce((s, e) => s + (e.advancesOutstanding ?? 0), 0)),   // 31
 
   ]);
 
@@ -707,8 +713,8 @@ function buildHeaderRow(ws) {
   // Attendance columns (9–17) → slightly lighter blue
   for (let c = 9; c <= 17; c++) hRow.getCell(c).fill = fill('2E5FA3');
 
-  // Info columns (25–27) → grey-navy
-  for (let c = 25; c <= 27; c++) hRow.getCell(c).fill = fill('5B6E8C');
+   // Info columns (26–28) → grey-navy
+  for (let c = 26; c <= 28; c++) hRow.getCell(c).fill = fill('5B6E8C');
 
   return hRow;
 }

@@ -1129,12 +1129,12 @@ const endTz =
         fmtNum(pr.bonus.total),
       ],
 
-      [
-        'Not Employed Ded.',
-        fmtNum(pr.deductions.notEmployed ?? 0),
-        '',
-        '',
-      ],
+     [
+  'Not Employed Ded.',
+  fmtNum(pr.deductions.notEmployed ?? 0),
+  'Allowances Total',
+  fmtNum(pr.allowances?.total ?? 0),
+],
 [
         'Historical Import Ded.',
         fmtNum(pr.deductions.historical ?? 0),

@@ -174,6 +174,15 @@ const LOG_ACTIONS = [
 
 'createSalaryAdvance', 'disburseSalaryAdvance', 'cancelSalaryAdvance',
 'updatePayrollSettings', 'salaryAdvanceApplyIssue',
+
+'createAllowanceType',
+'updateAllowanceType',
+'createAllowanceAssignment',
+'reviseAllowanceAssignment',
+'endAllowanceAssignment',
+'cancelAllowanceAssignment',
+'bulkCreateAllowanceAssignments',
+
 ];
 
 const logSchema = new mongoose.Schema({

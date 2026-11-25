@@ -28,6 +28,8 @@ const {
   normalizeDay,
 } = require('../helpers/normalizeDay');
 
+const { buildPayrollRunDoc }   = require('../helpers/payroll/buildPayrollRunDoc');
+const { loadAllowanceContext } = require('../helpers/allowances/allowanceContext');
 
 const {
   isJobDueNow,
@@ -142,6 +144,7 @@ async function generateWithRetry(
   tenantId,
   year,
   month,
+  allowanceCtx,
   retries = MAX_RETRIES
 ) {
   for (
@@ -154,7 +157,9 @@ async function generateWithRetry(
         userId,
         tenantId,
         year,
-        month
+        month,
+         null,
+       { allowanceCtx }
       );
     } catch (err) {
       if (attempt === retries) {
@@ -186,6 +191,17 @@ module.exports = async function autoGeneratePayrollJob(job) {
    */
   const now = new Date();
 
+  const allowanceCtxCache = new Map();
+const getAllowanceCtx = (tenantId, year, month) => {
+  const k = `${tenantId}|${year}|${month}`;
+  if (!allowanceCtxCache.has(k)) {
+    allowanceCtxCache.set(k,
+      loadAllowanceContext({ tenantId, year, month })
+        .catch((e) => { allowanceCtxCache.delete(k); throw e; }));
+  }
+  return allowanceCtxCache.get(k);
+};
+
   console.log(
     `[AutoPayroll] Job started at ${now.toISOString()}`
   );
@@ -195,6 +211,7 @@ module.exports = async function autoGeneratePayrollJob(job) {
      Load Active Users
   ========================================================== */
 
+  
   const users = await User.find({
     // isActive: true,
     // currentEmploymentStatus: 'active',
@@ -337,6 +354,10 @@ const dueTenants = new Map();
         } = user;
 
 
+         const tenantKey = String(
+            tenantId || 'global'
+          );
+
         let year;
         let month;
 
@@ -346,9 +367,7 @@ const dueTenants = new Map();
              Tenant Context
           ================================================== */
 
-          const tenantKey = String(
-            tenantId || 'global'
-          );
+         
 
           const tenant = tenantMap.get(
             tenantKey
@@ -538,13 +557,13 @@ if (!employedDuringPayrollMonth) {
                Calculate Payroll
             ================================================= */
 
-            const payroll =
-              await generateWithRetry(
-                userId,
-                tenantId,
-                year,
-                month
-              );
+            // const payroll =
+            //   await generateWithRetry(
+            //     userId,
+            //     tenantId,
+            //     year,
+            //     month
+            //   );
 
 
             /* =================================================
@@ -554,67 +573,70 @@ if (!employedDuringPayrollMonth) {
                this payroll run for auditability.
             ================================================= */
 
-            const employeeSnapshot = {
-              name: user.name,
-              email: user.email,
-              phone: user.phone,
-              role: user.role,
+            // const employeeSnapshot = {
+            //   name: user.name,
+            //   email: user.email,
+            //   phone: user.phone,
+            //   role: user.role,
 
-              salary:
-                payroll.baseSalary,
-             workTimezone: user.workTimezone || null,
-            allowedTransitMinutes: user.allowedTransitMinutes ?? null,
-              workStartTime:
-                user.workStartTime,
+            //   salary:
+            //     payroll.baseSalary,
+            //  workTimezone: user.workTimezone || null,
+            // allowedTransitMinutes: user.allowedTransitMinutes ?? null,
+            //   workStartTime:
+            //     user.workStartTime,
 
-              workEndTime:
-                user.workEndTime,
+            //   workEndTime:
+            //     user.workEndTime,
 
-              workingDaysNames:
-                user.workingDaysNames,
+            //   workingDaysNames:
+            //     user.workingDaysNames,
 
-              workingHoursPerDay:
-                user.workingHoursPerDay,
+            //   workingHoursPerDay:
+            //     user.workingHoursPerDay,
 
-              requiredWorkingDays:
-                user.requiredWorkingDays,
+            //   requiredWorkingDays:
+            //     user.requiredWorkingDays,
 
-              isNightShift:
-                user.isNightShift,
+            //   isNightShift:
+            //     user.isNightShift,
 
-              employmentStartDate:
-                user.employmentStartDate,
+            //   employmentStartDate:
+            //     user.employmentStartDate,
 
-              employmentHistory:
-                user.employmentHistory,
+            //   employmentHistory:
+            //     user.employmentHistory,
 
-              branches:
-                (user.branches || []).map(
-                  (branch) => ({
-                    _id:
-                      branch._id ||
-                      branch,
+            //   branches:
+            //     (user.branches || []).map(
+            //       (branch) => ({
+            //         _id:
+            //           branch._id ||
+            //           branch,
 
-                    name:
-                      branch.name ||
-                      null,
-                  })
-                ),
+            //         name:
+            //           branch.name ||
+            //           null,
+            //       })
+            //     ),
 
-              departments:
-                (user.departments || []).map(
-                  (department) => ({
-                    _id:
-                      department._id,
+            //   departments:
+            //     (user.departments || []).map(
+            //       (department) => ({
+            //         _id:
+            //           department._id,
 
-                    name:
-                      department.name,
-                  })
-                ),
+            //         name:
+            //           department.name,
+            //       })
+            //     ),
 
-              adminScope:
-                user.adminScope,
-            };
+            //   adminScope:
+            //     user.adminScope,
+            // };
+
+const allowanceCtx = await getAllowanceCtx(tenantId, year, month);
+const payroll = await generateWithRetry(userId, tenantId, year, month, allowanceCtx);
 
 
             /* =================================================
@@ -626,94 +648,99 @@ if (!employedDuringPayrollMonth) {
                remains the final duplicate-safety mechanism.
             ================================================= */
 
-            await PayrollRun.create(
-              [
-                {
-                  tenantId,
-                  user: userId,
+//             await PayrollRun.create(
+//               [
+//                 {
+//                   tenantId,
+//                   user: userId,
 
-                  period: {
-                    year,
-                    month,
-                  },
+//                   period: {
+//                     year,
+//                     month,
+//                   },
 
-                  baseSalary:
-                    payroll.baseSalary,
+//                   baseSalary:
+//                     payroll.baseSalary,
 
-                  dailySalary:
-                    payroll.dailySalary,
+//                   dailySalary:
+//                     payroll.dailySalary,
 
-                  hourlySalary:
-                    payroll.hourlySalary,
+//                   hourlySalary:
+//                     payroll.hourlySalary,
 
-                  expectedWorkingDays:
-                    payroll.expectedWorkingDays,
+//                   expectedWorkingDays:
+//                     payroll.expectedWorkingDays,
 
-                  actualWorkingDays:
-                    payroll.actualWorkingDays,
+//                   actualWorkingDays:
+//                     payroll.actualWorkingDays,
 
-                  deductions:
-                    payroll.deductions,
+//                   deductions:
+//                     payroll.deductions,
 
-                  overtime:
-                    payroll.overtime,
+//                   overtime:
+//                     payroll.overtime,
 
-                  bonus:
-                    payroll.bonus,
-                 advances:
-                    payroll.advances, 
-                  netSalary:
-                    payroll.netSalary,
-
-
-                  /* =========================================
-                     Audit-safe salary baseline
-                  ========================================= */
-
-                  netSalaryBeforeAdjustment:
-                    payroll.netSalary,
-
-                  manualAdjustment: {
-                    amount: 0,
-                    reason: null,
-                    appliedBy: null,
-                    appliedAt: null,
-                  },
+//                   bonus:
+//                     payroll.bonus,
+//                  advances:
+//                     payroll.advances, 
+//                   netSalary:
+//                     payroll.netSalary,
 
 
-                  details:
-                    payroll.details,
+//                   /* =========================================
+//                      Audit-safe salary baseline
+//                   ========================================= */
 
-                  policyTimeline:
-                    payroll.audit?.policies ||
-                    [],
+//                   netSalaryBeforeAdjustment:
+//                     payroll.netSalary,
 
-                  audit: {
-  source:
-    payroll.audit?.source || null,
-
-  daily:
-    payroll.audit?.daily || [],
-
-  policies:
-    payroll.audit?.policies || [],
-},
+//                   manualAdjustment: {
+//                     amount: 0,
+//                     reason: null,
+//                     appliedBy: null,
+//                     appliedAt: null,
+//                   },
 
 
-                  employeeSnapshot,
+//                   details:
+//                     payroll.details,
+
+//                   policyTimeline:
+//                     payroll.audit?.policies ||
+//                     [],
+
+//                   audit: {
+//   source:
+//     payroll.audit?.source || null,
+
+//   daily:
+//     payroll.audit?.daily || [],
+
+//   policies:
+//     payroll.audit?.policies || [],
+// },
 
 
-                  generatedAt: now,
-                  timezone,
-                  generatedFrom:
-                    'system',
-                },
-              ],
-              {
-                session,
-              }
-            );
+//                   employeeSnapshot,
 
+
+//                   generatedAt: now,
+//                   timezone,
+//                   generatedFrom:
+//                     'system',
+//                 },
+//               ],
+//               {
+//                 session,
+//               }
+//             );
+
+await PayrollRun.create([buildPayrollRunDoc({
+  tenantId, userId, year, month, payroll, user,
+  policies: payroll.audit?.policies || [],
+  timezone, generatedAt: now,
+})], { session });
 
             await session.commitTransaction();
 

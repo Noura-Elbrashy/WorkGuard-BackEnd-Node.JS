@@ -24,6 +24,11 @@ const calcExpectedWorkingDays = require('./calcExpectedWorkingDays');
 const Branch = require('../models/Branch');
 const Tenant = require('../models/Tenant');
 
+
+const { partialMonthFactor } = require('./payroll/partialMonthFactor');
+const { loadAllowanceContext }  = require('./allowances/allowanceContext');
+const { resolveUserAllowances } = require('./allowances/resolveUserAllowances');
+const { calcAllowances }        = require('./allowances/calcAllowances');
 /* ============================================================
    🔁 Decision Resolver — SOURCE OF TRUTH
 ============================================================ */
@@ -47,17 +52,17 @@ function resolveDecision(summary) {
 partialMonthFactor
 ============================================================
 */ 
-const PARTIAL_MONTH_MODES = ['prorate', 'none', 'full'];
+// const PARTIAL_MONTH_MODES = ['prorate', 'none', 'full'];
 
-function partialMonthFactor(rule, employmentRatio) {
-  if (employmentRatio >= 1) return 1;
+// function partialMonthFactor(rule, employmentRatio) {
+//   if (employmentRatio >= 1) return 1;
 
-  const mode = PARTIAL_MONTH_MODES.includes(rule?.partialMonth) ? rule.partialMonth : 'prorate';
+//   const mode = PARTIAL_MONTH_MODES.includes(rule?.partialMonth) ? rule.partialMonth : 'prorate';
 
-  if (mode === 'none') return 0;
-  if (mode === 'full') return 1;
-  return employmentRatio;
-}
+//   if (mode === 'none') return 0;
+//   if (mode === 'full') return 1;
+//   return employmentRatio;
+// }
 /* ============================================================
    🧾 calcPayrollForUser
    ✅ tenantId parameter مضاف
@@ -65,7 +70,7 @@ function partialMonthFactor(rule, employmentRatio) {
 
 
 // timezone: للعرض في الـ response فقط — الحسابات بتستخدم workTimezone
-async function calcPayrollForUser(userId, tenantId, year, month,timezone = null) {
+async function calcPayrollForUser(userId, tenantId, year, month,timezone = null, options = {}) {
   if (!userId) throw new Error('userId is required');
 
   year  = Number(year);
@@ -121,14 +126,15 @@ const effectiveDeptId = isMultiDepartmentUser
 
 // const tz = user.workTimezone || tenantTZ;
 
-const tenant = await Tenant.findById(tenantId).select('timezone').lean();
+const tenant = options.tenant || await Tenant.findById(tenantId).select('timezone').lean();
 
  const tenantTZ = resolveTimezone(null, tenant);
 
 // ✅ لو الموظف في فرع واحد بس، نجيب توقيته ونراعيه — نفس منطق resolveTimezone الموحّد
 const isSingleBranchUser = Array.isArray(user.branches) && user.branches.length === 1;
 const userBranchDoc = isSingleBranchUser
-  ? await Branch.findById(user.branches[0]).select('timezone').lean()
+  ? (options.branchesById?.get(String(user.branches[0]))
+      ?? await Branch.findById(user.branches[0]).select('timezone').lean())
   : null;
 
 const tz = user.workTimezone || resolveTimezone(userBranchDoc, tenant);
@@ -313,6 +319,8 @@ let notEmployedDays = 0;   // منها: أيام قبل التعيين / بعد 
    let historicalDeduction = 0;
    let historicalOvertimeAmount = 0;
    let historicalBonusAmount = 0;
+
+   let remoteWorkingDays = 0;
 
   const dailyBreakdown  = [];
   const policyTimelineMap = new Map();
@@ -791,6 +799,8 @@ row.deductions.absence = Number(absenceAmount.toFixed(2));
 
     /* ===== Working Day ===== */
     actualWorkingDays++;
+    if (summary.workMode === 'REMOTE') remoteWorkingDays++;
+
     const rates = snap?.rates || {};
     const late    = ((summary.totalLateMinutes        || 0) / 60) * hourlySalary * (rates.latePerMinute        || 0);
     const early   = ((summary.totalEarlyLeaveMinutes  || 0) / 60) * hourlySalary * (rates.earlyLeavePerMinute  || 0);
@@ -978,7 +988,9 @@ const employmentRatio =
   // ثابت جوه كل bonusSnapshot — نفس مبدأ سياسة الحضور بالظبط
   let bonusBranchName = null;
   if (bonusPolicy?.scope === 'branch' && bonusPolicy?.scopeId) {
-    const bonusBranchDoc = await Branch.findById(bonusPolicy.scopeId).select('name').lean();
+    const bonusBranchDoc = options.branchesById?.get(String(bonusPolicy.scopeId))
+  ?? await Branch.findById(bonusPolicy.scopeId).select('name').lean();
+  
     bonusBranchName = bonusBranchDoc?.name || null;
   }
 
@@ -1330,10 +1342,30 @@ policySnapshot: {
       status: 'approved', policySnapshot: null, date: null,
     });
   }
+
+
+
+
+  //allowance
+  const allowanceCtx = options.allowanceCtx
+  || await loadAllowanceContext({ tenantId, year, month });
+
+const allowances = calcAllowances(
+  resolveUserAllowances(allowanceCtx, user).applied,
+  {
+    baseSalary, employmentRatio, expectedWorkingDays,
+    actualWorkingDays, remoteWorkingDays, paidLeaveDays,
+    absences, approvedUnpaidDays,
+  }
+);
+
+
   /* =========================
      🧮 Net Salary
   ========================= */
-  const netBeforeAdvances = baseSalary - totalDeductions + totalOvertimeAmount + totalBonusAmount;
+  const netBeforeAdvances =
+  baseSalary - totalDeductions + totalOvertimeAmount + totalBonusAmount + allowances.total;
+
 const advances = await calcAdvanceDeductions({
   tenantId, userId, year, month, available: netBeforeAdvances,
 });
@@ -1395,6 +1427,8 @@ overtime: {
   total:     Number(advances.total.toFixed(2)),
   breakdown: advances.breakdown,
 },
+
+allowances: { total: Number(allowances.total.toFixed(2)), breakdown: allowances.breakdown },
 
     netSalary: Number(netSalary.toFixed(2)),
     bonusPolicySnapshot,

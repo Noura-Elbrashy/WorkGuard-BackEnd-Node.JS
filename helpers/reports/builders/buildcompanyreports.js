@@ -1,492 +1,4 @@
 
-
-
-
-
-
-
-// /* ============================================================
-//    helpers/reports/buildCompanyReports.js
-//    ✅ Multi-tenant SaaS — tenantId في كل query بدون استثناء
-//    ✅ المنطق الأصلي محفوظ 100%
-//    ============================================================ */
-
-// const mongoose               = require('mongoose');
-// const User                   = require('../../models/User');
-// const PayrollRun             = require('../../models/PayrollRun');
-// const DailyAttendanceSummary = require('../../models/DailyAttendanceSummary');
-// const scopeGuard             = require('../../security/scopeGuard');
-
-// const { emptyAttendanceStats, accumulateDayIntoStats, roundObject } = require('./reportHelpers');
-
-// const DEFAULT_PAGE_SIZE   = Number(process.env.REPORT_PAGE_SIZE    || 50);
-// const MAX_PAGE_SIZE       = Number(process.env.REPORT_MAX_PAGE_SIZE || 200);
-// const DEFAULT_TOP_LIMIT   = Number(process.env.REPORT_TOP_LIMIT    || 10);
-// const MAX_PARALLEL_MONTHS = 3;
-
-// /* ============================================================
-//    DATE HELPERS
-// ============================================================ */
-// // function monthStart(y, m) { return new Date(y, m - 1, 1, 0, 0, 0, 0); }
-// // function monthEnd(y, m)   { return new Date(y, m,     1, 0, 0, 0, 0); }
-
-// // ✅ بعد
-// function monthStart(y, m) { return new Date(Date.UTC(y, m - 1, 1, 0, 0, 0, 0)); }
-// function monthEnd(y, m)   { return new Date(Date.UTC(y, m,     1, 0, 0, 0, 0)); }
-
-// /* ============================================================
-//    USER FILTER BUILDER
-// ============================================================ */
-// function buildUserFilter(branchId, departmentId, tenantId) {
-//   const filter = { currentEmploymentStatus: 'active' };
-//   // ✅ tenantId في الـ filter
-//   if (tenantId) filter.tenantId = tenantId;
-//   if (branchId     && branchId     !== 'all') filter.branches    = new mongoose.Types.ObjectId(String(branchId));
-//   if (departmentId && departmentId !== 'all') filter.departments = new mongoose.Types.ObjectId(String(departmentId));
-//   return filter;
-// }
-
-// /* ============================================================
-//    FETCH PAYROLL RUNS — single query
-//    ✅ tenantId في الـ PayrollRun query
-// ============================================================ */
-// async function fetchPayrollRunsForUsers(userIds, year, month, approvedOnly, tenantId) {
-//   const query = {
-//     user:           { $in: userIds },
-//     'period.year':  year,
-//     'period.month': month,
-//   };
-//   if (approvedOnly) query.status = 'approved';
-//   // ✅ tenantId في الـ query
-//   if (tenantId) query.tenantId = tenantId;
-
-//   const runs = await PayrollRun.find(query).sort({ createdAt: -1 }).lean();
-
-//   const map = new Map();
-//   for (const run of runs) {
-//     const uid = run.user.toString();
-//     if (!map.has(uid)) map.set(uid, run);
-//   }
-//   return map;
-// }
-
-// /* ============================================================
-//    FETCH ATTENDANCE STATS — single query
-//    ✅ tenantId في الـ DailyAttendanceSummary query
-// ============================================================ */
-// async function fetchAttendanceForUsers(userIds, year, month, tenantId) {
-//   const start = monthStart(year, month);
-//   const end   = monthEnd(year, month);
-
-//   const query = { user: { $in: userIds }, date: { $gte: start, $lt: end } };
-//   // ✅ tenantId في الـ query
-//   if (tenantId) query.tenantId = tenantId;
-
-//   const days = await DailyAttendanceSummary.find(query).lean();
-
-//   const map = new Map();
-//   for (const day of days) {
-//     const uid = day.user.toString();
-//     if (!map.has(uid)) map.set(uid, []);
-//     map.get(uid).push(day);
-//   }
-//   return map;
-// }
-
-// /* ============================================================
-//    NORMALISE PayrollRun → report shape
-// ============================================================ */
-// function normaliseStoredPayroll(run) {
-//   if (!run) return null;
-//   return {
-//     id:     String(run._id),
-//     status: run.status || 'draft',
-//     baseSalary:          run.baseSalary          ?? 0,
-//     dailySalary:         run.dailySalary         ?? 0,
-//     hourlySalary:        run.hourlySalary        ?? 0,
-//     netSalary:           run.netSalary           ?? 0,
-//     expectedWorkingDays: run.expectedWorkingDays ?? 0,
-//     actualWorkingDays:   run.actualWorkingDays   ?? 0,
-//     deductions: {
-//       absence:    run.deductions?.absence    ?? 0,
-//       late:       run.deductions?.late       ?? 0,
-//       earlyLeave: run.deductions?.earlyLeave ?? 0,
-//       transit:    run.deductions?.transit    ?? 0,
-//       total:      run.deductions?.total      ?? 0,
-//     },
-//     overtime: { total: run.overtime?.total ?? 0, breakdown: run.overtime?.breakdown ?? [] },
-//     bonus:    { total: run.bonus?.total    ?? 0, breakdown: run.bonus?.breakdown    ?? [] },
-//     details: {
-//       paidLeaveDays:      run.details?.paidLeaveDays      ?? 0,
-//       approvedUnpaidDays: run.details?.approvedUnpaidDays ?? 0,
-//       absences:           run.details?.absences           ?? 0,
-//       lateDeductionDays:  run.details?.lateDeductionDays  ?? 0,
-//     },
-//     generatedAt: run.generatedAt || null,
-//     approvedAt:  run.approvedAt  || null,
-//   };
-// }
-
-// /* ============================================================
-//    COMPANY TOTALS
-// ============================================================ */
-// function emptyCompanyTotals() {
-//   return {
-//     baseSalary: 0, netSalary: 0, totalDeductions: 0,
-//     absenceDeduction: 0, lateDeduction: 0, earlyDeduction: 0,
-//     transitDeduction: 0, overtimeTotal: 0, bonusTotal: 0,
-//     expectedWorkingDays: 0, actualWorkingDays: 0,
-//     workingDays: 0, paidLeaveDays: 0, unpaidLeaveDays: 0,
-//     absentDays: 0, holidayDays: 0, nonWorkingDays: 0,
-//     invalidDays: 0, remoteWorkDays: 0, onsiteWorkDays: 0,
-//     totalLateMinutes: 0, totalEarlyLeaveMinutes: 0,
-//     totalTransitDeductionMinutes: 0,
-//     totalEarlyArrivalMinutes: 0, totalLateDepartureMinutes: 0,
-//   };
-// }
-
-// function accumulateIntoCompany(totals, payroll, attStats) {
-//   if (payroll) {
-//     totals.baseSalary          += payroll.baseSalary;
-//     totals.netSalary           += payroll.netSalary;
-//     totals.totalDeductions     += payroll.deductions.total;
-//     totals.absenceDeduction    += payroll.deductions.absence;
-//     totals.lateDeduction       += payroll.deductions.late;
-//     totals.earlyDeduction      += payroll.deductions.earlyLeave;
-//     totals.transitDeduction    += payroll.deductions.transit;
-//     totals.overtimeTotal       += payroll.overtime?.total ?? 0;
-//     totals.bonusTotal          += payroll.bonus?.total    ?? 0;
-//     totals.expectedWorkingDays += payroll.expectedWorkingDays;
-//     totals.actualWorkingDays   += payroll.actualWorkingDays;
-//   }
-//   totals.workingDays     += attStats.workingDays;
-//   totals.paidLeaveDays   += attStats.paidLeaveDays;
-//   totals.unpaidLeaveDays += attStats.unpaidLeaveDays;
-//   totals.absentDays      += attStats.absentDays;
-//   totals.holidayDays     += attStats.holidayDays;
-//   totals.nonWorkingDays  += attStats.nonWorkingDays;
-//   totals.invalidDays     += attStats.invalidDays;
-//   totals.remoteWorkDays  += attStats.remoteWorkDays;
-//   totals.onsiteWorkDays  += attStats.onsiteWorkDays;
-//   totals.totalLateMinutes             += attStats.totalLateMinutes;
-//   totals.totalEarlyLeaveMinutes       += attStats.totalEarlyLeaveMinutes;
-//   totals.totalTransitDeductionMinutes += attStats.totalTransitDeductionMinutes;
-//   totals.totalEarlyArrivalMinutes     += attStats.totalEarlyArrivalMinutes;
-//   totals.totalLateDepartureMinutes    += attStats.totalLateDepartureMinutes;
-// }
-
-// /* ============================================================
-//    RANKINGS
-// ============================================================ */
-// function buildRankings(employees, topLimit) {
-//   const top = arr => [...arr].slice(0, topLimit);
-//   const withPayroll    = employees.filter(e => e.payroll);
-//   const commitmentScore = e =>
-//     e.metrics.workingDays - e.metrics.unpaidLeaveDays -
-//     (e.metrics.totalLateMinutes + e.metrics.totalEarlyLeaveMinutes) / 60;
-
-//   return {
-//     topLate: top([...employees].sort((a,b) => b.metrics.totalLateMinutes - a.metrics.totalLateMinutes))
-//       .map(e => ({ userId:e.userId, name:e.name, totalLateMinutes:e.metrics.totalLateMinutes })),
-//     topAbsent: top([...employees].sort((a,b) => b.metrics.absentDays - a.metrics.absentDays))
-//       .map(e => ({ userId:e.userId, name:e.name, absentDays:e.metrics.absentDays })),
-//     topCommitted: top([...employees].sort((a,b) => commitmentScore(b) - commitmentScore(a)))
-//       .map(e => ({ userId:e.userId, name:e.name, workingDays:e.metrics.workingDays, score:Number(commitmentScore(e).toFixed(2)) })),
-//     topOvertime: top([...withPayroll].filter(e => (e.payroll.overtime?.total ?? 0) > 0).sort((a,b) => (b.payroll.overtime?.total??0) - (a.payroll.overtime?.total??0)))
-//       .map(e => ({ userId:e.userId, name:e.name, overtimeTotal:e.payroll.overtime?.total ?? 0 })),
-//     topBonus: top([...withPayroll].filter(e => (e.payroll.bonus?.total ?? 0) > 0).sort((a,b) => (b.payroll.bonus?.total??0) - (a.payroll.bonus?.total??0)))
-//       .map(e => ({ userId:e.userId, name:e.name, bonusTotal:e.payroll.bonus?.total ?? 0 })),
-//   };
-// }
-
-// /* ============================================================
-//    buildCompanyMonthReport
-//    ✅ tenantId parameter مضاف
-// ============================================================ */
-// async function buildCompanyMonthReport({
-//   tenantId,
-//   year, month,
-//   branchId, departmentId,
-//   admin,
-//   payrollApprovedOnly = true,
-//   page     = 1,
-//   limit    = DEFAULT_PAGE_SIZE,
-//   topLimit = DEFAULT_TOP_LIMIT,
-//   includeDays = false,
-// }) {
-//   const y = Number(year), m = Number(month);
-//   if (!Number.isInteger(y) || y < 2000 || y > 2100 || !Number.isInteger(m) || m < 1 || m > 12)
-//     throw new Error('buildCompanyMonthReport: invalid year or month');
-
-//   const pageNum  = Math.max(Number(page)  || 1, 1);
-//   const pageSize = Math.min(Number(limit) || DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
-//   const skip     = (pageNum - 1) * pageSize;
-
-//   // ✅ tenantId في الـ user filter
-//   let userFilter = buildUserFilter(branchId, departmentId, tenantId);
-
-//   const scopedUserIds = await scopeGuard.getScopedUserIds(admin);
-//   if (scopedUserIds) userFilter._id = { $in: scopedUserIds };
-
-//   const totalEmployees = await User.countDocuments(userFilter);
-
-//   const users = await User.find(userFilter)
-//     .sort({ name: 1 }).skip(skip).limit(pageSize)
-//     .populate('branches', 'name').populate('departments', 'name').lean();
-
-//   const userIds = users.map(u => u._id);
-
-//   // ✅ tenantId في الـ PayrollRun status query
-//   const payrollStatusQuery = {
-//     user:           { $in: userIds },
-//     'period.year':  year,
-//     'period.month': month,
-//   };
-//   if (tenantId) payrollStatusQuery.tenantId = tenantId;
-
-//   const payrollRuns = await PayrollRun.find(payrollStatusQuery).select('user status').lean();
-//   const payrollStatusMap = new Map(payrollRuns.map(r => [r.user.toString(), r.status]));
-
-//   // ✅ tenantId ممرر لكل الـ fetch functions
-//   const [payrollMap, attendanceMap] = await Promise.all([
-//     fetchPayrollRunsForUsers(userIds, y, m, payrollApprovedOnly, tenantId),
-//     fetchAttendanceForUsers(userIds, y, m, tenantId),
-//   ]);
-
-//     const employees = []; // single branch
-//     const multiBranchEmployees = []; 
-//     const multiBranchTotals = emptyCompanyTotals();  
-//      const skipped       = [];
-//   const companyTotals = emptyCompanyTotals();
-
-//   for (const user of users) {
-//     const uid    = user._id.toString();
-//     const runRaw = payrollMap.get(uid);
-//     const days   = attendanceMap.get(uid) || [];
-
-//     if (payrollApprovedOnly && !runRaw) {
-//       skipped.push({ userId: uid, name: user.name, reason: 'no_approved_payroll' });
-//       continue;
-//     }
-
-//     const attStats = emptyAttendanceStats();
-//     for (const d of days) accumulateDayIntoStats(attStats, d);
-//     attStats.remoteWorkDays = days.filter(d => d.decisionType === 'WORKING_DAY' && d.workMode === 'REMOTE').length;
-//     attStats.onsiteWorkDays = days.filter(d => d.decisionType === 'WORKING_DAY' && d.workMode !== 'REMOTE').length;
-//     roundObject(attStats);
-
-//     const payroll       = normaliseStoredPayroll(runRaw);
-//     const payrollStatus = payrollStatusMap.get(uid) || 'not_generated';
-
-//     // employees.push({
-//     //   userId:      uid,
-//     //   name:        user.name,
-//     //   email:       user.email,
-//     //   branches:    (user.branches    || []).map(b => ({ id: b._id, name: b.name })),
-//     //   departments: (user.departments || []).map(d => ({ id: d._id, name: d.name })),
-//     //   payroll, payrollStatus, metrics: attStats,
-//     //   ...(includeDays && { days }),
-//     // });
-
-//     // accumulateIntoCompany(companyTotals, payroll, attStats);
-
-// const employeeData = {
-//   userId: uid,
-//   name: user.name,
-//   email: user.email,
-//   branches: (user.branches || []).map(b => ({ id: b._id, name: b.name })),
-//   departments: (user.departments || []).map(d => ({ id: d._id, name: d.name })),
-//   payroll,
-//   payrollStatus,
-//   metrics: attStats,
-//   ...(includeDays && { days }),
-// };
-
-// const isMultiBranch = (user.branches || []).length > 1;
-
-// if (isMultiBranch) {
-//   // 👇 جدول منفصل
-//   multiBranchEmployees.push(employeeData);
-
-//   // 👇 totals منفصلة
-//   accumulateIntoCompany(multiBranchTotals, payroll, attStats);
-
-// } else {
-//   // 👇 الجدول الأساسي
-//   employees.push(employeeData);
-
-//   // 👇 totals الشركة
-//   accumulateIntoCompany(companyTotals, payroll, attStats);
-// }
-
-//   }
-
-// roundObject(companyTotals);
-// roundObject(multiBranchTotals);
-
-
-//   return {
-//     period:   { year: y, month: m },
-//     branchId: branchId     || 'all',
-//     deptId:   departmentId || 'all',
-//     // totals:   companyTotals,
-//     // employees,
-//     employees, // single branch
-// multiBranchEmployees, 
-
-// totals: companyTotals,
-// multiBranchTotals, 
-
-//     rankings: buildRankings(employees, topLimit),
-//     skipped:  skipped.length ? skipped : undefined,
-//     pagination: {
-//       page: pageNum, limit: pageSize, total: totalEmployees,
-//       totalPages: Math.ceil(totalEmployees / pageSize),
-//       hasMore:    pageNum * pageSize < totalEmployees,
-      
-//     },
-//     meta: {
-//      totalUsersMatched: totalEmployees,
-//   totalUsersIncluded: employees.length,
-//   totalUsersSkipped: skipped.length,
-//   multiBranchUsersCount: multiBranchEmployees.length,
-//   note: 'Multi-branch employees are excluded from main totals to avoid duplication',
-//   payrollApprovedOnly,
-//   includeDays,
-//   generatedAt: new Date(),
-//     },
-//   };
-// }
-
-// /* ============================================================
-//    buildCompanyYearReport
-//    ✅ tenantId ممرر لكل الـ month reports
-// ============================================================ */
-// async function buildCompanyYearReport({
-//   tenantId,
-//   year, branchId, departmentId,
-//   admin,
-//   payrollApprovedOnly = true,
-//   topLimit  = DEFAULT_TOP_LIMIT,
-//   page      = 1,
-//   limit     = DEFAULT_PAGE_SIZE,
-//   includeDays = false,
-// }) {
-//   const y = Number(year);
-//   if (!Number.isInteger(y) || y < 2000 || y > 2100)
-//     throw new Error('buildCompanyYearReport: invalid year');
-
-//   const allMonths  = Array.from({ length: 12 }, (_, i) => i + 1);
-//   const months     = [];
-//   const yearTotals = emptyCompanyTotals();
-//   const empYearMap = new Map();
-
-//   for (let i = 0; i < allMonths.length; i += MAX_PARALLEL_MONTHS) {
-//     const batch = allMonths.slice(i, i + MAX_PARALLEL_MONTHS);
-
-//     const settled = await Promise.allSettled(
-//       // ✅ tenantId ممرر لكل month report
-//       batch.map(m => buildCompanyMonthReport({
-//         tenantId,
-//         year: y, month: m,
-//         branchId, departmentId, admin,
-//         payrollApprovedOnly,
-//         page: 1, limit: 9999,
-//         topLimit, includeDays,
-//       }))
-//     );
-
-//     settled.forEach((result, idx) => {
-//       const m = batch[idx];
-//       if (result.status === 'rejected') {
-//         console.error(`[buildCompanyYearReport] ❌ month ${m}:`, result.reason?.message);
-//         months.push({ month: m, error: result.reason?.message });
-//         return;
-//       }
-
-//       const monthReport = result.value;
-//       months.push({ month: m, totals: monthReport.totals, skipped: monthReport.skipped, meta: monthReport.meta });
-
-//       for (const key of Object.keys(yearTotals)) {
-//         if (typeof monthReport.totals[key] === 'number')
-//           yearTotals[key] = (yearTotals[key] || 0) + monthReport.totals[key];
-//       }
-
-//       for (const emp of monthReport.employees) {
-//         if (!empYearMap.has(emp.userId)) {
-//           empYearMap.set(emp.userId, {
-//             userId: emp.userId, name: emp.name, email: emp.email,
-//             branches: emp.branches, departments: emp.departments,
-//             metrics: emptyAttendanceStats(),
-//             payroll: { baseSalary:0, netSalary:0, deductions:{absence:0,late:0,earlyLeave:0,transit:0,total:0}, overtime:{total:0}, bonus:{total:0}, expectedWorkingDays:0, actualWorkingDays:0 },
-//           });
-//         }
-
-//         const entry = empYearMap.get(emp.userId);
-//         for (const k of Object.keys(entry.metrics))
-//           entry.metrics[k] = (entry.metrics[k] || 0) + (emp.metrics[k] || 0);
-
-//         if (emp.payroll) {
-//           const ep = entry.payroll, mp = emp.payroll;
-//           ep.baseSalary            += mp.baseSalary;
-//           ep.netSalary             += mp.netSalary;
-//           ep.deductions.absence    += mp.deductions.absence;
-//           ep.deductions.late       += mp.deductions.late;
-//           ep.deductions.earlyLeave += mp.deductions.earlyLeave;
-//           ep.deductions.transit    += mp.deductions.transit;
-//           ep.deductions.total      += mp.deductions.total;
-//           ep.overtime.total        += mp.overtime?.total ?? 0;
-//           ep.bonus.total           += mp.bonus?.total    ?? 0;
-//           ep.expectedWorkingDays   += mp.expectedWorkingDays;
-//           ep.actualWorkingDays     += mp.actualWorkingDays;
-//         }
-//       }
-//     });
-//   }
-
-//   months.sort((a, b) => a.month - b.month);
-//   roundObject(yearTotals);
-
-//   const allEmployees = Array.from(empYearMap.values());
-//   const pageNum  = Math.max(Number(page)  || 1, 1);
-//   const pageSize = Math.min(Number(limit) || DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
-//   const pagedEmps = allEmployees.slice((pageNum-1)*pageSize, pageNum*pageSize);
-
-//   return {
-//     period:   { year: y },
-//     branchId: branchId     || 'all',
-//     deptId:   departmentId || 'all',
-//     totals:   yearTotals,
-//     months, employees: pagedEmps,
-//     rankings: buildRankings(allEmployees, topLimit),
-//     pagination: {
-//       page: pageNum, limit: pageSize, total: allEmployees.length,
-//       totalPages: Math.ceil(allEmployees.length / pageSize),
-//       hasMore:    pageNum * pageSize < allEmployees.length,
-//     },
-//     meta: { payrollApprovedOnly, includeDays, generatedAt: new Date() },
-//   };
-// }
-
-// module.exports = { buildCompanyMonthReport, buildCompanyYearReport };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 /* ══════════════════════════════════════════════════════════════
    buildCompanyReports.js  —  v3 Professional
 
@@ -841,6 +353,8 @@ function normaliseStoredPayroll(run) {
     advances: { 
       total: run.advances?.total ?? 0, breakdown: run.advances?.breakdown ?? []
      },
+     allowances: { total: run.allowances?.total ?? 0 },   // total فقط على مستوى الشركة (الـ breakdown هيبوّظ حجم الـ JSON)
+
     details: {
       paidLeaveDays:      run.details?.paidLeaveDays      ?? 0,
       approvedUnpaidDays: run.details?.approvedUnpaidDays ?? 0,
@@ -857,8 +371,12 @@ function normaliseStoredPayroll(run) {
 ────────────────────────────────────────────────────────── */
 function emptyCompanyTotals() {
   return {
-    baseSalary: 0, netSalary: 0, totalDeductions: 0,
-    absenceDeduction: 0, lateDeduction: 0, earlyDeduction: 0,
+    baseSalary: 0, 
+    netSalary: 0,
+     totalDeductions: 0,
+    absenceDeduction: 0, 
+    lateDeduction: 0,
+     earlyDeduction: 0,
     transitDeduction: 0,
     gapDeduction: 0,
     notEmployedDeduction: 0,
@@ -869,18 +387,25 @@ totalGapMinutes: 0,
 totalGapDeductionMinutes: 0,
 
 
-    overtimeTotal: 0, bonusTotal: 0,
+    overtimeTotal: 0,
+     bonusTotal: 0,
     advancesTotal: 0,
+    allowancesTotal: 0,
     expectedWorkingDays: 0, actualWorkingDays: 0,
-    workingDays: 0, paidLeaveDays: 0, unpaidLeaveDays: 0,
-    absentDays: 0, holidayDays: 0, nonWorkingDays: 0,
+    workingDays: 0,
+     paidLeaveDays: 0,
+      unpaidLeaveDays: 0,
+    absentDays: 0,
+     holidayDays: 0,
+      nonWorkingDays: 0,
     invalidDays: 0, 
     daysWithInvalidRecords: 0,
 daysWithIncompleteRecords: 0,
 daysWithBreakViolations: 0,
 daysWithNoViolations: 0,
 
-    remoteWorkDays: 0, onsiteWorkDays: 0,
+    remoteWorkDays: 0,
+     onsiteWorkDays: 0,
     totalLateMinutes: 0, totalEarlyLeaveMinutes: 0,
     totalTransitDeductionMinutes: 0,
     totalEarlyArrivalMinutes: 0, totalLateDepartureMinutes: 0,
@@ -913,6 +438,7 @@ totals.manualAdjustmentTotal +=
     totals.overtimeTotal       += payroll.overtime?.total ?? 0;
     totals.bonusTotal          += payroll.bonus?.total    ?? 0;
     totals.advancesTotal += payroll.advances?.total ?? 0;
+    totals.allowancesTotal += payroll.allowances?.total ?? 0;
 
     totals.expectedWorkingDays += payroll.expectedWorkingDays;
     totals.actualWorkingDays   += payroll.actualWorkingDays;
@@ -1092,6 +618,23 @@ topDeductions: top(
   // };
 }
 
+//تجميع البدلات
+
+function accumulateAllowancesByType(map, runRaw) {
+  for (const line of runRaw?.allowances?.breakdown || []) {
+    const key = line.typeId || line.code;
+    let e = map.get(key);
+    if (!e) map.set(key, (e = { typeId: line.typeId, code: line.code, name: line.name, totalCents: 0, employees: 0 }));
+    e.totalCents += Math.round((Number(line.amount) || 0) * 100);
+    e.employees++;
+  }
+}
+
+const finalizeAllowancesByType = (map) =>
+  [...map.values()]
+    .map(({ totalCents, ...rest }) => ({ ...rest, total: totalCents / 100 }))
+    .sort((a, b) => b.total - a.total);
+
 /* ══════════════════════════════════════════════════════════════
    buildCompanyMonthReport
 
@@ -1218,6 +761,8 @@ const allEligibleIds = eligibleUsers.map(u => u._id);
   const employees     = [];
   const skipped       = [];
   const companyTotals = emptyCompanyTotals();
+
+  const allowancesByType = new Map();
 
   for (const user of usersToProcess) {
     const uid    = user._id.toString();
@@ -1363,6 +908,9 @@ primaryBranch:
 
     /* ✅ Each employee counted ONCE — no branch duplication */
     accumulateIntoTotals(companyTotals, payroll, attStats);
+
+    if (runRaw) accumulateAllowancesByType(allowancesByType, runRaw);
+
   }
 
   roundObject(companyTotals);
@@ -1383,6 +931,11 @@ const pagedEmployees = fetchAll ? employees : employees.slice(skip, skip + pageS
     rankings: buildRankings(employees, topLimit),
     
     advancesSummary: summariseOutstanding(outstandingMap),
+
+    allowancesSummary: {
+  total: companyTotals.allowancesTotal,
+  byType: finalizeAllowancesByType(allowancesByType),
+},
 
     skipped:  skipped.length ? skipped : undefined,
     pagination: {
@@ -1469,6 +1022,7 @@ const tz = reportContext.timezone;
   const months     = [];
   const yearTotals = emptyCompanyTotals();
   const empYearMap = new Map(); // userId → aggregated data
+  const yearAllowancesByType = new Map();
 const eligibleMonthsMap = new Map(); // userId → عدد الشهور اللي كان متعيّن فيها
 
 
@@ -1516,6 +1070,13 @@ const eligibleMonthsMap = new Map(); // userId → عدد الشهور اللي 
         },
       });
 
+for (const t of monthReport.allowancesSummary?.byType || []) {
+  const key = t.typeId || t.code;
+  const e = yearAllowancesByType.get(key) || { typeId: t.typeId, code: t.code, name: t.name, totalCents: 0, employees: 0 };
+  e.totalCents += Math.round(t.total * 100);
+  e.employees  += t.employees;          // في السنوي = employee-months
+  yearAllowancesByType.set(key, e);
+}
 
       // شهور الموظف المؤهل لكن payroll بتاعه مش approved → تتحسب كشهر مؤهل
 for (const sk of monthReport.skipped || []) {
@@ -1571,6 +1132,7 @@ eligibleMonths:   0,
               overtime:     { total: 0 },
               bonus:        { total: 0 },
               advances: { total: 0 },
+              allowances: { total: 0 },
               expectedWorkingDays: 0,
               actualWorkingDays:   0,
               manualAdjustmentTotal: 0,
@@ -1613,6 +1175,8 @@ ep.deductions.historical += mp.deductions.historical ?? 0;
           ep.manualAdjustmentTotal += mp.manualAdjustment?.amount ?? 0;
           ep.overtime.total        += mp.overtime?.total       ?? 0;
           ep.bonus.total           += mp.bonus?.total          ?? 0;
+
+          ep.allowances.total += mp.allowances?.total ?? 0;
 
           ep.advances.total += mp.advances?.total ?? 0;
 
@@ -1714,6 +1278,10 @@ const yearlySkipped =
     months,
     skipped: yearlySkipped,
     advancesSummary: summariseOutstanding(outstandingMap),
+    allowancesSummary: {
+  total: yearTotals.allowancesTotal,
+  byType: finalizeAllowancesByType(yearAllowancesByType),
+},
     employees: pagedEmps,
     rankings:  buildRankings(allEmployees, topLimit),
     pagination: {
