@@ -19,7 +19,7 @@ const { workforceFilter }    = require('../helpers/workforce');
 const { loadAllowanceContext }  = require('../helpers/allowances/allowanceContext');
 const { resolveUserAllowances } = require('../helpers/allowances/resolveUserAllowances');
 const { normalizeRules, validateValue } = require('../validators/allowance.validator');
-const { buildScopeKey, prevYM, nextYM, splitYM, SCOPES, isValidYM } = require('../helpers/allowances/allowanceShared');
+const { SCOPES, isValidYM, buildScopeKey, prevYM, nextYM, splitYM } = require('../helpers/allowances/allowanceShared');
 
 const MAX_BULK = 5000;
 
@@ -312,31 +312,32 @@ exports.listAssignments = async ({ tenantId, actor, filters }) => {
   const limit = Math.min(parseInt(filters.limit) || 20, 100);
 
   const scopeQuery = await buildPolicyScopeFilter(actor);
-  const q = { ...scopeQuery, tenantId };
+  const q = { ...scopeQuery, tenantId };          // tenantId بعد الـ spread: مستحيل يتغطى
 
-   q.active = filters.includeInactive === 'true' ? { $in: [true, false] } : true;
+  q.active = filters.includeInactive === 'true' ? { $in: [true, false] } : true;
 
-  const isStr = (v) => typeof v === 'string';
+  // 🔒 كل فلاتر المستخدم تدخل في $and (مش keys مباشرة) عشان ما تكتبش فوق قيود الـ scope الراجعة من
+  // buildPolicyScopeFilter (سواء $or أو scope/scopeId). وكلها strings متحقق منها — query-string ممكن يجيب
+  // objects ({ type: { $ne: ... } }) فمنقبلش غير string.
+  const isStr = (v) => typeof v === 'string' && v.length > 0;
+  const bad = (m) => new AllowanceError(400, 'VALIDATION', m);
   const and = [];
 
   if (filters.type !== undefined && filters.type !== '') {
-    if (!isStr(filters.type) || !mongoose.Types.ObjectId.isValid(filters.type))
-      throw new AllowanceError(400, 'VALIDATION', 'Invalid type');
-    q.type = filters.type;
+    if (!isStr(filters.type) || !mongoose.Types.ObjectId.isValid(filters.type)) throw bad('Invalid type');
+    and.push({ type: filters.type });
   }
   if (filters.scope !== undefined && filters.scope !== '') {
-    if (!isStr(filters.scope) || !SCOPES.includes(filters.scope))
-      throw new AllowanceError(400, 'VALIDATION', 'Invalid scope');
-    q.scope = filters.scope;
+    if (!isStr(filters.scope) || !SCOPES.includes(filters.scope)) throw bad('Invalid scope');
+    and.push({ scope: filters.scope });
   }
   if (filters.userId !== undefined && filters.userId !== '') {
-    if (!isStr(filters.userId) || !mongoose.Types.ObjectId.isValid(filters.userId))
-      throw new AllowanceError(400, 'VALIDATION', 'Invalid userId');
-    q.scopeKey = `user:${filters.userId}`;
+    if (!isStr(filters.userId) || !mongoose.Types.ObjectId.isValid(filters.userId)) throw bad('Invalid userId');
+    and.push({ scopeKey: `user:${filters.userId}` });
   }
   if (filters.ym !== undefined && filters.ym !== '') {
     const ym = Number(filters.ym);
-    if (!isValidYM(ym)) throw new AllowanceError(400, 'VALIDATION', 'Invalid ym');
+    if (!isValidYM(ym)) throw bad('Invalid ym');
     and.push({ fromYM: { $lte: ym }, $or: [{ toYM: null }, { toYM: { $gte: ym } }] });
   }
   if (and.length) q.$and = [...(q.$and || []), ...and];
@@ -367,9 +368,11 @@ exports.listAssignments = async ({ tenantId, actor, filters }) => {
 };
 
 exports.getHistory = async ({ tenantId, actor, id }) => {
-  const cur = await AllowanceAssignment.findOne({ _id: id, tenantId }).lean();
+  // قراءة فقط: نفس رؤية القايمة بالظبط (أي صف ظاهر للأدمن، يشوف تاريخه). الإدارة (revise/end) لسه محكومة بـ assertTargetAccess.
+  // $and عشان قيد الـ scope ما يتكتبش فوقه _id (مثلاً { _id: null } لأدمن مالوش فروع).
+  const scopeQuery = await buildPolicyScopeFilter(actor);
+  const cur = await AllowanceAssignment.findOne({ $and: [scopeQuery], _id: id, tenantId }).lean();
   if (!cur) throw new AllowanceError(404, 'ASSIGNMENT_NOT_FOUND', 'Assignment not found');
-  await assertTargetAccess(actor, tenantId, cur);
 
   return AllowanceAssignment.find({ tenantId, type: cur.type, scopeKey: cur.scopeKey })
     .select('value excluded rules fromYM toYM version supersedes active createdBy createdAt')
