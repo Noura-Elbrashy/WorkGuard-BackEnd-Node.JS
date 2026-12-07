@@ -89,6 +89,15 @@ jobSchedulePreferences: {
     },
   },
 
+    overtimeDigest: {
+    hour: {
+      type: Number,
+      min: 0,
+      max: 23,
+      default: null,
+    },
+  },
+  
   closeOpenAttendances: {
     gracePeriodMinutes: {
       type: Number,

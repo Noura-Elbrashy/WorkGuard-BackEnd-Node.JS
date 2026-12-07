@@ -473,5 +473,13 @@ ATTENDANCE_NON_WORKING_DAY_ADMIN: (p) => ({
 //     .join('\n'),
 // }),
 
-
+// Overtime
+OVERTIME_PENDING_DIGEST_ADMIN: (p) => ({
+  title: 'أوفر تايم بانتظار موافقتك',
+  message: [
+    `${p.employees} موظف لديهم ${p.entries} سجل أوفر تايم بانتظار موافقتك.`,
+    '',
+    'لا يدخل الأوفر تايم المعلّق في الرواتب إلا بعد اعتماده. راجعي كل سجل واعتمديه أو ارفضيه.',
+  ].join('\n'),
+}),
 };

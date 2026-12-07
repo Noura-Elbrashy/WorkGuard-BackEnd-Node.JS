@@ -475,4 +475,16 @@ ATTENDANCE_NON_WORKING_DAY_ADMIN: (p) => ({
 //     .filter(Boolean)
 //     .join('\n'),
 // }),
+
+
+// Overtime
+OVERTIME_PENDING_DIGEST_ADMIN: (p) => ({
+  title: 'Overtime Awaiting Your Approval',
+  message: [
+    `${p.employees} employee(s) have ${p.entries} overtime ${p.entries === 1 ? 'entry' : 'entries'} pending your approval.`,
+    '',
+    'Pending overtime is not included in payroll until it is approved. Review and approve or reject each entry.',
+  ].join('\n'),
+}),
+
 };

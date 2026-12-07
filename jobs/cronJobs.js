@@ -4,7 +4,7 @@
 // jobs/cronJobs.js
 
 const cron = require('node-cron');
-
+const overtimePendingDigestJob = require('./overtimePendingDigest.job');
 const subscriptionLifecycleJob = require('./subscriptionLifecycle.job');
 const closeOpenAttendancesJob = require('./closeOpenAttendances');
 const ensureDailyAttendanceSummaryJob = require('./ensureDailyAttendanceSummary.job');
@@ -350,7 +350,34 @@ async function startCron() {
     )
   );
 
+  /* ==========================================================
+     9. OVERTIME PENDING DIGEST
 
+     TENANT-AWARE
+
+     Dispatcher runs every hour (minute 20 عشان مايتزاحمش مع
+     باقي الـ jobs اللي بتشتغل على الدقيقة 0).
+
+     The Job itself decides:
+       configured overtimeDigest hour in Tenant timezone
+       (default 20:00)
+  ========================================================== */
+
+  tasks.push(
+    cron.schedule(
+      '20 * * * *',
+      () => {
+        runJob(
+          'overtimePendingDigest',
+          overtimePendingDigestJob
+        );
+      },
+      {
+        timezone: 'UTC',
+      }
+    )
+  );
+  
   console.log(
     `[Cron] Cron jobs scheduled successfully — ${tasks.length} tasks registered`
   );

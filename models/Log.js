@@ -162,11 +162,12 @@ const LOG_ACTIONS = [
 'softDeleteOvertimePolicy',
 'activateOvertimePolicy',
 'hardDeleteOvertimePolicy',
-
+'bulkApproveOvertime',
+'bulkRejectOvertime',
 //payroll
 'bulkGeneratePayroll',
 'bulkApprovePayroll',
-
+'overtime_pending_digest',
 'bulkImportEmployees',
 'update_job_schedule_preference',
 'update_job_schedule_preferences',

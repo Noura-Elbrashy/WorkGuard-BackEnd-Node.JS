@@ -113,6 +113,7 @@ const policies = await OvertimePolicy.find(query)
     rules
     nightShift
     monthlyCap
+     approvalMode
   `)
   .lean();
 

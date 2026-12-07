@@ -117,6 +117,7 @@ const sortOrder = req.query.sortOrder === 'asc' ? 1 : -1;
   nightShift
   monthlyCap
   timezoneSnapshot
+  approvalMode
 `)
 //.sort({ createdAt: -1 })
 .sort({ [sortBy]: sortOrder }).skip(skip).limit(limitNum).lean(),
@@ -239,6 +240,7 @@ exports.getPolicyById = async (req, res) => {
   isActive
   version
   createdAt
+  approvalMode
 `).lean();
     if (!policy) return res.status(404).json({ message: 'Policy not found' });
 
@@ -311,7 +313,7 @@ if (policy.scope === 'role') {
 ========================================================= */
 exports.createPolicy = async (req, res) => {
   try {
-    const { name, scope, scopeId, nightShift, rules, monthlyCap } = req.body;
+    const { name, scope, scopeId, nightShift, rules, monthlyCap ,approvalMode = 'auto'} = req.body;
 
 
     let tz =
@@ -334,6 +336,9 @@ let timezoneSource =
 
     if (scope !== 'global' && !scopeId)
       return res.status(400).json({ message: 'scopeId is required' });
+
+    if (!['auto', 'manual'].includes(approvalMode))
+  return res.status(400).json({ message: 'approvalMode must be auto or manual' });
 
     if (['branch', 'department', 'user'].includes(scope) && !mongoose.Types.ObjectId.isValid(scopeId))
   return res.status(400).json({ message: 'Invalid scopeId' });
@@ -449,7 +454,7 @@ if (
       : scopeId
     : null,
       nightShift, rules, monthlyCap,
-
+      approvalMode,
       timezoneSnapshot: {
   timezone: tz,
   source: timezoneSource,
@@ -511,7 +516,11 @@ exports.updatePolicy = async (req, res) => {
 
     if (rulesErr) return res.status(400).json({ message: rulesErr });
 
-    const UPDATABLE = ['name', 'nightShift', 'rules', 'monthlyCap'];
+
+    if (req.body.approvalMode !== undefined && !['auto', 'manual'].includes(req.body.approvalMode))
+  return res.status(400).json({ message: 'approvalMode must be auto or manual' });
+
+    const UPDATABLE = ['name', 'nightShift', 'rules', 'monthlyCap', 'approvalMode'];
 const updates = {};
 for (const f of UPDATABLE) {
   if (req.body[f] !== undefined) updates[f] = req.body[f];
@@ -519,7 +528,16 @@ for (const f of UPDATABLE) {
 
 const incoming = JSON.stringify(updates);
 
-    const current  = JSON.stringify({ name: policy.name, nightShift: policy.nightShift, rules: policy.rules, monthlyCap: policy.monthlyCap });
+    const currentFull = {
+  name: policy.name,
+  nightShift: policy.nightShift,
+  rules: policy.rules,
+  monthlyCap: policy.monthlyCap,
+  approvalMode: policy.approvalMode,
+};
+const current = JSON.stringify(
+  Object.fromEntries(Object.keys(updates).map(k => [k, currentFull[k]]))
+);
 
     if (incoming === current)
       return res.status(200).json({ data: policy, message: 'No changes detected' });

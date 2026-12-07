@@ -8,7 +8,9 @@ const {
   approveEntry,
   rejectEntry,
   deleteEntry,
-  getOvertimeStats
+  getOvertimeStats,
+  bulkApprove,
+  bulkReject
 } = require('../../controllers/overtimeBonus/overtimeEntry.controller');
 
 const { protect, adminOnly } = require('../../middleware/auth');
@@ -50,6 +52,27 @@ router.post(
   protectAdminActions,
   adminScopeMiddleware,
   addExceptional
+);
+
+
+// POST /api/overtime-entries/bulk-approve
+// body: { entryIds: [...] }  أو  { allPending: true, dateFrom?, dateTo? }
+router.post(
+  '/bulk-approve',
+  protect,
+  adminOnly,
+  adminScopeMiddleware,
+  bulkApprove
+);
+
+// POST /api/overtime-entries/bulk-reject
+// body: { entryIds: [...] | allPending: true, reason }
+router.post(
+  '/bulk-reject',
+  protect,
+  adminOnly,
+  adminScopeMiddleware,
+  bulkReject
 );
 
 // GET /api/overtime-entries/:id

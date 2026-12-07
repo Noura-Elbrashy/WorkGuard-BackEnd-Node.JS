@@ -13,6 +13,7 @@ const { normalizeDay ,resolveTimezone,getDayBoundaries} = require('../../helpers
 const Log                    = require('../../models/Log');
 const User                   = require('../../models/User');
 const Branch = require('../../models/Branch');
+const { notifyDashboardChanged } = require('../../services/notifications/dashboardRealtime.service');
 
 const { attachUserAvatars } = require('../../services/profilePicture.service');
 
@@ -30,7 +31,43 @@ function validatePagination(page, limit) {
   return { page: pageNum, limit: limitNum, skip: (pageNum - 1) * limitNum };
 }
 
+/* =========================================================
+   Payroll lock helpers
+   (entry.date دايماً UTC midnight، فبنستخدم UTC زي recalculateDayForUser)
+========================================================= */
+const MAX_BULK = 500;
 
+const periodOf = (date) => {
+  const d = new Date(date);
+  return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1 };
+};
+
+const lockKey = (e) => {
+  const { year, month } = periodOf(e.date);
+  return `${e.user}|${year}|${month}`;
+};
+
+// فحص واحد (للـ approve / reject الفردي)
+async function isEntryPayrollLocked(tenantId, entry) {
+  const { year, month } = periodOf(entry.date);
+  return !!(await PayrollRun.exists({
+    tenantId, user: entry.user,
+    'period.year': year, 'period.month': month,
+    status: 'approved',
+  }));
+}
+
+// فحص مجمّع (للـ bulk): query واحد لكل الموظفين
+async function getLockedKeys(tenantId, entries) {
+  const users = [...new Set(entries.map(e => String(e.user)))];
+  if (!users.length) return new Set();
+
+  const runs = await PayrollRun.find({
+    tenantId, user: { $in: users }, status: 'approved',
+  }).select('user period').lean();
+
+  return new Set(runs.map(r => `${r.user}|${r.period.year}|${r.period.month}`));
+}
 /* =========================================================
    GET ENTRIES
 ========================================================= */
@@ -387,11 +424,17 @@ exports.approveEntry = async (req, res) => {
     if (!await scopeGuard.canAccessUser(req.user, entry.user))
       return res.status(403).json({ message: 'User outside your scope' });
 
+        if (await isEntryPayrollLocked(req.tenantId, entry))
+      return res.status(403).json({ message: 'Payroll approved for this period. Entry locked.' });
+
     entry.status     = 'approved';
     entry.approvedBy = req.user._id;
     entry.approvedAt = new Date();
     entry.rejectedReason = null;
     await entry.save();
+
+    notifyDashboardChanged(req.tenantId, entry.branch);
+
 await Log.create({
   tenantId: req.tenantId,
   userId: req.user._id, // الأدمن اللي عمل الأكشن
@@ -431,11 +474,17 @@ exports.rejectEntry = async (req, res) => {
     if (!await scopeGuard.canAccessUser(req.user, entry.user))
       return res.status(403).json({ message: 'User outside your scope' });
 
+        if (entry.status === 'approved' && await isEntryPayrollLocked(req.tenantId, entry))
+      return res.status(403).json({ message: 'Payroll approved for this period. Entry locked.' });
+
     entry.status         = 'rejected';
     entry.rejectedReason = reason.trim();
     entry.approvedBy     = null;
     entry.approvedAt     = null;
     await entry.save();
+
+    notifyDashboardChanged(req.tenantId, entry.branch);
+
 await Log.create({
   tenantId: req.tenantId,
   userId: req.user._id, // الأدمن اللي عمل الأكشن
@@ -526,6 +575,11 @@ const entryDate = normalizeDay(entry.date, tz);
       return res.status(403).json({ message: 'Payroll approved for this period. Entry locked.' });
 
     await entry.deleteOne();
+
+
+notifyDashboardChanged(req.tenantId, entry.branch);
+
+
     await Log.create({
   tenantId: req.tenantId,
   userId: req.user._id, // الأدمن اللي عمل الأكشن
@@ -572,3 +626,96 @@ exports.getOvertimeStats = async (req, res) => {
     res.status(500).json({ message: 'Failed to fetch overtime stats' });
   }
 };
+
+
+/* =========================================================
+   BULK APPROVE / REJECT
+   body: { entryIds: [...] }  أو  { allPending: true, dateFrom?, dateTo? }
+   reject بيحتاج reason
+========================================================= */
+async function bulkDecide(req, res, decision /* 'approved' | 'rejected' */) {
+  try {
+    const { entryIds, allPending, dateFrom, dateTo, reason } = req.body;
+
+    if (decision === 'rejected' && !reason?.trim())
+      return res.status(400).json({ message: 'reason is required' });
+
+    const filter = { tenantId: req.tenantId, status: 'pending' };
+
+    if (Array.isArray(entryIds) && entryIds.length) {
+      if (entryIds.length > MAX_BULK || !entryIds.every(id => mongoose.Types.ObjectId.isValid(id)))
+        return res.status(400).json({ message: 'Invalid entryIds' });
+      filter._id = { $in: entryIds };
+
+    } else if (allPending === true) {
+      if (dateFrom || dateTo) {
+        const tz = req.tenantTimezone;
+        filter.date = {};
+        if (dateFrom) filter.date.$gte = normalizeDay(dateFrom, tz);
+        if (dateTo)   filter.date.$lt  = new Date(normalizeDay(dateTo, tz).getTime() + 24 * 60 * 60 * 1000);
+      }
+
+    } else {
+      return res.status(400).json({ message: 'entryIds or allPending is required' });
+    }
+
+    // النطاق: الأدمن يشوف بس موظفينه (Global = null = بدون فلتر)
+    const scoped = await scopeGuard.getScopedUserIds(req.user);
+    if (scoped) filter.user = { $in: scoped };
+
+    const found = await OvertimeEntry.find(filter)
+      .limit(MAX_BULK + 1)
+      .select('_id user date branch')
+      .lean();
+
+    const hasMore = found.length > MAX_BULK;
+    const entries = hasMore ? found.slice(0, MAX_BULK) : found;
+
+    if (!entries.length)
+      return res.json({ updated: 0, skippedLocked: 0, hasMore: false });
+
+    const locked     = await getLockedKeys(req.tenantId, entries);
+    const actionable = entries.filter(e => !locked.has(lockKey(e)));
+
+    const $set = decision === 'approved'
+      ? { status: 'approved', approvedBy: req.user._id, approvedAt: new Date(), rejectedReason: null }
+      : { status: 'rejected', approvedBy: null, approvedAt: null, rejectedReason: reason.trim() };
+
+    let updated = 0;
+    if (actionable.length) {
+      const result = await OvertimeEntry.updateMany(
+        { _id: { $in: actionable.map(e => e._id) }, tenantId: req.tenantId, status: 'pending' },
+        { $set }
+      );
+      updated = result.modifiedCount;
+    }
+
+   const branches = [...new Set(actionable.map(e => e.branch).filter(Boolean).map(String))];
+if (updated > 0) notifyDashboardChanged(req.tenantId, branches);
+
+    Log.create({
+      tenantId: req.tenantId,
+      userId: req.user._id,
+      action: decision === 'approved' ? 'bulkApproveOvertime' : 'bulkRejectOvertime',
+      status: 'success',
+      metadata: {
+        updated,
+        skippedLocked: entries.length - actionable.length,
+        mode: filter._id ? 'ids' : 'allPending',
+      },
+    }).catch(() => {});
+
+    return res.json({
+      updated,
+      skippedLocked: entries.length - actionable.length,
+      hasMore,
+    });
+
+  } catch (err) {
+    console.error('BULK OVERTIME DECISION ERROR:', err);
+    res.status(500).json({ message: 'Failed to process overtime entries' });
+  }
+}
+
+exports.bulkApprove = (req, res) => bulkDecide(req, res, 'approved');
+exports.bulkReject  = (req, res) => bulkDecide(req, res, 'rejected');

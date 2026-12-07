@@ -7,6 +7,8 @@ const { workforceFilter } = require('../helpers/workforce');
 const cache         = require('../services/cacheService');
 
 const Device     = require('../models/Device');
+const OvertimeEntry = require('../models/OvertimeEntry');
+
 const scopeGuard = require('../security/scopeGuard');
 
 exports.getDashboardStats = async (req, res) => {
@@ -24,7 +26,7 @@ exports.getDashboardStats = async (req, res) => {
     // branch admin بدون فروع → أصفار
     if (!isGlobal && !branchIds.length) {
       return res.json({
-        activeEmployees: 0, checkedInNow: 0, pendingLeaves: 0, pendingDevices: 0, pendingAdvances: 0,
+        activeEmployees: 0, checkedInNow: 0, pendingLeaves: 0, pendingDevices: 0, pendingAdvances: 0, pendingOvertime: 0,
       });
     }
 
@@ -72,16 +74,25 @@ exports.getDashboardStats = async (req, res) => {
       ...(userScope ? { user: userScope } : {}),
     };
 
-    const [activeEmployees, checkedInNow, pendingLeaves, pendingDevices, pendingAdvances] =
+
+    // طلبات الأوفرتايم المعلقة (نفس نطاق الموظفين)
+const overtimeFilter = {
+  tenantId,
+  status: 'pending',
+  ...(userScope ? { user: userScope } : {}),
+};
+
+    const [activeEmployees, checkedInNow, pendingLeaves, pendingDevices, pendingAdvances, pendingOvertime] =
       await Promise.all([
         User.countDocuments(userFilter),
         Attendance.distinct('user', attendanceFilter).then(a => a.length),
         Leave.countDocuments(leaveFilter),
         Device.countDocuments(deviceFilter),
         SalaryAdvance.countDocuments(advanceFilter),
+        OvertimeEntry.countDocuments(overtimeFilter),
       ]);
 
-    const result = { activeEmployees, checkedInNow, pendingLeaves, pendingDevices, pendingAdvances };
+    const result = { activeEmployees, checkedInNow, pendingLeaves, pendingDevices, pendingAdvances , pendingOvertime};
 
     await cache.set(cacheKey, result, 30);
 

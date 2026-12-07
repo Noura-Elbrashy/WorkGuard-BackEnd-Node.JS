@@ -800,6 +800,25 @@ module.exports = async function recalculateDayForUser(userId, tenantId, inputDat
       }
     }
 
+
+
+        // ── Approval mode ──
+    // القراءة دي بتحصل بس لو الـ policy manual، فالـ policies الـ auto مفيهاش أي query زيادة
+    const requiresApproval = overtimePolicy.approvalMode === 'manual';
+
+    let prevByType = new Map();
+    if (requiresApproval) {
+      const previousAuto = await OvertimeEntry.find({
+        user: userId, date: dayStart, source: 'auto', ...tenantFilter,
+      })
+        .select('type cappedMinutes status approvedBy approvedAt rejectedReason')
+        .lean()
+        .session(session);
+
+      prevByType = new Map(previousAuto.map(e => [e.type, e]));
+    }
+
+    
     await OvertimeEntry.deleteMany({ user: userId, date: dayStart, source: 'auto', ...tenantFilter }, { session });
 
     for (const entry of overtimeEntries) {
@@ -808,12 +827,24 @@ module.exports = async function recalculateDayForUser(userId, tenantId, inputDat
           ? await Branch.findById(overtimePolicy.scopeId).select('name').lean()
           : null;
 
+                // لو الأدمن اتخذ قرار قبل كده بنفس الدقايق → نحافظ عليه
+      const prev = prevByType.get(entry.type);
+      const keepDecision = prev && prev.status !== 'pending' && prev.cappedMinutes === entry.cappedMinutes;
+
+      const entryStatus = keepDecision
+        ? prev.status
+        : (requiresApproval ? 'pending' : 'approved');
+
+      const approval = keepDecision
+        ? { approvedBy: prev.approvedBy, approvedAt: prev.approvedAt, rejectedReason: prev.rejectedReason }
+        : {};
+
       const amount = calcOvertimeAmount(entry, hourlySalary);
       await OvertimeEntry.create([{
         ...entry, ...tenantFilter,
         user: userId, date: dayStart, source: 'auto',
         hourlySalary: Number(hourlySalary.toFixed(4)),
-        amount, status: 'approved',
+        amount, status: entryStatus, ...approval,
         policySnapshot: {
           policyId: overtimePolicy._id,
           name: overtimePolicy.name,
@@ -838,6 +869,8 @@ module.exports = async function recalculateDayForUser(userId, tenantId, inputDat
             holiday: overtimePolicy.rules?.holiday || {},
           },
           monthlyCap: overtimePolicy.monthlyCap || {},
+           approvalMode: overtimePolicy.approvalMode || 'auto',
+
           capturedAt: new Date(),
         },
         createdAt: new Date(),

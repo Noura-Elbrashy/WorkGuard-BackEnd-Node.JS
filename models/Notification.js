@@ -51,6 +51,7 @@ const notificationSchema = new Schema(
         "Shift",
         "Announcement",
         "Subscription",
+        
     ],
     default: null,
 },

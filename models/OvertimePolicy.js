@@ -155,6 +155,14 @@ const OvertimePolicySchema = new Schema(
       default: true,
     },
 
+      // auto = الأوفر تايم يتعتمد تلقائي (السلوك الحالي)
+    // manual = يستنى موافقة الأدمن
+    approvalMode: {
+      type: String,
+      enum: ['auto', 'manual'],
+      default: 'auto',
+    },
+    
     version: {
       type: Number,
       default: 1,
