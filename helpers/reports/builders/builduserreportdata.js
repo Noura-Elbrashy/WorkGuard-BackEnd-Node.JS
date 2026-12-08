@@ -44,6 +44,9 @@ const UserLeaveYear          = require('../../../models/UserLeaveYear');
 const DailyAttendanceSummary = require('../../../models/DailyAttendanceSummary');
 const Feedback               = require('../../../models/Feedback');
 
+const EntityHistory = require('../../../models/EntityHistory');
+const { attachNames } = require('../../history/historyPresenter');
+
 const normaliseDays = require('../shared/normaliseDays');
 
 const enrichPoliciesWithBranchNames =
@@ -246,7 +249,7 @@ async function buildUserReportData(userId, year, month, options = {}) {
      timezone ,
      allowInactiveEmployee = false,
      includeAdvances = true,
-
+     includeHistory = true,
   } = options;
 
       let tz = timezone;
@@ -348,6 +351,15 @@ if (includeAdvances) {
   );
 }
   
+if (includeHistory) {
+  queries.push(
+    EntityHistory.find({
+      tenantId, entityType: 'user', entityId: uid,
+      createdAt: { $gte: start, $lt: end },
+    }).select('-tenantId -__v').sort({ createdAt: -1, _id: -1 }).limit(500).lean()
+  );
+}
+
   const results = await Promise.all(queries);
 
   let qi = 0;
@@ -389,6 +401,9 @@ if (includeAdvances) {
 const feedbackRaw   = includeFeedback     ? results[qi++] : [];  
 
 const advancesRaw = includeAdvances ? results[qi++] : [];
+
+const historyRaw = includeHistory ? results[qi++] : [];
+const changeHistory = await attachNames(tenantId, historyRaw);
 
 const reportOvertime =
   payrollRunRaw?.overtime?.breakdown?.length
@@ -469,6 +484,7 @@ attStats.onsiteWorkDays = normalisedDays.filter(d => d.decisionType === 'WORKING
     id: String(user._id), name: user.name, email: user.email,
      phone: user.phone || null,
   address: user.address || null,
+  birthDate: user.birthDate || null,
   role: snap?.role ?? user.role,
     // salary: user.salary, workStartTime: user.workStartTime, workEndTime: user.workEndTime,
 
@@ -570,6 +586,7 @@ days: normalisedDays,  // ← بدل normaliseDays(daysRaw, tz)
     salaryAdvances: normaliseAdvances(advancesRaw, y, m),
 
      feedback:        feedbackSummary, 
+     changeHistory,
 // attendancePolicies:
 //   await enrichPoliciesWithBranchNames(
 //     payrollRunRaw?.policyTimeline || [],

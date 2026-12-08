@@ -15,6 +15,7 @@ const Branch = require('../../models/Branch');
 const Department = require('../../models/Department');
 const Log = require('../../models/Log');
 const { notifyDashboardChanged } = require('../../services/notifications/dashboardRealtime.service');
+const EntityHistory = require('../../models/EntityHistory');
 
 const scopeGuard = require('../../security/scopeGuard');
 const SubscriptionService = require('../../services/subscription/SubscriptionService');
@@ -500,7 +501,7 @@ exports.confirmEmployeeImport = async (req, res) => {
 
             phone: d.phone,
             address: d.address,
-
+            birthDate: d.birthDate ?? null,
             salary: d.salary,
 
             requiredWorkingDays: d.requiredWorkingDays,
@@ -552,6 +553,17 @@ exports.confirmEmployeeImport = async (req, res) => {
           session: dbSession,
           ordered: true,
         });
+
+        const salaryHistory = batch
+  .filter(({ d }) => d.salary > 0)
+  .map(({ _id, d }) => ({
+    tenantId: req.tenantId, entityType: 'user', entityId: _id,
+    field: 'salary', oldValue: null, newValue: d.salary,
+    changedBy: req.user._id, changedByName: req.user.name, source: 'bulk_import',
+  }));
+if (salaryHistory.length) {
+  await EntityHistory.insertMany(salaryHistory, { session: dbSession, ordered: true });
+}
 
         /*
          * --------------------------------------------------------
@@ -1214,7 +1226,7 @@ exports.downloadEmployeeImportTemplate = async (req, res) => {
       'Is Night Shift', 'Work Timezone',
       'Employment Start Date', 'Original Employment Start Date',
       'Workforce Participation',
-      'Admin Scope Type', 'Admin Scope Branches',
+      'Admin Scope Type', 'Admin Scope Branches','Birth Date',
     ];
     ws.addRow(headers);
     ws.getRow(1).height = 22;
@@ -1223,7 +1235,7 @@ exports.downloadEmployeeImportTemplate = async (req, res) => {
     ws.columns = headers.map(h => ({ width: Math.max(20, h.length + 6) }));
 
     // ✅ نجبر أعمدة الوقت والتاريخ تفضل نص دايمًا (عشان إكسل ما يحوّلها لتنسيق تاني)
-    ['Work Start Time', 'Work End Time', 'Employment Start Date', 'Original Employment Start Date']
+    ['Work Start Time', 'Work End Time', 'Employment Start Date', 'Original Employment Start Date', 'Birth Date']
       .forEach(h => { ws.getColumn(headers.indexOf(h) + 1).numFmt = '@'; });
 
     /* ── ملاحظة (hover) + لون لكل هيدر: غامق = مطلوب، فاتح = اختياري/بشرط ── */
@@ -1232,6 +1244,7 @@ exports.downloadEmployeeImportTemplate = async (req, res) => {
       'Name': { req: true, note: 'REQUIRED\nEmployee full name.\nExample: Ahmed Ali' },
       'Email': { req: true, note: 'REQUIRED\nValid email, unique in the company and inside this file.\nThe activation link is sent here.\nExample: ahmed@company.com' },
       'Role': { req: false, note: 'OPTIONAL (default: staff)\nWrite: staff  or  admin\nAdmin rows can only be imported by a Global Admin.' },
+      'Birth Date': { req: false, note: 'OPTIONAL\nFormat: YYYY-MM-DD (example: 1995-04-12)\nAge must be between 14 and 100.' },
       'Phone': { req: false, note: 'OPTIONAL\nFree text.\nExample: +201000000000' },
       'Address': { req: false, note: 'OPTIONAL\nFree text.' },
       'Branch(es)': { req: true, note: 'REQUIRED\nExact branch name from the Reference sheet.\nSeveral branches: separate with a comma.\nExample: Main Branch, Nasr City' },
@@ -1266,7 +1279,7 @@ exports.downloadEmployeeImportTemplate = async (req, res) => {
       branchName, deptName,
       12000, '09:00', '17:00', 'Sunday,Monday,Tuesday,Wednesday,Thursday',
       'No', 'Africa/Cairo',
-      todayStr, '', 'INCLUDED', '', '',
+      todayStr, '', 'INCLUDED', '', '','1995-04-12'
     ]);
 
     // ── مثال 2: أدمن فرع (Branch Admin) — اشتغل في الشركة من 2019 قبل WorkGuard ──
@@ -1275,7 +1288,7 @@ exports.downloadEmployeeImportTemplate = async (req, res) => {
       branchName, '',
       15000, '09:00', '17:00', 'Sunday,Monday,Tuesday,Wednesday,Thursday',
       'No', 'Africa/Cairo',
-      todayStr, '2019-03-01', 'INCLUDED', 'BRANCH', branchName,
+      todayStr, '2019-03-01', 'INCLUDED', 'BRANCH', branchName, '1988-09-30'
     ]);
 
     // ── مثال 3: حساب View & Control (بدون راتب/جدول عمل — إداري بس) ──
@@ -1284,7 +1297,7 @@ exports.downloadEmployeeImportTemplate = async (req, res) => {
       branchName, '',
       '', '', '', '',
       '', '',
-      todayStr, '', 'VIEW_CONTROL', 'GLOBAL', '',
+      todayStr, '', 'VIEW_CONTROL', 'GLOBAL', '', '',
     ]);
 
     [row2, row3, row4].forEach(r => {
@@ -1401,6 +1414,7 @@ exports.downloadEmployeeImportTemplate = async (req, res) => {
       ['Name', YES, 'Employee full name.', 'Ahmed Ali', 'Shown in reports, payslips and the activation email.'],
       ['Email', YES, 'Valid email, unique in the company and inside this file.', 'ahmed@company.com', 'The activation link is sent here and it is the login. An email that already exists in the company is rejected.'],
       ['Role', OPT, '"staff" (default) or "admin".', 'staff', 'Admin rows can only be imported by a Global Admin. Each admin also counts toward your plan\'s admin limit.'],
+      ['Birth Date', OPT, 'YYYY-MM-DD.', '1995-04-12', 'Employee date of birth. Leave empty if unknown.'],
       ['Phone', OPT, 'Free text.', '+201000000000', 'Informational only.'],
       ['Address', OPT, 'Free text.', 'Cairo', 'Informational only.'],
       ['Branch(es)', YES, 'Exact branch name(s) from the Reference sheet. Several: comma-separated.', 'Main Branch', 'Required for every row, including admins and View & Control accounts. A typo = row rejected. If you are a Branch Admin, only branches inside your scope are accepted.'],

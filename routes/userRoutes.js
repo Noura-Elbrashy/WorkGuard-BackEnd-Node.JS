@@ -35,6 +35,8 @@ const {
   updateLanguage          
 } = require('../controllers/userController');
 
+const { getUserHistory } = require('../controllers/historyController');
+
 const { protect, adminOnly } = require('../middleware/auth');
 const protectAdminActions = require('../middleware/protectAdminActions');
 
@@ -132,6 +134,8 @@ router.get('/:id', protect, adminOnly,
    adminScopeMiddleware,
   //  enforceScopedAccess,
     getUserById);
+    router.get('/:id/history', protect, adminOnly, adminScopeMiddleware, getUserHistory);
+    
 router.put('/:id', protect, adminOnly,
   protectAdminActions,
   adminScopeMiddleware,

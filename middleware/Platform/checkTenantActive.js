@@ -30,6 +30,7 @@ module.exports = async function checkTenantActive(req, res, next) {
 
     if (tenant.status !== 'active') {
       return res.status(403).json({
+         code: 'TENANT_SUSPENDED',
         message:
           tenant.status === 'suspended'
             ? 'Company suspended. Please contact support.'

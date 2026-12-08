@@ -823,6 +823,12 @@ const endTz =
   'Address',
   u.address || '—',
 ],
+[
+  'Birth Date',
+  u.birthDate ? fmtDate(u.birthDate, 'UTC') : '—',   // UTC عن قصد: تاريخ تقويمي
+  '', '',
+],
+
     // ['Role', u.role || '', 
     //   'Status', u.currentEmploymentStatus || '_'],
     [

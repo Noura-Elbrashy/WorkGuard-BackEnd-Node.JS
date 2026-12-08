@@ -194,10 +194,7 @@ async function enforceGracePeriodEnd() {
 
       if (tenant.status === 'suspended') continue; // already suspended
 
-      await Promise.all([
-        Tenant.updateOne({ _id: tenant._id }, { $set: { status: 'suspended' } }),
-        User.updateMany({ tenantId: tenant._id }, { $set: { isActive: false } }),
-      ]);
+     await Tenant.updateOne({ _id: tenant._id }, { $set: { status: 'suspended' } });
 
       await PlatformLog.create({
         tenantId: tenant._id,

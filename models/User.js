@@ -143,6 +143,9 @@ rehireDate: Date,
       ref: 'Branch'
     },
   ],
+
+  birthDate: { type: Date, default: null },   // date-only (UTC midnight)
+  
   workTimezone: { type: String, default: null },
 // لو null → يرجع لـ effectiveTZ (tenant أو branch)
 //Timezone خاص بالموظف (workTimezone)

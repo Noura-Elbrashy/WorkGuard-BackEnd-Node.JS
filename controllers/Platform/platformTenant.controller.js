@@ -816,23 +816,23 @@ exports.updateTenantStatus = async (req, res) => {
     }
 
     // 🔥 أهم جزء
-    if (status === 'suspended' || status === 'inactive') {
-      await User.updateMany(
-        { tenantId },
-        { $set: { isActive: false } }
-      );
-    }
+//     if (status === 'suspended' || status === 'inactive') {
+//       await User.updateMany(
+//         { tenantId },
+//         { $set: { isActive: false } }
+//       );
+//     }
 
-   if (status === 'active') {
-  await User.updateMany(
-    {
-      tenantId,
-      currentEmploymentStatus: 'active',
-      passwordSet: true,
-    },
-    { $set: { isActive: true } }
-  );
-}
+//    if (status === 'active') {
+//   await User.updateMany(
+//     {
+//       tenantId,
+//       currentEmploymentStatus: 'active',
+//       passwordSet: true,
+//     },
+//     { $set: { isActive: true } }
+//   );
+// }
 
     PlatformLog.create({
       userId: req.platformUser._id,

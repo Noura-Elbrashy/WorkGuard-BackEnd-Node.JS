@@ -433,17 +433,8 @@ const newSubscription = await createSubscriptionFromPlan(
       );
 
       // ✅ STEP 3.5: لو كان الاشتراك اتقطع فعلاً وتم قفل الحسابات — رجّعيها تشتغل
+// اليوزرز مش محتاجين تعديل، المنع كله على Tenant.status
 if (wasCutOff && oldSubscription) {
-  await User.updateMany(
-    {
-      tenantId,
-      currentEmploymentStatus: 'active',
-      passwordSet: true,
-    },
-    { $set: { isActive: true } },
-    { session }
-  );
-
   await Tenant.updateOne(
     { _id: tenantId },
     { $set: { status: 'active' } },

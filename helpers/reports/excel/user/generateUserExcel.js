@@ -1423,6 +1423,7 @@ const buildAllowancesSheet = require('./sheets/allowancesSheet');
 const buildAdvancesSheet   = require('./sheets/advancesSheet');
 const buildAttendanceSheet = require('./sheets/attendanceSheet');
 const buildFeedbackSheet   = require('./sheets/feedbackSheet');
+const buildHistorySheet = require('../shared/historySheet');
 
 async function generateUserExcel(reportData, outputPath) {
   const wb = new ExcelJS.Workbook();
@@ -1434,7 +1435,11 @@ async function generateUserExcel(reportData, outputPath) {
   buildAdvancesSheet(wb, reportData);
   buildAttendanceSheet(wb, reportData);
   buildFeedbackSheet(wb, reportData);
-
+buildHistorySheet(wb, reportData.changeHistory, {
+  tz: reportData.timezone,
+  title: `Changes During ${reportData.period.month}/${reportData.period.year}`,
+  subject: { label: 'Employee', name: reportData.userBasic?.name },
+});
   await wb.xlsx.writeFile(outputPath);
 }
 

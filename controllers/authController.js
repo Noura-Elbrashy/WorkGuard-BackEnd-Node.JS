@@ -191,8 +191,16 @@ exports.loginUser = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Email or password is incorrect' });
     }
 const tenant = await Tenant.findById(user.tenantId)
-  .select("timezone")
+  .select('timezone status')
   .lean();
+
+if (!tenant || tenant.status !== 'active') {
+  return res.status(403).json({
+    success: false,
+    code: 'TENANT_SUSPENDED',
+    message: 'Your company account is suspended. Please contact support.',
+  });
+}
     // ✅ tenantId في الـ JWT — بيتحط على req.tenantId في كل request
     const token = jwt.sign(
       {

@@ -24,7 +24,7 @@ const {
   getUserMonthReport
 } = require('../controllers/report/userReportController');
 
-
+const {getHistoryReport} = require('../controllers/historyController');
 const adminScopeMiddleware = require('../middleware/adminScope.middleware');
 
 const { protect, adminOnly } = require('../middleware/auth');
@@ -42,6 +42,8 @@ router.use(protect, adminOnly,adminScopeMiddleware );
      &payrollApprovedOnly=true|false   (default: true)
      &topLimit=10
 ─────────────────────────────────────────────────────────────── */
+router.get('/history',getHistoryReport);
+
 router.get('/company/month', getCompanyMonthReport);
 router.get('/company/year',  getCompanyYearReport);
 

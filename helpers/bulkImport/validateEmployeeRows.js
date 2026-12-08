@@ -6,6 +6,7 @@ const Department = require('../../models/Department');
 const Tenant    = require('../../models/Tenant');
 const scopeGuard = require('../../security/scopeGuard');
 const { isValidTimezone, resolveTimezone, localDateStringToUTC } = require('../normalizeDay');
+const { parseBirthDate } = require('../history/trackedChanges');
 
 const VALID_DAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 // ✅ حتى 5000 صف في الملف الواحد — أعلى من كده يفضل الشركة تقسّم الملف
@@ -199,6 +200,10 @@ async function validateEmployeeRows(rawRows, { tenantId, importer, tenantTimezon
       push('Work Timezone', 'Invalid timezone — must be a valid IANA timezone (e.g. Africa/Cairo)');
     }
 
+    // ── Birth Date (اختياري) ──
+const birth = parseBirthDate(String(raw['Birth Date'] ?? '').trim());
+if (birth.error) push('Birth Date', birth.error);
+
     // ── Employment Dates ──
     const isSingleBranchForTZ = branchIds.length === 1;
     const branchDocForTZ = isSingleBranchForTZ ? branches.find(b => String(b._id) === String(branchIds[0])) : null;
@@ -234,6 +239,7 @@ async function validateEmployeeRows(rawRows, { tenantId, importer, tenantTimezon
       phone: String(raw['Phone'] || '').trim() || undefined,
       address: String(raw['Address'] || '').trim() || undefined,
       salary,
+      birthDate: birth.value,
       workStartTime, workEndTime,
       workingDaysNames,
       workingHoursPerDay,     // ✅ auto-computed
