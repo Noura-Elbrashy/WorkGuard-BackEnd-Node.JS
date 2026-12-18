@@ -3,10 +3,10 @@ const Department = require('../../models/Department');
 const User       = require('../../models/User');
 
 const LIST_FIELDS = new Set(['branches', 'departments']);
-const bucketOf = (f) => (f === 'branches' ? 'br' : f === 'departments' ? 'dp' : null);
+const bucketOf = (f) => (f === 'branches'|| f === 'payrollBranch' ? 'br' : f === 'departments' ? 'dp' : null);
 
 const FIELD_LABELS = {
-  salary: 'Salary', birthDate: 'Birth Date', name: 'Name', email: 'Email', role: 'Role',
+  salary: 'Salary',currency: 'Currency', birthDate: 'Birth Date', name: 'Name', email: 'Email', role: 'Role',
   phone: 'Phone', address: 'Address', branches: 'Branches', departments: 'Departments',
   manager: 'Manager', workStartTime: 'Shift Start', workEndTime: 'Shift End',
   workingDaysNames: 'Working Days', workingHoursPerDay: 'Hours / Day',
@@ -15,6 +15,9 @@ const FIELD_LABELS = {
   isFullyRemote: 'Fully Remote', allowRemoteAbsence: 'Remote Absence',
   workforceParticipation: 'Workforce Status',
   managedDepartment: 'Department Management',
+  employeeCode: 'Employee Code', payrollBranch: 'Payroll Branch',
+paymentMethod: 'Payment Method', bankAccount: 'Bank Account (IBAN)',
+ nationalId: 'National ID',
 };
 const SOURCE_LABELS = { admin: 'Admin', bulk_import: 'Bulk Import', system: 'System' };
 
@@ -74,6 +77,16 @@ function describeChange(r) {
   const text = `Manager of ${r.meta?.departmentName || '(deleted)'}`;
   return r.newValue ? { oldText: '—', newText: text } : { oldText: text, newText: '—' };
 }
+
+if (r.field === 'payrollBranch') return { oldText: r.oldNames?.[0] || '—', newText: r.newNames?.[0] || '—' };
+
+if (r.field === 'salary') {
+  const fmt = (v, cur) => (v == null ? '—' : `${scalarText('salary', v)}${cur ? ` ${cur}` : ''}`);
+  return { oldText: fmt(r.oldValue, r.meta?.oldCurrency), newText: fmt(r.newValue, r.meta?.newCurrency) };
+}
+
+if (r.field === 'bankAccount')   return { oldText: r.meta?.oldMasked || '—', newText: r.meta?.newMasked || '—' };
+
 
   if (LIST_FIELDS.has(r.field)) {
     const fallback = r.meta?.departmentName || '(deleted)';

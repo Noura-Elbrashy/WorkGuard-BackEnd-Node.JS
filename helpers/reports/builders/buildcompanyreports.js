@@ -324,6 +324,7 @@ function normaliseStoredPayroll(run) {
     baseSalary:          run.baseSalary          ?? 0,
     dailySalary:         run.dailySalary         ?? 0,
     hourlySalary:        run.hourlySalary        ?? 0,
+    currency: run.currency || null,
     netSalary:           run.netSalary           ?? 0,
     // ✅ للـ audit trail — الرقم الخام قبل أي تعديل يدوي
     netSalaryBeforeAdjustment: run.netSalaryBeforeAdjustment ?? run.netSalary ?? 0,
@@ -975,6 +976,9 @@ const pagedEmployees = fetchAll ? employees : employees.slice(skip, skip + pageS
       reportScope: branchId && branchId !== 'all'
         ? `Branch-specific — multi-branch employees included if they belong to this branch`
         : `Company-wide — each employee counted once regardless of branch count`,
+
+        currencies: [...new Set(employees.map((e) => e.payroll?.currency).filter(Boolean))],
+mixedCurrencies: new Set(employees.map((e) => e.payroll?.currency).filter(Boolean)).size > 1,
     },
   };
 }
@@ -1127,6 +1131,7 @@ eligibleMonths:   0,
             metrics: emptyAttendanceStats(),
           payroll: {
               baseSalary:   0, netSalary:   0,
+              currency: emp.payroll?.currency || null,
               dailySalary:  0, hourlySalary: 0,
               deductions:   { absence: 0, late: 0, earlyLeave: 0, transit: 0, gap: 0, notEmployed: 0, historical: 0, total: 0 },
               overtime:     { total: 0 },
@@ -1160,6 +1165,10 @@ if (emp.payrollStatus === 'approved') entry.approvedMonths++;
         if (emp.payroll) {
           const ep = entry.payroll, mp = emp.payroll;
           ep.baseSalary            += mp.baseSalary            ?? 0;
+         if (mp.currency) {
+  if (ep.currency && ep.currency !== mp.currency) ep.mixedCurrency = true;
+  ep.currency = ep.currency || mp.currency;
+}
           ep.netSalary             += mp.netSalary             ?? 0;
           ep.deductions.absence    += mp.deductions.absence    ?? 0;
           ep.deductions.late       += mp.deductions.late       ?? 0;
@@ -1229,6 +1238,7 @@ const pagedEmps = fetchAll
 
 // const totalUsersIncluded =
 //   allEmployees.length;
+
 
 
 const totalUsersEligible =
@@ -1310,7 +1320,9 @@ totalUsersEligible,
       generatedAt:          new Date(),
       generatedBy:
   generatedBy || null,
- 
+ currencies: [...new Set(allEmployees.map((e) => e.payroll?.currency).filter(Boolean))],
+mixedCurrencies: new Set(allEmployees.map((e) => e.payroll?.currency).filter(Boolean)).size > 1
+  || allEmployees.some((e) => e.payroll?.mixedCurrency),
     },
   };
 }

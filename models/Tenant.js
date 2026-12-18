@@ -61,6 +61,27 @@ currentSubscription: {
   ref: 'TenantSubscription'
 },
 
+employeeCodeSettings: {
+  prefix:    { type: String, default: 'EMP-', uppercase: true, trim: true, maxlength: 10 },
+  padLength: { type: Number, default: 4, min: 1, max: 8 },
+  counter:   { type: Number, default: 0, min: 0 },
+},
+
+payrollExportCounter: { type: Number, default: 0, min: 0 },
+
+baseCurrency: { type: String, uppercase: true, trim: true, match: /^[A-Z]{3}$/, default: null },
+
+
+storage: {
+  usedBytes:     { type: Number, default: 0 },
+  reservedBytes: { type: Number, default: 0 },
+  fileCount:     { type: Number, default: 0 },
+  warned80:      { type: Boolean, default: false },
+},
+storageQuotaBytesOverride: { type: Number, min: 0, default: null },
+documentRetention: { type: mongoose.Schema.Types.Mixed, default: {} },
+
+
 jobSchedulePreferences: {
   dailyAttendanceSummary: {
     hour: {

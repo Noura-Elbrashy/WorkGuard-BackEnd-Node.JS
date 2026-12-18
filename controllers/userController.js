@@ -13,13 +13,17 @@ const jwt       = require('jsonwebtoken');
 const Branch = require('../models/Branch');
 const Attendance             = require('../models/Attendance');
 const User                   = require('../models/User');
+
 const Feedback = require('../models/Feedback');
 const Device = require('../models/Device');
 const Department   = require('../models/Department');
 const EntityHistory = require('../models/EntityHistory');
 const { diffTracked, buildHistoryDocs, parseBirthDate } = require('../helpers/history/trackedChanges');
+const SalaryAdvance = require('../models/SalaryAdvance');
 
-
+const { resolvePaymentUpdate } = require('../helpers/payment/paymentFields');
+const { normalizeEmployeeCode, allocateEmployeeCodes } = require('../helpers/employeeCode');
+const { rescheduleEmploymentDocs } = require('../helpers/storage/attachmentLifecycle');
 const Log                    = require('../models/Log');
 const DailyAttendanceSummary = require('../models/DailyAttendanceSummary');
 const UserLeaveYear          = require('../models/UserLeaveYear');
@@ -47,6 +51,9 @@ const { getEffectiveAttendancePolicy, clearPolicyCache }  = require('../helpers/
 const getEffectiveLeaveSettings                           = require('../helpers/getEffectiveLeaveSettings');
 
 
+const attachmentLifecycle =
+require('../helpers/storage/attachmentLifecycle')
+
  const { normalizeDay, resolveTimezone ,isValidTimezone, localDateStringToUTC  } = require('../helpers/normalizeDay');
 
 const { buildActivationEmail } = require('../helpers/emails/activationEmail');
@@ -56,7 +63,7 @@ const isPayrollLocked                                     = require('../helpers/
 const scopeGuard                                          = require('../security/scopeGuard');
 
 const {buildFrontendUrl}=require('../helpers/urlBuilder');
-
+const { normalizeCurrency } = require('../helpers/currency');
 const {
   withAvatar, withAvatars, buildAvatar, deleteStoredAvatar,
 } = require('../services/profilePicture.service');
@@ -381,7 +388,7 @@ exports.addUser = async (req, res) => {
 
   try {
     const {
-      name, email, role, branches, adminScope, departments, phone, address, salary,
+      name, email, role, branches, adminScope, departments, phone, address, salary,currency,
       requiredWorkingDays, workingDaysNames, workingHoursPerDay,
       workStartTime, workEndTime, 
       birthDate, workTimezone,
@@ -390,7 +397,7 @@ exports.addUser = async (req, res) => {
       isNightShift, isFullyRemote,
       workforceParticipation,
       employmentStartDate: employmentStartDateInput,
-      originalEmploymentStartDate: originalEmploymentStartDateInput,
+      originalEmploymentStartDate: originalEmploymentStartDateInput,employeeCode, payrollBranch, paymentMethod, iban
     } = req.body;
 
     /* ───────── 1) Sync validation (بدون DB) ───────── */
@@ -418,6 +425,33 @@ if (birth.error) return res.status(400).json({ message: birth.error });
     if (workTimezone && !isValidTimezone(workTimezone)) {
       return res.status(400).json({ message: 'Invalid workTimezone' });
     }
+
+    const isGlobal   = scopeGuard.isGlobalAdmin(req.user);
+const codeInput  = normalizeEmployeeCode(employeeCode);
+const branchIds  = Array.isArray(branches) ? branches.map(String) : [];
+
+if (codeInput === false) return res.status(400).json({ message: 'Invalid employeeCode' });
+
+const isViewControl = workforceParticipation === 'VIEW_CONTROL';
+
+if (isViewControl && (employeeCode || payrollBranch || paymentMethod !== undefined || iban !== undefined))
+  return res.status(400).json({ message: 'View & Control accounts cannot have an employee code, payroll branch or payment details' });
+
+const curInput = normalizeCurrency(currency);
+if (curInput === false) return res.status(400).json({ message: 'Invalid currency (ISO 4217)' });
+if (isViewControl && curInput) return res.status(400).json({ message: 'View & Control accounts have no currency' });
+
+
+if (codeInput && !isGlobal) return res.status(403).json({ message: 'Only Global Admin can set a custom employee code' });
+
+if ((paymentMethod !== undefined || iban !== undefined) && !isGlobal)
+  return res.status(403).json({ message: 'Only Global Admin can set payment details' });
+
+if (payrollBranch && (!isGlobal || !branchIds.includes(String(payrollBranch))))
+  return res.status(400).json({ message: 'payrollBranch must be one of the employee branches (Global Admin only)' });
+
+
+
     if (role === 'admin') {
       if (!adminScope?.type) {
         return res.status(400).json({ message: 'adminScope type required' });
@@ -442,24 +476,36 @@ if (birth.error) return res.status(400).json({ message: birth.error });
     const needsScopeCheck = role === 'admin' && adminScope.type === 'BRANCH';
 
     /* ───────── 2) كل القراءات بالتوازي (بره الـ transaction) ───────── */
-    const [existingUser, billingDecision, tenantDoc, singleBranchDoc, validScopeBranches] =
+    const [existingUser, billingDecision, tenantDoc, singleBranchDoc, validScopeBranches, codeTaken] =
       await Promise.all([
         User.exists({ tenantId: req.tenantId, email: emailNorm }),
+
         billingResource
           ? SubscriptionService.validateSingleSlot(req.tenantId, billingResource)
           : null,
+
         Tenant.findById(req.tenantId).lean(),
+
         singleBranchId
           ? Branch.findOne({ _id: singleBranchId, tenantId: req.tenantId }).select('timezone').lean()
           : null,
+
         needsScopeCheck
           ? Branch.countDocuments({ _id: { $in: adminScope.branches }, tenantId: req.tenantId })
           : null,
+
+          codeInput ? User.exists({ tenantId: req.tenantId, employeeCode: codeInput }) : null,
       ]);
 
     if (existingUser) {
       return res.status(400).json({ success: false, message: 'Email already in use within this company' });
     }
+    if (codeTaken) return res.status(400).json({ message: 'Employee code already in use' });
+
+    const userCurrency = isViewControl ? null : (curInput || tenantDoc?.baseCurrency || null);
+if (!isViewControl && !userCurrency)
+  return res.status(400).json({ code: 'CURRENCY_REQUIRED', message: 'Select a currency or set the company currency first' });
+
     if (needsScopeCheck && validScopeBranches !== adminScope.branches.length) {
       return res.status(400).json({ message: 'Invalid branches' });
     }
@@ -505,15 +551,30 @@ if (birth.error) return res.status(400).json({ message: birth.error });
       originalEmploymentStartDate = parsedOriginal;
     }
 
+
+    const userId = new mongoose.Types.ObjectId();
+const pay = resolvePaymentUpdate({ paymentMethod, iban }, {}, `${req.tenantId}:${userId}`);
+if (pay.error) return res.status(400).json({ message: pay.error });
+
+const autoCode = isViewControl || codeInput ? null : (await allocateEmployeeCodes(req.tenantId, 1))[0];
+
     /* ───────── 4) Build user ───────── */
     const activationToken = jwt.sign({ email: emailNorm }, process.env.JWT_SECRET, { expiresIn: '7d' });
 
     const user = new User({
       tenantId: req.tenantId,
-      name, email: emailNorm, role, branches,
+      name, email: emailNorm, 
+      _id: userId,
+
+
+employeeCode: isViewControl ? undefined : (codeInput || autoCode),
+payrollBranch: isViewControl ? null : (payrollBranch || branchIds[0] || null),
+...(isViewControl ? {} : pay.set),
+
+      role, branches,
       workTimezone: workTimezone || null,
       departments: departments || [],
-      phone, address, salary,
+      phone, address, salary,currency: userCurrency,
       requiredWorkingDays, workingDaysNames, workingHoursPerDay,
       workStartTime, workEndTime,
       birthDate: birth.value,
@@ -589,7 +650,7 @@ if (birth.error) return res.status(400).json({ message: birth.error });
     if (user.salary != null) {
   await EntityHistory.insertMany(buildHistoryDocs({
     tenantId: req.tenantId, entityType: 'user', entityId: user._id,
-    changes: [{ field: 'salary', oldValue: null, newValue: user.salary }],
+    changes: [{ field: 'salary', oldValue: null, newValue: user.salary, meta: { newCurrency: user.currency } }],
     actor: req.user,
   }), { session });
 }
@@ -655,9 +716,12 @@ if (birth.error) return res.status(400).json({ message: birth.error });
   } catch (err) {
     if (session.inTransaction()) await session.abortTransaction();
     console.error('addUser error:', err);
-    if (err.code === 11000) {
-      return res.status(400).json({ success: false, message: 'Email already in use within this company' });
-    }
+   if (err.code === 11000) {
+  return res.status(400).json({
+    success: false,
+    message: err.keyPattern?.employeeCode ? 'Employee code already in use' : 'Email already in use within this company',
+  });
+}
     return res.status(500).json({ success: false, message: 'Failed to create employee' });
   } finally {
     await session.endSession();
@@ -666,6 +730,378 @@ if (birth.error) return res.status(400).json({ message: birth.error });
 /* ============================================================
    UPDATE USER
    ============================================================ */
+
+
+// exports.updateUser = async (req, res) => {
+//   const session = await mongoose.startSession();
+
+//   try {
+//     const { id } = req.params;
+//     if (!isValidId(id)) {
+//       return res.status(400).json({ message: 'Invalid id' });
+//     }
+
+//     const existingUser = await User.findOne({ _id: id, tenantId: req.tenantId })
+//       .select('name branches departments role email phone address salary birthDate workStartTime workEndTime workingDaysNames workingHoursPerDay requiredWorkingDays isNightShift allowedTransitMinutes allowRemoteAbsence workforceParticipation currentEmploymentStatus employmentStartDate workTimezone employmentHistory isFullyRemote employeeCode payrollBranch paymentMethod +ibanMasked ')
+//       .lean();
+
+//     if (!existingUser) {
+//       return res.status(404).json({ message: 'User not found' });
+//     }
+//     if (!(await scopeGuard.canAccessUser(req.user, existingUser._id))) {
+//       return res.status(403).json({ message: 'Cannot modify user outside your scope' });
+//     }
+
+//     const {
+//       name, email, branches, workTimezone, role, password,
+//       departments, phone, address, salary,
+//       requiredWorkingDays, workingDaysNames, workingHoursPerDay,
+//       workStartTime, workEndTime,birthDate,
+//       allowRemoteAbsence, allowedTransitMinutes,
+//       requireBiometrics, isFullyRemote, isNightShift, adminScope,
+//       workforceParticipation,
+//       originalEmploymentStartDate: originalEmploymentStartDateInput,
+//       employeeCode, payrollBranch, paymentMethod, iban,
+//     } = req.body;
+
+//     /* ───────── 1) Sync validation ───────── */
+//     if (workTimezone && !isValidTimezone(workTimezone)) {
+//       return res.status(400).json({ message: 'Invalid workTimezone' });
+//     }
+//     let parsedBirth;
+// if (birthDate !== undefined) {
+//   parsedBirth = parseBirthDate(birthDate);
+//   if (parsedBirth.error) return res.status(400).json({ message: parsedBirth.error });
+// }
+
+//     if (isFullyRemote !== undefined && typeof isFullyRemote !== 'boolean') {
+//       return res.status(400).json({ message: 'Invalid isFullyRemote value' });
+//     }
+//     if (
+//       typeof isFullyRemote === 'boolean' &&
+//       isFullyRemote !== (existingUser.isFullyRemote === true) &&
+//       !scopeGuard.isGlobalAdmin(req.user)
+//     ) {
+//       return res.status(403).json({ message: 'Only Global Admin can change the fully remote setting' });
+//     }
+//     if (workforceParticipation && !['INCLUDED', 'VIEW_CONTROL'].includes(workforceParticipation)) {
+//       return res.status(400).json({ message: 'Invalid workforceParticipation value' });
+//     }
+//     if (workforceParticipation === 'VIEW_CONTROL' && !scopeGuard.isGlobalAdmin(req.user)) {
+//       return res.status(403).json({ message: 'Only Global Admin can set View & Control status' });
+//     }
+
+
+//     const isGlobal = scopeGuard.isGlobalAdmin(req.user);
+
+// // ── employee code ──
+// const codeNorm = normalizeEmployeeCode(employeeCode);
+// if (codeNorm === false) return res.status(400).json({ message: 'Invalid employeeCode' });
+// const codeChanged = codeNorm !== undefined && codeNorm !== (existingUser.employeeCode || null);
+// if (codeChanged && codeNorm === null) return res.status(400).json({ message: 'employeeCode cannot be cleared' });
+// if (codeChanged && !isGlobal) return res.status(403).json({ message: 'Only Global Admin can change the employee code' });
+
+// // ── payroll branch (لازم دايمًا ضمن فروع الموظف) ──
+// const branchesAfter = (Array.isArray(branches) ? branches : existingUser.branches || []).map(String);
+// let payrollBranchAfter = payrollBranch !== undefined ? payrollBranch || null : existingUser.payrollBranch || null;
+// if (payrollBranch !== undefined && String(payrollBranch || '') !== String(existingUser.payrollBranch || '')) {
+//   if (!isGlobal) return res.status(403).json({ message: 'Only Global Admin can change the payroll branch' });
+//   if (!payrollBranch || !branchesAfter.includes(String(payrollBranch)))
+//     return res.status(400).json({ message: 'payrollBranch must be one of the employee branches' });
+// }
+// if (!payrollBranchAfter || !branchesAfter.includes(String(payrollBranchAfter))) {
+//   payrollBranchAfter = branchesAfter[0] || null;      // إصلاح تلقائي لو الفرع اتشال
+// }
+
+// // ── payment ──
+// const paymentTouched =
+//   (paymentMethod !== undefined && (paymentMethod || null) !== (existingUser.paymentMethod || null)) ||
+//   iban !== undefined;
+// if (paymentTouched && !isGlobal) return res.status(403).json({ message: 'Only Global Admin can change payment details' });
+// const pay = paymentTouched
+//   ? resolvePaymentUpdate({ paymentMethod, iban }, existingUser, `${req.tenantId}:${id}`)
+//   : { set: {}, ibanChange: null };
+// if (pay.error) return res.status(400).json({ message: pay.error });
+
+
+
+//     const effectiveRole = role || existingUser.role;
+
+   
+
+//     const effectiveParticipation = workforceParticipation ?? existingUser.workforceParticipation;
+// if (effectiveParticipation === 'VIEW_CONTROL' && effectiveRole !== 'admin') {
+//   return res.status(400).json({
+//     message: 'View & Control status is only applicable to admin accounts. Set Workforce Participation to INCLUDED when changing the role to staff.',
+//   });
+// }
+
+
+//     if (role === 'admin') {
+//       if (!adminScope?.type) {
+//         return res.status(400).json({ message: 'adminScope type required' });
+//       }
+//       if (!['GLOBAL', 'BRANCH'].includes(adminScope.type)) {
+//         return res.status(400).json({ message: 'Invalid adminScope type' });
+//       }
+//       if (
+//         adminScope.type === 'BRANCH' &&
+//         (!Array.isArray(adminScope.branches) || adminScope.branches.length === 0)
+//       ) {
+//         return res.status(400).json({ message: 'Branches required for branch admin' });
+//       }
+//     }
+
+//     /* ───────── 2) Billing classification (قبل / بعد) ───────── */
+//     const emailNorm    = email ? String(email).toLowerCase().trim() : null;
+//     const emailChanged = !!emailNorm && emailNorm !== existingUser.email;
+
+//     const switchingToViewControl =
+//       workforceParticipation === 'VIEW_CONTROL' &&
+//       existingUser.workforceParticipation !== 'VIEW_CONTROL';
+
+//     const beforeRes = getBillingResource(existingUser);
+//     const afterRes  = getBillingResource({
+//       role: effectiveRole,
+//       workforceParticipation: workforceParticipation ?? existingUser.workforceParticipation,
+//     });
+
+//     const isCurrentlyActive = (existingUser.currentEmploymentStatus || 'active') === 'active';
+//     const needsBillingCheck = isCurrentlyActive && !!afterRes && afterRes !== beforeRes;
+//     const needsScopeCheck   = role === 'admin' && adminScope.type === 'BRANCH';
+
+//     /* ───────── 3) كل القراءات بالتوازي ───────── */
+//     const [billingDecision, emailExists, workforceHistory, validScopeBranches,codeTaken] = await Promise.all([
+//       needsBillingCheck
+//         ? SubscriptionService.validateSingleSlot(req.tenantId, afterRes)
+//         : null,
+//       emailChanged
+//         ? User.exists({ tenantId: req.tenantId, email: emailNorm, _id: { $ne: id } })
+//         : null,
+//       switchingToViewControl
+//         ? Promise.all([
+//             PayrollRun.exists({ tenantId: req.tenantId, user: id }),
+//             Attendance.exists({ tenantId: req.tenantId, user: id }),
+//           ])
+//         : null,
+//       needsScopeCheck
+//         ? Branch.countDocuments({ _id: { $in: adminScope.branches }, tenantId: req.tenantId })
+//         : null,
+
+//         codeChanged ? User.exists({ tenantId: req.tenantId, employeeCode: codeNorm, _id: { $ne: id } }) : null,
+
+//     ]);
+
+//     if (billingDecision && !billingDecision.allowed) {
+//       return rejectLimit(req, res, billingDecision, afterRes);
+//     }
+//     if (billingDecision?.overage && req.body.confirmOverage !== true) {
+//       return res.status(409).json({
+//         success: false,
+//         requiresConfirmation: true,
+//         warning: buildSubscriptionWarning(billingDecision),
+//       });
+//     }
+//     if (workforceHistory && (workforceHistory[0] || workforceHistory[1])) {
+//       return res.status(400).json({
+//         message: 'Cannot change Workforce Status. This user has existing attendance or payroll records and cannot be changed to View & Control only. Historical workforce records must remain consistent.',
+//         code: 'HAS_WORKFORCE_HISTORY',
+//       });
+//     }
+//     if (emailExists) {
+//       return res.status(400).json({ message: 'Email already in use within this company' });
+//     }
+
+//     if (codeTaken) return res.status(400).json({ message: 'Employee code already in use' });
+
+
+//     if (needsScopeCheck && validScopeBranches !== adminScope.branches.length) {
+//       return res.status(400).json({ message: 'Invalid branches' });
+//     }
+
+//     /* ───────── 4) Build updateData ───────── */
+//     const updateData = {};
+//     let workforceInclusionNotice = null;
+
+//     if (workforceParticipation === 'INCLUDED' && existingUser.workforceParticipation === 'VIEW_CONTROL') {
+//       updateData.workforceIncludedAt = new Date();
+//       workforceInclusionNotice =
+//         'This employee is now included in workforce calculations starting today. ' +
+//         'Any days before this date in the current payroll period will show as "No Data" (no deduction), ' +
+//         'since attendance was not tracked while in View & Control mode.';
+//     }
+
+//     if (originalEmploymentStartDateInput !== undefined) {
+//       if (originalEmploymentStartDateInput) {
+//         let tzForValidation =
+//           existingUser.employmentHistory?.[0]?.startTimezoneSnapshot || existingUser.workTimezone;
+
+//         if (!tzForValidation || !isValidTimezone(tzForValidation)) {
+//           const isSingle = Array.isArray(existingUser.branches) && existingUser.branches.length === 1;
+//           const [branchDocForTZ, tenantDocForTZ] = await Promise.all([
+//             isSingle
+//               ? Branch.findOne({ _id: existingUser.branches[0], tenantId: req.tenantId }).select('timezone').lean()
+//               : null,
+//             Tenant.findById(req.tenantId).select('timezone').lean(),
+//           ]);
+//           tzForValidation = resolveTimezone(branchDocForTZ, tenantDocForTZ);
+//         }
+
+//         const parsedOriginal = localDateStringToUTC(originalEmploymentStartDateInput, tzForValidation);
+//         if (!parsedOriginal || isNaN(parsedOriginal.getTime())) {
+//           return res.status(400).json({ message: 'Invalid originalEmploymentStartDate' });
+//         }
+//         const refStart = existingUser.employmentStartDate ? new Date(existingUser.employmentStartDate) : null;
+//         if (refStart && parsedOriginal.getTime() > refStart.getTime()) {
+//           return res.status(400).json({ message: "originalEmploymentStartDate cannot be after the employee's WorkGuard start date" });
+//         }
+//         updateData.originalEmploymentStartDate = parsedOriginal;
+//       } else {
+//         updateData.originalEmploymentStartDate = null;
+//       }
+//     }
+
+//     if (parsedBirth) updateData.birthDate = parsedBirth.value;
+
+//     if (codeChanged) updateData.employeeCode = codeNorm;
+// if (String(payrollBranchAfter || '') !== String(existingUser.payrollBranch || ''))
+//   updateData.payrollBranch = payrollBranchAfter;
+// Object.assign(updateData, pay.set);
+
+//     if (name)  updateData.name  = name;
+//     if (emailNorm) updateData.email = emailNorm;
+//     if (role)  updateData.role  = role;
+//     if (Array.isArray(branches))    updateData.branches    = branches;
+//     if (Array.isArray(departments)) updateData.departments = departments;
+//     if (phone)   updateData.phone   = phone;
+//     if (address) updateData.address = address;
+
+//     if (typeof isNightShift === 'boolean') updateData.isNightShift = isNightShift;
+//     if (workforceParticipation !== undefined) updateData.workforceParticipation = workforceParticipation;
+//     if (salary !== undefined) updateData.salary = Number(salary);
+//     if (requiredWorkingDays !== undefined) updateData.requiredWorkingDays = Number(requiredWorkingDays);
+
+//     if (workingDaysNames !== undefined) {
+//       updateData.workingDaysNames = Array.isArray(workingDaysNames)
+//         ? workingDaysNames
+//         : String(workingDaysNames).split(',').map(d => d.trim()).filter(Boolean);
+//     }
+
+//     if (workingHoursPerDay !== undefined) updateData.workingHoursPerDay = Number(workingHoursPerDay);
+//     if (workStartTime) updateData.workStartTime = workStartTime;
+//     if (workEndTime)   updateData.workEndTime   = workEndTime;
+//     if (workTimezone !== undefined) updateData.workTimezone = workTimezone || null;
+//     if (allowedTransitMinutes !== undefined) updateData.allowedTransitMinutes = Number(allowedTransitMinutes) || 0;
+//     if (typeof isFullyRemote === 'boolean')      updateData.isFullyRemote = isFullyRemote;
+//     if (typeof allowRemoteAbsence === 'boolean') updateData.allowRemoteAbsence = allowRemoteAbsence;
+
+//     // ✅ dot-path: ما يمسحش باقي securitySettings
+//     if (typeof requireBiometrics === 'boolean') {
+//       updateData['securitySettings.requireBiometrics'] = requireBiometrics;
+//     }
+
+//     if (password) updateData.password = await bcrypt.hash(password, 10);
+
+//     if (role === 'staff') {
+//       updateData.adminScope = { type: null, branches: [] };
+//     }
+//     if (role === 'admin' && adminScope) {
+//       updateData.adminScope = {
+//         type: adminScope.type,
+//         branches: adminScope.type === 'BRANCH' ? adminScope.branches || [] : [],
+//       };
+//     }
+
+//     const changes = diffTracked(existingUser, updateData);
+
+//     if (pay.ibanChange) {
+//   changes.push({ field: 'bankAccount', oldValue: null, newValue: null, meta: pay.ibanChange });  // مقنّع فقط
+// }
+
+//     /* ───────── 5) Transaction (كتابات فقط) ───────── */
+//     session.startTransaction();
+
+//     const user = await User.findOneAndUpdate(
+//       { _id: id, tenantId: req.tenantId },
+//       updateData,
+//       { new: true, runValidators: true, session }
+//     )
+//       .select('-password')
+//       .populate('branches')
+//       .lean();
+
+//     if (!user) {
+//       await session.abortTransaction();
+//       return res.status(404).json({ message: 'User not found' });
+//     }
+
+//     if (changes.length) {
+//   await EntityHistory.insertMany(
+//     buildHistoryDocs({ tenantId: req.tenantId, entityType: 'user', entityId: id, changes, actor: req.user }),
+//     { session }
+//   );
+// }
+
+//     if (billingDecision?.overage) {
+//       const subscription = await SubscriptionService.getCurrentSubscription(req.tenantId, session);
+//       if (!subscription?._id) throw new Error('Current subscription not found');
+
+//       await SubscriptionChargeService.createOverageCharge({
+//         tenantId: req.tenantId,
+//         subscriptionId: subscription._id,
+//         resource: afterRes,
+//         unitPrice: billingDecision.unitPrice,
+//         quantity: billingDecision.extraUnits || 1,
+//         currency: billingDecision.currency,
+//         eventKey: `${afterRes}:reclassify:${user._id}:${Date.now()}`,
+//         metadata: { userId: user._id, userName: user.name, from: beforeRes, to: afterRes },
+//         session,
+//       });
+//     }
+
+//     await Log.create([{
+//       tenantId: req.tenantId,
+//       userId: req.user._id,
+//       action: 'updateUser',
+//       status: 'success',
+//       reason: 'Updated employee',
+//       metadata: { targetUserId: id, fields: Object.keys(updateData) ,
+//         changedFields:changes.map(c => c.field)
+
+//       },
+//     }], { session });
+
+//     await session.commitTransaction();
+
+//     notifyDashboardChanged(req.tenantId, [
+//   ...(existingUser.branches || []),
+//   ...(user.branches || []).map(b => b._id),   // user هنا populated
+// ]);
+
+//     return res.json({
+//       message: 'User updated successfully.',
+//       user: withAvatar(user),
+//       ...(workforceInclusionNotice ? { workforceInclusionNotice } : {}),
+//     });
+
+//   } catch (err) {
+//     if (session.inTransaction()) await session.abortTransaction();
+//     console.error('updateUser error:', err);
+//     // if (err.code === 11000) {
+//     //   return res.status(400).json({ message: 'Email already in use within this company' });
+//     // }
+//     if (err.code === 11000) {
+//   return res.status(400).json({
+//     success: false,
+//     message: err.keyPattern?.employeeCode ? 'Employee code already in use' : 'Email already in use within this company',
+//   });
+// }
+//     return res.status(500).json({ message: 'Failed to update user' });
+//   } finally {
+//     await session.endSession();
+//   }
+// };
+
 
 
 exports.updateUser = async (req, res) => {
@@ -678,7 +1114,7 @@ exports.updateUser = async (req, res) => {
     }
 
     const existingUser = await User.findOne({ _id: id, tenantId: req.tenantId })
-      .select('name branches departments role email phone address salary birthDate workStartTime workEndTime workingDaysNames workingHoursPerDay requiredWorkingDays isNightShift allowedTransitMinutes allowRemoteAbsence workforceParticipation currentEmploymentStatus employmentStartDate workTimezone employmentHistory isFullyRemote')
+      .select('name branches departments role email phone address salary currency birthDate workStartTime workEndTime workingDaysNames workingHoursPerDay requiredWorkingDays isNightShift allowedTransitMinutes allowRemoteAbsence workforceParticipation currentEmploymentStatus employmentStartDate workTimezone employmentHistory isFullyRemote employeeCode payrollBranch paymentMethod +ibanMasked ')
       .lean();
 
     if (!existingUser) {
@@ -690,13 +1126,14 @@ exports.updateUser = async (req, res) => {
 
     const {
       name, email, branches, workTimezone, role, password,
-      departments, phone, address, salary,
+      departments, phone, address, salary,currency,confirmCurrencyChange,
       requiredWorkingDays, workingDaysNames, workingHoursPerDay,
       workStartTime, workEndTime,birthDate,
       allowRemoteAbsence, allowedTransitMinutes,
       requireBiometrics, isFullyRemote, isNightShift, adminScope,
       workforceParticipation,
       originalEmploymentStartDate: originalEmploymentStartDateInput,
+      employeeCode, payrollBranch, paymentMethod, iban,
     } = req.body;
 
     /* ───────── 1) Sync validation ───────── */
@@ -726,16 +1163,76 @@ if (birthDate !== undefined) {
       return res.status(403).json({ message: 'Only Global Admin can set View & Control status' });
     }
 
+
+    const isGlobal = scopeGuard.isGlobalAdmin(req.user);
+
+    // NEW: اتنقلوا هنا من تحت (كانوا بعد بلوك الـ payment) عشان الـ guard والـ payroll auto-fix يشوفوهم
     const effectiveRole = role || existingUser.role;
+    const effectiveParticipation = workforceParticipation ?? existingUser.workforceParticipation;
+
+    if (effectiveParticipation === 'VIEW_CONTROL' && effectiveRole !== 'admin') {
+      return res.status(400).json({
+        message: 'View & Control status is only applicable to admin accounts. Set Workforce Participation to INCLUDED when changing the role to staff.',
+      });
+    }
+
+    // NEW
+    const becomingViewControl = effectiveParticipation === 'VIEW_CONTROL';
+    if (becomingViewControl && (employeeCode || payrollBranch || paymentMethod || iban))
+      return res.status(400).json({ message: 'View & Control accounts cannot have an employee code, payroll branch or payment details' });
+
+
+    const curNorm = normalizeCurrency(currency);
+if (curNorm === false) return res.status(400).json({ message: 'Invalid currency (ISO 4217)' });
+if (becomingViewControl && curNorm) return res.status(400).json({ message: 'View & Control accounts have no currency' });
+
+const hadCurrency = !!existingUser.currency;
+const currencyChanged = !becomingViewControl && hadCurrency && curNorm !== undefined && curNorm !== existingUser.currency;
+if (currencyChanged) {
+  if (!curNorm) return res.status(400).json({ message: 'currency cannot be cleared' });
+  if (!isGlobal) return res.status(403).json({ message: 'Only Global Admin can change the currency' });
+  if (salary === undefined || confirmCurrencyChange !== true)
+    return res.status(400).json({
+      code: 'CURRENCY_CHANGE_NEEDS_SALARY',
+      message: 'Changing the currency requires entering the salary in the new currency and confirming the change',
+    });
+}
+
+// ── employee code ──
+const codeNorm = normalizeEmployeeCode(employeeCode);
+if (codeNorm === false) return res.status(400).json({ message: 'Invalid employeeCode' });
+const codeChanged = codeNorm !== undefined && codeNorm !== (existingUser.employeeCode || null);
+if (codeChanged && codeNorm === null) return res.status(400).json({ message: 'employeeCode cannot be cleared' });
+if (codeChanged && !isGlobal) return res.status(403).json({ message: 'Only Global Admin can change the employee code' });
+
+// ── payroll branch (لازم دايمًا ضمن فروع الموظف) ──
+const branchesAfter = (Array.isArray(branches) ? branches : existingUser.branches || []).map(String);
+let payrollBranchAfter = payrollBranch !== undefined ? payrollBranch || null : existingUser.payrollBranch || null;
+if (payrollBranch !== undefined && String(payrollBranch || '') !== String(existingUser.payrollBranch || '')) {
+  if (!isGlobal) return res.status(403).json({ message: 'Only Global Admin can change the payroll branch' });
+  if (!payrollBranch || !branchesAfter.includes(String(payrollBranch)))
+    return res.status(400).json({ message: 'payrollBranch must be one of the employee branches' });
+}
+// CHANGED: أضفنا شرط !becomingViewControl
+if (!becomingViewControl && (!payrollBranchAfter || !branchesAfter.includes(String(payrollBranchAfter)))) {
+  payrollBranchAfter = branchesAfter[0] || null;      // إصلاح تلقائي لو الفرع اتشال
+}
+
+// ── payment ──
+const paymentTouched =
+  (paymentMethod !== undefined && (paymentMethod || null) !== (existingUser.paymentMethod || null)) ||
+  iban !== undefined;
+if (paymentTouched && !isGlobal) return res.status(403).json({ message: 'Only Global Admin can change payment details' });
+const pay = paymentTouched
+  ? resolvePaymentUpdate({ paymentMethod, iban }, existingUser, `${req.tenantId}:${id}`)
+  : { set: {}, ibanChange: null };
+if (pay.error) return res.status(400).json({ message: pay.error });
+
+
+
+    // (effectiveRole / effectiveParticipation اتنقلوا لفوق)
 
    
-
-    const effectiveParticipation = workforceParticipation ?? existingUser.workforceParticipation;
-if (effectiveParticipation === 'VIEW_CONTROL' && effectiveRole !== 'admin') {
-  return res.status(400).json({
-    message: 'View & Control status is only applicable to admin accounts. Set Workforce Participation to INCLUDED when changing the role to staff.',
-  });
-}
 
     if (role === 'admin') {
       if (!adminScope?.type) {
@@ -771,7 +1268,7 @@ if (effectiveParticipation === 'VIEW_CONTROL' && effectiveRole !== 'admin') {
     const needsScopeCheck   = role === 'admin' && adminScope.type === 'BRANCH';
 
     /* ───────── 3) كل القراءات بالتوازي ───────── */
-    const [billingDecision, emailExists, workforceHistory, validScopeBranches] = await Promise.all([
+    const [billingDecision, emailExists, workforceHistory, validScopeBranches,codeTaken, currencyBlockers] = await Promise.all([
       needsBillingCheck
         ? SubscriptionService.validateSingleSlot(req.tenantId, afterRes)
         : null,
@@ -787,6 +1284,17 @@ if (effectiveParticipation === 'VIEW_CONTROL' && effectiveRole !== 'admin') {
       needsScopeCheck
         ? Branch.countDocuments({ _id: { $in: adminScope.branches }, tenantId: req.tenantId })
         : null,
+
+        codeChanged ? User.exists({ tenantId: req.tenantId, employeeCode: codeNorm, _id: { $ne: id } }) : null,
+
+        currencyChanged
+  ? Promise.all([
+      PayrollRun.exists({ tenantId: req.tenantId, user: id, status: 'draft' }),
+      SalaryAdvance.exists({ tenantId: req.tenantId, user: id, status: { $in: ['approved', 'disbursed'] } }),
+    ])
+  : null,
+
+
     ]);
 
     if (billingDecision && !billingDecision.allowed) {
@@ -808,12 +1316,22 @@ if (effectiveParticipation === 'VIEW_CONTROL' && effectiveRole !== 'admin') {
     if (emailExists) {
       return res.status(400).json({ message: 'Email already in use within this company' });
     }
+
+    if (codeTaken) return res.status(400).json({ message: 'Employee code already in use' });
+
+if (currencyBlockers?.[0]) return res.status(409).json({ code: 'DRAFT_PAYROLL_EXISTS',
+  message: 'Delete or approve the draft payroll runs of this employee before changing the currency' });
+if (currencyBlockers?.[1]) return res.status(409).json({ code: 'OPEN_ADVANCES',
+  message: 'This employee has open salary advances in the current currency. Settle or cancel them first' });
+
     if (needsScopeCheck && validScopeBranches !== adminScope.branches.length) {
       return res.status(400).json({ message: 'Invalid branches' });
     }
 
     /* ───────── 4) Build updateData ───────── */
     const updateData = {};
+    const unsetData = {};          // NEW: لازم منفصل لأن Mongoose بيشيل الـ undefined ومش بيعمل $unset
+    const changes_extra = [];      // NEW: diffTracked مش بيشوف الـ $unset فبنسجل التغيير يدويًا
     let workforceInclusionNotice = null;
 
     if (workforceParticipation === 'INCLUDED' && existingUser.workforceParticipation === 'VIEW_CONTROL') {
@@ -840,6 +1358,8 @@ if (effectiveParticipation === 'VIEW_CONTROL' && effectiveRole !== 'admin') {
           tzForValidation = resolveTimezone(branchDocForTZ, tenantDocForTZ);
         }
 
+       
+
         const parsedOriginal = localDateStringToUTC(originalEmploymentStartDateInput, tzForValidation);
         if (!parsedOriginal || isNaN(parsedOriginal.getTime())) {
           return res.status(400).json({ message: 'Invalid originalEmploymentStartDate' });
@@ -855,6 +1375,40 @@ if (effectiveParticipation === 'VIEW_CONTROL' && effectiveRole !== 'admin') {
     }
 
     if (parsedBirth) updateData.birthDate = parsedBirth.value;
+
+     if (currencyChanged) updateData.currency = curNorm;
+     
+    if (codeChanged) updateData.employeeCode = codeNorm;
+// CHANGED: أضفنا شرط !becomingViewControl (التنضيف بيتم تحت)
+if (!becomingViewControl && String(payrollBranchAfter || '') !== String(existingUser.payrollBranch || ''))
+  updateData.payrollBranch = payrollBranchAfter;
+Object.assign(updateData, pay.set);
+
+    // NEW: عند التحويل لـ VIEW_CONTROL ننضف البيانات
+    if (becomingViewControl && existingUser.workforceParticipation !== 'VIEW_CONTROL') {
+      unsetData.employeeCode = 1;
+      delete updateData.employeeCode;   // ما يتعارضش مع $unset
+      updateData.payrollBranch = null;
+      updateData.paymentMethod = null;
+      updateData.currency = null;
+      updateData.ibanEnc = null;
+      updateData.ibanMasked = null;
+
+      if (existingUser.employeeCode) {
+        changes_extra.push({ field: 'employeeCode', oldValue: existingUser.employeeCode, newValue: null });
+      }
+    }
+
+    // NEW: من VIEW_CONTROL إلى INCLUDED: توليد كود تلقائي
+    if (effectiveParticipation === 'INCLUDED' && !existingUser.employeeCode && !codeNorm) {
+      updateData.employeeCode = (await allocateEmployeeCodes(req.tenantId, 1))[0];
+    }
+
+    if (!becomingViewControl && !existingUser.currency && !updateData.currency) {
+  const base = (await Tenant.findById(req.tenantId).select('baseCurrency').lean())?.baseCurrency;
+  if (!base) return res.status(400).json({ code: 'CURRENCY_REQUIRED', message: 'Set the company currency first' });
+  updateData.currency = curNorm || base;
+}
 
     if (name)  updateData.name  = name;
     if (emailNorm) updateData.email = emailNorm;
@@ -902,12 +1456,28 @@ if (effectiveParticipation === 'VIEW_CONTROL' && effectiveRole !== 'admin') {
 
     const changes = diffTracked(existingUser, updateData);
 
+    const finalCurrency = updateData.currency !== undefined ? updateData.currency : existingUser.currency || null;
+for (const c of changes) {
+  if (c.field === 'salary') c.meta = { oldCurrency: existingUser.currency || null, newCurrency: finalCurrency };
+}
+
+    changes.push(...changes_extra);   
+
+    if (pay.ibanChange) {
+  changes.push({ field: 'bankAccount', oldValue: null, newValue: null, meta: pay.ibanChange });  // مقنّع فقط
+}
+
     /* ───────── 5) Transaction (كتابات فقط) ───────── */
     session.startTransaction();
 
+    // NEW: دمج الـ $unset مع الـ updateData
+    const finalUpdate = Object.keys(unsetData).length
+      ? { ...updateData, $unset: unsetData }
+      : updateData;
+
     const user = await User.findOneAndUpdate(
       { _id: id, tenantId: req.tenantId },
-      updateData,
+      finalUpdate,                                   // CHANGED: كانت updateData
       { new: true, runValidators: true, session }
     )
       .select('-password')
@@ -971,9 +1541,15 @@ if (effectiveParticipation === 'VIEW_CONTROL' && effectiveRole !== 'admin') {
   } catch (err) {
     if (session.inTransaction()) await session.abortTransaction();
     console.error('updateUser error:', err);
+    // if (err.code === 11000) {
+    //   return res.status(400).json({ message: 'Email already in use within this company' });
+    // }
     if (err.code === 11000) {
-      return res.status(400).json({ message: 'Email already in use within this company' });
-    }
+  return res.status(400).json({
+    success: false,
+    message: err.keyPattern?.employeeCode ? 'Employee code already in use' : 'Email already in use within this company',
+  });
+}
     return res.status(500).json({ message: 'Failed to update user' });
   } finally {
     await session.endSession();
@@ -1076,6 +1652,11 @@ if (managed.length) {
     );
 
     await session.commitTransaction();
+
+    //
+    attachmentLifecycle.purgeUserAttachments(req.tenantId, id).catch(() => {});
+
+
     deleteStoredAvatar(existingUser.profilePicture?.publicId); // fire-and-forget
 
     notifyDashboardChanged(req.tenantId, existingUser.branches);
@@ -1885,6 +2466,17 @@ exports.updateEmploymentStatus = async (req, res) => {
     }], { session });
 
     await session.commitTransaction();
+
+
+
+    //  إعادة جدولة المستندات 
+const ten = await Tenant.findById(req.tenantId).select('documentRetention').lean();
+rescheduleEmploymentDocs(
+  req.tenantId, user._id,
+  ['terminated', 'resigned'].includes(status) ? now : null,
+  ten?.documentRetention
+).catch((e) => console.warn('[attachments] reschedule failed:', e.message));
+
 
 notifyDashboardChanged(req.tenantId, user.branches);
 

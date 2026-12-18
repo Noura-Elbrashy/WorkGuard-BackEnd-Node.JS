@@ -16,6 +16,7 @@ const Department = require('../../models/Department');
 const Log = require('../../models/Log');
 const { notifyDashboardChanged } = require('../../services/notifications/dashboardRealtime.service');
 const EntityHistory = require('../../models/EntityHistory');
+const { allocateEmployeeCodes } = require('../../helpers/employeeCode');
 
 const scopeGuard = require('../../security/scopeGuard');
 const SubscriptionService = require('../../services/subscription/SubscriptionService');
@@ -443,7 +444,7 @@ exports.confirmEmployeeImport = async (req, res) => {
       const d = row.normalized;
 
       return {
-        _id: new mongoose.Types.ObjectId(),
+        _id: d.userId ? new mongoose.Types.ObjectId(String(d.userId)) : new mongoose.Types.ObjectId(),
         d,
         activationToken: jwt.sign(
           { email: d.email },
@@ -452,6 +453,13 @@ exports.confirmEmployeeImport = async (req, res) => {
         ),
       };
     });
+
+
+    const needCode = rowsMeta.filter((r) => !r.d.employeeCode && r.d.workforceParticipation !== 'VIEW_CONTROL');
+
+const autoCodes = needCode.length ? await allocateEmployeeCodes(req.tenantId, needCode.length) : [];
+needCode.forEach((r, i) => { r.code = autoCodes[i]; });
+
 
     const leaveSettingsCache = new Map();
 
@@ -487,7 +495,7 @@ exports.confirmEmployeeImport = async (req, res) => {
          */
 
         const userDocs = batch.map(
-          ({ _id, d, activationToken }) => ({
+          ({ _id, d, activationToken , code }) => ({
             _id,
 
             tenantId: req.tenantId,
@@ -495,6 +503,8 @@ exports.confirmEmployeeImport = async (req, res) => {
             name: d.name,
             email: d.email,
             role: d.role,
+employeeCode: d.workforceParticipation === 'VIEW_CONTROL' ? undefined : (d.employeeCode || code),
+payrollBranch: d.workforceParticipation === 'VIEW_CONTROL' ? null : d.branches[0],
 
             branches: d.branches,
             departments: d.departments,
@@ -503,7 +513,9 @@ exports.confirmEmployeeImport = async (req, res) => {
             address: d.address,
             birthDate: d.birthDate ?? null,
             salary: d.salary,
-
+currency: d.currency,
+nationalIdEnc: d.nationalIdEnc || null,
+nationalIdMasked: d.nationalIdMasked || null,
             requiredWorkingDays: d.requiredWorkingDays,
             workingDaysNames: d.workingDaysNames,
 
@@ -559,11 +571,21 @@ exports.confirmEmployeeImport = async (req, res) => {
   .map(({ _id, d }) => ({
     tenantId: req.tenantId, entityType: 'user', entityId: _id,
     field: 'salary', oldValue: null, newValue: d.salary,
+    meta: { newCurrency: d.currency },
     changedBy: req.user._id, changedByName: req.user.name, source: 'bulk_import',
   }));
 if (salaryHistory.length) {
   await EntityHistory.insertMany(salaryHistory, { session: dbSession, ordered: true });
 }
+
+
+
+const nidHistory = batch.filter(({ d }) => d.nationalIdMasked).map(({ _id, d }) => ({
+  tenantId: req.tenantId, entityType: 'user', entityId: _id,
+  field: 'nationalId', oldValue: null, newValue: d.nationalIdMasked,
+  changedBy: req.user._id, changedByName: req.user.name, source: 'bulk_import',
+}));
+if (nidHistory.length) await EntityHistory.insertMany(nidHistory, { session: dbSession, ordered: true });
 
         /*
          * --------------------------------------------------------
@@ -1226,7 +1248,7 @@ exports.downloadEmployeeImportTemplate = async (req, res) => {
       'Is Night Shift', 'Work Timezone',
       'Employment Start Date', 'Original Employment Start Date',
       'Workforce Participation',
-      'Admin Scope Type', 'Admin Scope Branches','Birth Date',
+      'Admin Scope Type', 'Admin Scope Branches','Birth Date','Employee Code','Currency','National ID'
     ];
     ws.addRow(headers);
     ws.getRow(1).height = 22;
@@ -1235,7 +1257,7 @@ exports.downloadEmployeeImportTemplate = async (req, res) => {
     ws.columns = headers.map(h => ({ width: Math.max(20, h.length + 6) }));
 
     // ✅ نجبر أعمدة الوقت والتاريخ تفضل نص دايمًا (عشان إكسل ما يحوّلها لتنسيق تاني)
-    ['Work Start Time', 'Work End Time', 'Employment Start Date', 'Original Employment Start Date', 'Birth Date']
+    ['Work Start Time', 'Work End Time', 'Employment Start Date', 'Original Employment Start Date', 'Birth Date','National ID']
       .forEach(h => { ws.getColumn(headers.indexOf(h) + 1).numFmt = '@'; });
 
     /* ── ملاحظة (hover) + لون لكل هيدر: غامق = مطلوب، فاتح = اختياري/بشرط ── */
@@ -1260,6 +1282,11 @@ exports.downloadEmployeeImportTemplate = async (req, res) => {
       'Workforce Participation': { req: false, note: 'OPTIONAL (default: INCLUDED)\nWrite: INCLUDED  or  VIEW_CONTROL\nVIEW_CONTROL = admin who only views/manages the dashboard.\nRequires Role = admin and a Global Admin importer.' },
       'Admin Scope Type': { req: 'cond', note: 'REQUIRED only if Role = admin\nWrite: GLOBAL  (all branches)  or  BRANCH  (selected branches).' },
       'Admin Scope Branches': { req: 'cond', note: 'REQUIRED only if Admin Scope Type = BRANCH\nExact branch names, separated by commas.' },
+      'Employee Code': { req: false, note: 'OPTIONAL\nLeave EMPTY to auto-generate (e.g. EMP-0001).\nCustom codes: Global Admin only, unique in the company.' },
+
+      'Currency': { req: false, note: 'OPTIONAL\nISO 4217 code of the salary currency (EGP, AED, SAR, USD...).\nEmpty = company currency.' },
+
+      'National ID': { req: false, note: 'OPTIONAL - Global Admin only\n5-30 letters or digits.\nStored encrypted, never shown in exports or reports.\nDelete this file from your computer after importing.' },
     };
 
     headers.forEach((h, i) => {
@@ -1279,7 +1306,7 @@ exports.downloadEmployeeImportTemplate = async (req, res) => {
       branchName, deptName,
       12000, '09:00', '17:00', 'Sunday,Monday,Tuesday,Wednesday,Thursday',
       'No', 'Africa/Cairo',
-      todayStr, '', 'INCLUDED', '', '','1995-04-12'
+      todayStr, '', 'INCLUDED', '', '','1995-04-12','','EGP'
     ]);
 
     // ── مثال 2: أدمن فرع (Branch Admin) — اشتغل في الشركة من 2019 قبل WorkGuard ──
@@ -1288,7 +1315,7 @@ exports.downloadEmployeeImportTemplate = async (req, res) => {
       branchName, '',
       15000, '09:00', '17:00', 'Sunday,Monday,Tuesday,Wednesday,Thursday',
       'No', 'Africa/Cairo',
-      todayStr, '2019-03-01', 'INCLUDED', 'BRANCH', branchName, '1988-09-30'
+      todayStr, '2019-03-01', 'INCLUDED', 'BRANCH', branchName, '1988-09-30','','AED'
     ]);
 
     // ── مثال 3: حساب View & Control (بدون راتب/جدول عمل — إداري بس) ──
@@ -1297,7 +1324,7 @@ exports.downloadEmployeeImportTemplate = async (req, res) => {
       branchName, '',
       '', '', '', '',
       '', '',
-      todayStr, '', 'VIEW_CONTROL', 'GLOBAL', '', '',
+      todayStr, '', 'VIEW_CONTROL', 'GLOBAL', '', '',''
     ]);
 
     [row2, row3, row4].forEach(r => {
@@ -1430,6 +1457,13 @@ exports.downloadEmployeeImportTemplate = async (req, res) => {
       ['Workforce Participation', OPT, '"INCLUDED" (default) or "VIEW_CONTROL".', 'INCLUDED', 'INCLUDED = counted in attendance/payroll. VIEW_CONTROL = admin account with dashboard access only, not counted as an employee (no salary or schedule needed). Requires Role = admin and a Global Admin importer.'],
       ['Admin Scope Type', COND, 'Only when Role = admin: GLOBAL or BRANCH.', 'BRANCH', 'GLOBAL = access to all branches. BRANCH = limited to the branches in the next column.'],
       ['Admin Scope Branches', COND, 'Only when Admin Scope Type = BRANCH. Comma-separated branch names.', 'Main Branch', 'The branches this admin can manage. Can differ from the admin\'s own Branch(es) column.'],
+
+      ['Employee Code', OPT, 'Leave empty for automatic.', 'EMP-0042', 'Used by accounting. Must be unique.'],
+
+     ['Currency', OPT, 'ISO 4217 code. Empty = company currency.', 'AED', 'Salary, advances and payroll of this employee use this currency.'],
+
+['National ID', OPT, 'Global Admin importers only. 5-30 letters/digits.', 'AB1234567', 'Stored encrypted. Not allowed for VIEW_CONTROL. Delete the file after import: it is plain text on your computer.'],
+
     ];
     guideRows.forEach((r, i) => {
       const row = wsInfo.addRow(r);

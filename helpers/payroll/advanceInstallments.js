@@ -57,6 +57,11 @@ async function validateAndBuildInstallments({ tenantId, user, amountCents, insta
   if (!Number.isFinite(salary) || salary <= 0)
     return fail(400, 'Employee has no salary configured');
 
+
+  if (!user.currency)
+  return fail(400, 'Employee has no currency configured');
+
+
   /* ── 3) بناء الأقساط + السقف الشهري ── */
   const capPercent = settings.maxInstallmentPercent;
   const capCents   = Math.floor(salary * capPercent); // salary*100 قروش × percent/100
@@ -101,7 +106,7 @@ async function validateAndBuildInstallments({ tenantId, user, amountCents, insta
       });
   }
 
-  return { ok: true, count, startPeriod: { year: sy, month: sm }, installments };
+  return { ok: true, count, startPeriod: { year: sy, month: sm }, installments , currency: user.currency};
 }
 
 module.exports = { validateAndBuildInstallments, buildInstallments, periodsFilter };

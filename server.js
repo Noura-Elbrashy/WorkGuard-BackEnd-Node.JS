@@ -65,7 +65,7 @@ const bulkImportRoutes = require('./routes/bulkImport.routes');
 const salaryAdvanceRoutes = require('./routes/salaryAdvance.routes');
 const allowanceTypeRoutes = require('./routes/allowanceType.routes');
 const allowanceRoutes     = require('./routes/allowance.routes');
-
+const attachmentRoutes = require('./routes/attachment.routes');
 const tenantEmailRoutes = require('./routes/tenantEmail.routes')
 
 const docs =require('./routes/docs')
@@ -248,6 +248,7 @@ app.use('/api/bonus-policies', bonusPolicyRoutes);
 app.use('/api/allowance-types', allowanceTypeRoutes);
 app.use('/api/allowances',      allowanceRoutes);
 app.use('/api/reports', companyReportRoutes);
+app.use('/api/attachments', attachmentRoutes);
 
 // app.use('/api/settings-email', tenantEmailRoutes);
 app.use('/api/tenant-email', tenantEmailRoutes);

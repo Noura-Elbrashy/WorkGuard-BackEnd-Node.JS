@@ -1,13 +1,20 @@
 // excel/shared/styles.js
 
+// function fill(hex) {
+//   return {
+//     type: 'pattern',
+//     pattern: 'solid',
+//     fgColor: {
+//       argb: `FF${hex}`,
+//     },
+//   };
+// }
+
+
 function fill(hex) {
-  return {
-    type: 'pattern',
-    pattern: 'solid',
-    fgColor: {
-      argb: `FF${hex}`,
-    },
-  };
+  const clean = String(hex).replace(/^#/, '').toUpperCase();
+  const rgb = clean.length === 8 ? clean.slice(2) : clean;   // يشيل أي FF زيادة
+  return { type: 'pattern', pattern: 'solid', fgColor: { argb: `FF${rgb}` } };
 }
 
 function border() {

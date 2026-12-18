@@ -146,6 +146,21 @@ rehireDate: Date,
 
   birthDate: { type: Date, default: null },   // date-only (UTC midnight)
   
+
+  employeeCode:  { type: String, trim: true, uppercase: true, maxlength: 30, default: undefined },
+payrollBranch: { type: mongoose.Schema.Types.ObjectId, ref: 'Branch', default: null },
+paymentMethod: { type: String, enum: ['bank_transfer', 'cash', 'cheque', 'other', null], default: null },
+currency: { type: String, uppercase: true, trim: true, match: /^[A-Z]{3}$/, default: null },
+
+// حساسة: مش بتطلع في أي query إلا بـ +field صريح
+
+ibanEnc:    { type: String, select: false, default: null },
+ibanMasked: { type: String, select: false, default: null },
+
+nationalIdEnc:    { type: String, select: false, default: null },
+nationalIdMasked: { type: String, select: false, default: null },
+
+
   workTimezone: { type: String, default: null },
 // لو null → يرجع لـ effectiveTZ (tenant أو branch)
 //Timezone خاص بالموظف (workTimezone)
@@ -353,6 +368,14 @@ userSchema.index({
 
 userSchema.index({ tenantId: 1, role: 1, currentEmploymentStatus: 1, workforceParticipation: 1 });
 
+
+userSchema.index(
+  { tenantId: 1, employeeCode: 1 },
+  { unique: true, partialFilterExpression: { employeeCode: { $type: 'string' } } }
+);
+userSchema.index({ tenantId: 1, payrollBranch: 1 });
+
+
 userSchema.pre('save', async function (next) {
   if (!this.password) return next();
 
@@ -363,7 +386,13 @@ userSchema.pre('save', async function (next) {
   next();
 });
 
-
+userSchema.set('toJSON', {
+  transform: (_doc, ret) => {
+     delete ret.ibanEnc; delete ret.ibanMasked;
+    delete ret.nationalIdEnc; 
+    delete ret.nationalIdMasked; 
+    return ret; },
+});
 
 userSchema.plugin(tenantPlugin);
 

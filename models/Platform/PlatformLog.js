@@ -49,6 +49,7 @@ const PLATFORM_ACTIONS = [
 
   'subscriptionReminderSent',
   'subscriptionGraceStarted',
+  'updateStorageQuota',
 ];
 
 const PlatformLogSchema = new mongoose.Schema(

@@ -12,67 +12,8 @@ const { TRACKED_USER_FIELDS } = require('../helpers/history/trackedChanges');
 const { localDateStringToUTC } = require('../helpers/normalizeDay');
 
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
-const ALLOWED_FIELDS = new Set([...TRACKED_USER_FIELDS, 'manager', 'managedDepartment']);
-// const bucketOf = (f) => (f === 'branches' ? 'br' : f === 'departments' ? 'dp' : null);
-
-// تحويل ids → أسماء (3 queries كحد أقصى للصفحة كلها)
-// async function attachNames(tenantId, rows) {
-//   const ids = { br: new Set(), dp: new Set() };
-//   for (const r of rows) {
-//     const b = bucketOf(r.field);
-//     if (!b) continue;
-//     [r.oldValue, r.newValue].flat().forEach((v) => v && ids[b].add(String(v)));
-//   }
-//   const [br, dp] = await Promise.all([
-//     ids.br.size ? Branch.find({ tenantId, _id: { $in: [...ids.br] } }).select('name').lean() : [],
-//     ids.dp.size ? Department.find({ tenantId, _id: { $in: [...ids.dp] } }).select('name').lean() : [],
-//   ]);
-//   const map = new Map([...br, ...dp].map((d) => [String(d._id), d.name]));
-//   const names = (v) => [v].flat().filter(Boolean).map((id) => map.get(String(id)) || null);
-
-//   return rows.map((r) => {
-//     if (r.field === 'manager') return { ...r, oldNames: [r.meta?.oldName ?? null], newNames: [r.meta?.newName ?? null] };
-//     if (bucketOf(r.field))     return { ...r, oldNames: names(r.oldValue), newNames: names(r.newValue) };
-//     return r;
-//   });
-// }
-
-// async function runQuery(req, res, base) {
-//   const page  = Math.max(parseInt(req.query.page, 10) || 1, 1);
-//   const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 20, 1), 100);
-
-//   const q = { tenantId: req.tenantId, ...base };
-
-//   const { field, changedBy, from, to } = req.query;
-//   if (field) {
-//     if (!ALLOWED_FIELDS.has(field)) return res.status(400).json({ message: 'Invalid field' });
-//     q.field = field;
-//   }
-//   if (changedBy) {
-//     if (!isValidId(changedBy)) return res.status(400).json({ message: 'Invalid changedBy' });
-//     q.changedBy = changedBy;
-//   }
-//   if (from || to) {
-//     q.createdAt = {};
-//     if (from) { const d = new Date(from); if (isNaN(d)) return res.status(400).json({ message: 'Invalid from' }); q.createdAt.$gte = d; }
-//     if (to)   { const d = new Date(to);   if (isNaN(d)) return res.status(400).json({ message: 'Invalid to' });   q.createdAt.$lte = d; }
-//   }
-
-//   const [rows, total] = await Promise.all([
-//     EntityHistory.find(q)
-//       .select('-tenantId -__v')
-//       .sort({ createdAt: -1, _id: -1 })
-//       .skip((page - 1) * limit).limit(limit)
-//       .lean(),
-//     EntityHistory.countDocuments(q),
-//   ]);
-
-//   return res.json({
-//     data: await attachNames(req.tenantId, rows),
-//     pagination: { page, limit, total, pages: Math.ceil(total / limit) },
-//     timezone: req.tenantTimezone,           // الفرونت يعرض createdAt بالتايم زون ده
-//   });
-// }
+const ALLOWED_FIELDS = new Set([...TRACKED_USER_FIELDS, 'manager', 'managedDepartment', 'bankAccount', 'nationalId']);
+const SENSITIVE_FIELDS = ['bankAccount', 'nationalId'];
 
 const EXPORT_MAX = 5000;
 
@@ -80,10 +21,15 @@ function buildQuery(req, base) {
   const q = { tenantId: req.tenantId, ...base };
   const { field, changedBy, from, to } = req.query;
 
-  if (field) {
-    if (!ALLOWED_FIELDS.has(field)) return { error: 'Invalid field' };
-    q.field = field;
-  }
+ const isGlobal = scopeGuard.isGlobalAdmin(req.user);
+if (field) {
+  if (!ALLOWED_FIELDS.has(field) || (SENSITIVE_FIELDS.includes(field) && !isGlobal)) return { error: 'Invalid field' };
+  q.field = field;
+} else if (!isGlobal) {
+  q.field = { $nin: SENSITIVE_FIELDS };
+}
+
+
   if (changedBy) {
     if (!isValidId(changedBy)) return { error: 'Invalid changedBy' };
     q.changedBy = changedBy;

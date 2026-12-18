@@ -14,6 +14,13 @@ const archiveExpiredHolidaysJob = require('./archiveExpiredHolidays.job');
 const processActivationEmailQueue = require('./processActivationEmailQueue.job');
 const retryBulkImportBilling = require('./retryBulkImportBilling.job');
 
+const L = require('../helpers/storage/attachmentLifecycle');
+const safe = (name, fn) => async () => { try { const n = await fn(); if (n) console.log(`[attachments:${name}]`, n); } catch (e) { console.error(`[attachments:${name}]`, e.message); } };
+
+cron.schedule('*/30 * * * *', safe('cleanupPending', L.cleanupPending));
+cron.schedule('15 3 * * *',  safe('markExpired',     L.markExpired));
+cron.schedule('45 3 * * *',  safe('purgeDue',        L.purgeDue));
+cron.schedule('30 4 * * 0',  safe('reconcile',       L.reconcileUsage));
 
 /* ============================================================
    Cron State

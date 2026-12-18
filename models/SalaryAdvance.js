@@ -56,6 +56,8 @@ const SalaryAdvanceSchema = new Schema(
 
     amount: { type: Number, required: true, min: 0.01 },
 
+currency: { type: String, uppercase: true, trim: true, match: /^[A-Z]{3}$/, default: null },
+
     // بتتحدد وقت الاعتماد (لو الطلب جه من موظف) أو وقت الإنشاء (لو أدمن)
     installmentsCount: { type: Number, min: 1, max: 60, default: null },
     startPeriod: {

@@ -226,6 +226,7 @@ const getAllowanceCtx = (tenantId, year, month) => {
         'phone',
         'role',
         'salary',
+        'currency',
         'workTimezone',
         'allowedTransitMinutes',
         'workStartTime',

@@ -78,7 +78,9 @@ function normalisePayrollRun(run) {
   return {
     id: String(run._id), status: run.status || 'draft',
     baseSalary: run.baseSalary ?? 0, dailySalary: run.dailySalary ?? 0,
-    hourlySalary: run.hourlySalary ?? 0, netSalary: run.netSalary ?? 0,
+    hourlySalary: run.hourlySalary ?? 0, 
+    currency: run.currency || null,
+    netSalary: run.netSalary ?? 0,
     // ✅ audit trail — الرقم الخام قبل أي تعديل يدوي
     netSalaryBeforeAdjustment: run.netSalaryBeforeAdjustment ?? run.netSalary ?? 0,
     manualAdjustment: run.manualAdjustment?.amount
@@ -200,6 +202,7 @@ function normaliseAdvances(advances, y, m) {
       id: String(a._id),
       status: a.status,
       amount: a.amount,
+      currency: a.currency || null,
       installmentsCount: a.installmentsCount,
       reason: a.reason,
       approvedAt: a.approvedAt || null,
@@ -487,7 +490,7 @@ attStats.onsiteWorkDays = normalisedDays.filter(d => d.decisionType === 'WORKING
   birthDate: user.birthDate || null,
   role: snap?.role ?? user.role,
     // salary: user.salary, workStartTime: user.workStartTime, workEndTime: user.workEndTime,
-
+currency: snap?.currency ?? user.currency ?? null,
      salary: snap?.salary ?? user.salary,
     workStartTime: snap?.workStartTime ?? user.workStartTime,
     workEndTime: snap?.workEndTime ?? user.workEndTime,

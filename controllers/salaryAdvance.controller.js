@@ -373,7 +373,7 @@ exports.createAdvance = async (req, res) => {
     if (!reason?.trim()) return res.status(400).json({ message: 'reason is required' });
 
     const user = await User.findOne({ _id: userId, tenantId: req.tenantId })
-      .select('salary role branches workforceParticipation currentEmploymentStatus')
+      .select('salary currency role branches workforceParticipation currentEmploymentStatus')
       .lean();
     if (!user) return res.status(404).json({ message: 'User not found' });
 
@@ -389,6 +389,7 @@ exports.createAdvance = async (req, res) => {
       tenantId: req.tenantId,
       user: user._id,
       amount: amountCents / 100,
+      currency: built.currency,
       installmentsCount: built.count,
       startPeriod: built.startPeriod,
       installments: built.installments,
@@ -776,7 +777,7 @@ exports.requestAdvance = async (req, res) => {
     const [settings, me] = await Promise.all([
       getAdvanceSettings(req.tenantId),
       User.findOne({ _id: req.user._id, tenantId: req.tenantId })
-        .select('salary workforceParticipation currentEmploymentStatus')
+        .select('salary currency workforceParticipation currentEmploymentStatus')
         .lean(),
     ]);
 
@@ -785,10 +786,13 @@ exports.requestAdvance = async (req, res) => {
     if (!settings.allowEmployeeRequests)
       return res.status(403).json({ message: 'Employee advance requests are disabled for this company' });
 
+    
     if (!me || !isWorkforceMember(me))
       return res.status(403).json({ message: 'Not eligible for salary advances' });
     if (me.currentEmploymentStatus !== 'active')
       return res.status(400).json({ message: 'Employee is not active' });
+
+if (!me.currency) return res.status(400).json({ message: 'Currency is not configured' });
 
     const salary = Number(me.salary);
     if (!Number.isFinite(salary) || salary <= 0)
@@ -869,7 +873,7 @@ exports.approveRequest = async (req, res) => {
       return res.status(403).json({ message: 'Salary advances are disabled for this company' });
 
     const user = await User.findOne({ _id: advance.user, tenantId: req.tenantId })
-      .select('salary role branches workforceParticipation currentEmploymentStatus')
+      .select('salary currency role branches workforceParticipation currentEmploymentStatus')
       .lean();
     if (!user) return res.status(404).json({ message: 'User not found' });
 
@@ -894,6 +898,7 @@ exports.approveRequest = async (req, res) => {
       {
         $set: {
           status: 'approved',
+          currency: built.currency,
           installmentsCount: built.count,
           startPeriod: built.startPeriod,
           installments: built.installments,

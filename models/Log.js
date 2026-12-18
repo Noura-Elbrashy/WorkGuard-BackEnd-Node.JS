@@ -7,6 +7,7 @@ const tenantPlugin = require('../plugins/tenant.plugin');
 const LOG_ACTIONS = [
   'viewOwnPayroll',
 
+
 'adminYearlyLeaveReset',
 'partial_cancel',
 'full_cancel',
@@ -183,7 +184,18 @@ const LOG_ACTIONS = [
 'endAllowanceAssignment',
 'cancelAllowanceAssignment',
 'bulkCreateAllowanceAssignments',
+'revealIban',
+'updateEmployeeCodePrefix',
+ 'updateBaseCurrency',
+ 'exportPayrollRegister',
+ 'exportPayrollRegisterWithBank',
 
+ 'attachmentUpload',
+  'attachmentView',
+   'attachmentDelete',
+   'attachmentRetentionNotice',
+   'storageQuotaWarning', 'updateDocumentRetention', 'updateNationalId', 
+'revealNationalId',
 ];
 
 const logSchema = new mongoose.Schema({

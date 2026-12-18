@@ -36,6 +36,12 @@ const {
 } = require('../controllers/userController');
 
 const { getUserHistory } = require('../controllers/historyController');
+const { getPayment, revealIban, getCodeSettings, updateCodeSettings ,updateBaseCurrency,setNationalId, revealNationalId} = require('../controllers/employeeAdminController');
+
+
+
+const { sensitiveReadLimiter } = require('../middleware/ratelimiter');
+
 
 const { protect, adminOnly } = require('../middleware/auth');
 const protectAdminActions = require('../middleware/protectAdminActions');
@@ -49,6 +55,7 @@ const enforceScopedAccess =require('../middleware/enforceScopedAccess')
 const uploadAvatar  = require('../middleware/uploadAvatar.middleware');
 const avatarLimiter = require('../middleware/avatarLimiter');
 const { uploadMyAvatar, removeMyAvatar } = require('../controllers/profilePicture.controller');
+
 
 /* =====================
    Auth / Activation (no protect)
@@ -104,7 +111,12 @@ router.get('/:userId/reports/monthly', protect, adminOnly,adminScopeMiddleware,
 // ?year=2024&month=8
 
 
+/* =====================
+national-id
+=====================*/
 
+router.put('/:id/national-id', protect, adminOnly, protectAdminActions, adminScopeMiddleware, setNationalId);
+router.post('/:id/national-id/reveal', protect, adminOnly, protectAdminActions, adminScopeMiddleware, sensitiveReadLimiter, revealNationalId);
 /* =====================
    User lifecycle
 ===================== */
@@ -129,6 +141,14 @@ router.put('/:id/biometrics/require', protect, adminOnly,
 /* =====================
    User data
 ===================== */
+router.get('/employee-code/settings', protect, adminOnly, adminScopeMiddleware, getCodeSettings);
+router.put('/employee-code/settings', protect, adminOnly, protectAdminActions, adminScopeMiddleware, updateCodeSettings);
+
+router.get('/:id/payment', protect, adminOnly, adminScopeMiddleware, getPayment);
+router.post('/:id/payment/reveal', protect, adminOnly, protectAdminActions, adminScopeMiddleware, sensitiveReadLimiter, revealIban);
+
+router.put('/currency/settings', protect, adminOnly, protectAdminActions, adminScopeMiddleware, updateBaseCurrency);
+
 
 router.get('/:id', protect, adminOnly,
    adminScopeMiddleware,

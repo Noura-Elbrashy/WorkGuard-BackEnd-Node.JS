@@ -1368,6 +1368,7 @@ const allowances = calcAllowances(
 
 const advances = await calcAdvanceDeductions({
   tenantId, userId, year, month, available: netBeforeAdvances,
+  currency: user.currency || null,
 });
 const netSalary = netBeforeAdvances - advances.total;
 
@@ -1427,6 +1428,10 @@ overtime: {
   total:     Number(advances.total.toFixed(2)),
   breakdown: advances.breakdown,
 },
+
+currency: user.currency || null,
+
+payrollBranch: user.payrollBranch || user.branches?.[0] || null,
 
 allowances: { total: Number(allowances.total.toFixed(2)), breakdown: allowances.breakdown },
 

@@ -13,12 +13,14 @@ const SubscriptionPlan= require('../../models/Platform/SubscriptionPlan');
 const SubscriptionRenewal = require('../../models/Platform/SubscriptionRenewal');
 const SubscriptionCharge = require('../../models/Platform/SubscriptionCharge');
 const PlatformLog     = require('../../models/Platform/PlatformLog');
-
+const PlatformCounter = require('../../models/PlatformCounter');
 // ✅ جديد — بدل بناء الـ Snapshot يدويًا وناقص هنا
 const SubscriptionService = require('../../services/subscription/SubscriptionService');
 
 const UsageService = require('../../services/subscription/UsageService');
 
+const Attachment = require('../../models/Attachment');
+const { getQuota } = require('../../helpers/storage/storageQuota');   // لو مش متصدّرة، زوّديها في module.exports
 
 
 const {
@@ -975,3 +977,64 @@ exports.updateTenant = async (req, res) => {
 
 
 
+
+// GET /platform/tenants/storage-overview  (إجمالي المنصة + أعلى 20 شركة)
+exports.getStorageOverview = async (req, res) => {
+  try {
+    const [platform, top] = await Promise.all([
+      PlatformCounter.findById('storage').lean(),
+      Tenant.find({ 'storage.usedBytes': { $gt: 0 } })
+        .select('companyName storage storageQuotaBytesOverride').sort({ 'storage.usedBytes': -1 }).limit(20).lean(),
+    ]);
+    const cap = Number(process.env.STORAGE_PLATFORM_CAP_GB || 0) * 1073741824;
+    res.json({
+      usedBytes: platform?.usedBytes || 0, reservedBytes: platform?.reservedBytes || 0,
+      capBytes: cap || null, percent: cap ? Math.round(((platform?.usedBytes || 0) / cap) * 100) : null,
+      topTenants: top,
+    });
+  } catch (e) { console.error('[getStorageOverview]', e); res.status(500).json({ message: 'Failed to load storage' }); }
+};
+
+// GET /platform/tenants/:id/storage
+exports.getTenantStorage = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ message: 'Invalid id' });
+    const tenant = await Tenant.findById(req.params.id).select('storage storageQuotaBytesOverride').lean();
+    if (!tenant) return res.status(404).json({ message: 'Company not found' });
+
+    const byCategory = await Attachment.aggregate([
+      { $match: { tenantId: tenant._id, status: { $in: ['active', 'pending_delete'] } } },
+      { $group: { _id: '$category', bytes: { $sum: '$size' }, files: { $sum: 1 } } },
+      { $sort: { bytes: -1 } },
+    ]);
+    const quotaBytes = await getQuota(tenant);
+    const used = tenant.storage?.usedBytes || 0;
+    res.json({
+      usedBytes: used, quotaBytes, fileCount: tenant.storage?.fileCount || 0,
+      percent: quotaBytes ? Math.round((used / quotaBytes) * 100) : 0,
+      override: tenant.storageQuotaBytesOverride ?? null, byCategory,
+    });
+  } catch (e) { console.error('[getTenantStorage]', e); res.status(500).json({ message: 'Failed to load storage' }); }
+};
+
+// PUT /platform/tenants/:id/storage-quota   body: { mb: number | null }   (null = رجوع للافتراضي)
+exports.setTenantStorageQuota = async (req, res) => {
+  try {
+    const allowed = req.platformUser.role === 'owner_admin' || req.platformUser.permissions?.canManageSubscriptions === true;
+    if (!allowed) return res.status(403).json({ message: 'Access denied' });
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ message: 'Invalid id' });
+
+    const { mb } = req.body || {};
+    let bytes = null;
+    if (mb !== null) {
+      if (!Number.isFinite(Number(mb)) || Number(mb) < 0 || Number(mb) > 1048576)
+        return res.status(400).json({ message: 'mb must be between 0 and 1048576, or null' });
+      bytes = Math.round(Number(mb) * 1048576);
+    }
+    const t = await Tenant.findByIdAndUpdate(req.params.id, { $set: { storageQuotaBytesOverride: bytes } }, { new: true, select: '_id' }).lean();
+    if (!t) return res.status(404).json({ message: 'Company not found' });
+
+    PlatformLog.create({ userId: req.platformUser._id, tenantId: t._id, action: 'updateStorageQuota', status: 'success', ip: req.ip, metadata: { mb } }).catch(() => {});
+    res.json({ success: true });
+  } catch (e) { console.error('[setTenantStorageQuota]', e); res.status(500).json({ message: 'Failed' }); }
+};

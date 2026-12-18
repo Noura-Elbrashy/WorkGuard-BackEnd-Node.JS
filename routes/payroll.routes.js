@@ -115,6 +115,9 @@ const {
    getMyPayrollDaily,
 } = require('../controllers/myPayroll.controller');
 
+const { previewRegister, exportRegister,listBatches } = require('../controllers/payrollRegister.controller');
+const { payrollExportLimiter } = require('../middleware/ratelimiter');
+
 /* ============================================================
    Employee self-service (read-only, own data only)
    ⚠️ لازم تيجي قبل '/:id' عشان 'my' ما يتفسرش كـ id
@@ -125,6 +128,11 @@ router.get('/my/:id', protect, myPayrollLimiter, getMyPayrollRunById);
 router.get('/my/:id/daily', protect, myPayrollLimiter, getMyPayrollDaily);
  
 
+
+
+router.get('/register', protect, adminOnly, adminScopeMiddleware, previewRegister);
+router.post('/register/export', protect, adminOnly, protectAdminActions, adminScopeMiddleware, payrollExportLimiter, exportRegister);
+router.get('/register/batches', protect, adminOnly, adminScopeMiddleware, listBatches);
 /* ============================================================
    Admin routes (بدون أي تغيير)
 ============================================================ */

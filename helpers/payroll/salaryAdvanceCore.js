@@ -34,7 +34,7 @@ const addMonths       = (year, month, offset) => fromPeriodIndex(periodIndex(yea
    (بيتضاف لقسط الشهر اللي بعده وقت الـ approve).
    لو الموظف عليه أكتر من سلفة في الشهر: الأقدم صرفًا بياخد الأولوية.
 ============================================================ */
-async function calcAdvanceDeductions({ tenantId, userId, year, month, available }) {
+async function calcAdvanceDeductions({ tenantId, userId, year, month, available , currency = null }) {
   const empty = { total: 0, breakdown: [] };
   if (!tenantId || !userId) return empty; // ما نسيبش query من غير tenant أبدًا
 
@@ -42,6 +42,7 @@ async function calcAdvanceDeductions({ tenantId, userId, year, month, available 
     tenantId,
     user: userId,
     status: 'disbursed',
+    ...(currency ? { currency: { $in: [currency, null] } } : {}),
     installments: { $elemMatch: { year, month, status: 'scheduled' } },
   })
     .select('amount installments disbursedAt')
@@ -169,7 +170,9 @@ async function refreshDraftRunAdvances({ tenantId, run }) {
     userId: run.user,
     year:   run.period.year,
     month:  run.period.month,
+    currency: run.currency,
     available: baseNetCents / 100,
+    
   });
 
   if (sameBreakdown(run.advances?.breakdown, fresh.breakdown)) return 'unchanged';
@@ -193,7 +196,7 @@ async function refreshDraftRunAdvances({ tenantId, run }) {
 }
 
 const REFRESH_SELECT =
-  '_id user period status advances netSalary netSalaryBeforeAdjustment manualAdjustment updatedAt';
+  '_id user period status advances netSalary netSalaryBeforeAdjustment manualAdjustment updatedAt currency';
 
 // drafts موظف معيّن في شهور معينة (بعد صرف/إلغاء سلفة أو ترحيل قسط)
 async function refreshDraftRunsForUser({ tenantId, userId, periods }) {

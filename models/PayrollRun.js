@@ -18,7 +18,9 @@ const PayrollRunSchema = new mongoose.Schema({
     year: { type: Number, required: true },
     month: { type: Number, min: 1, max: 12 ,required: true }
   },
+currency: { type: String, default: null },
 
+payrollBranch: { type: mongoose.Schema.Types.ObjectId, ref: 'Branch', default: null },
 
    //
 employeeSnapshot: {
@@ -27,6 +29,7 @@ employeeSnapshot: {
   phone:               String,
   role:                String,
   salary:              Number,
+  currency:            String,
   workStartTime:       String,
   workEndTime:         String,
   workingDaysNames:    [String],
@@ -282,6 +285,8 @@ PayrollRunSchema.index({
   'period.year': 1,
   'period.month': 1
 });
+
+PayrollRunSchema.index({ tenantId: 1, 'period.year': 1, 'period.month': 1, status: 1, payrollBranch: 1, currency: 1 });
 
 PayrollRunSchema.pre('save', function(next) {
   if (!this.isNew && this.status === 'approved') {

@@ -7,6 +7,13 @@ const Tenant    = require('../../models/Tenant');
 const scopeGuard = require('../../security/scopeGuard');
 const { isValidTimezone, resolveTimezone, localDateStringToUTC } = require('../normalizeDay');
 const { parseBirthDate } = require('../history/trackedChanges');
+const { normalizeCurrency } = require('../currency');
+const { normalizeEmployeeCode } = require('../employeeCode');
+const { NID_RE, normalizeNid, sealNid } = require('../nationalId');
+
+// الرقم القومي ما يتخزّنش plain حتى في raw بتاع الصفوف الغلط
+const scrubRaw = (r) => (r['National ID'] ? { ...r, 'National ID': '***' } : r);
+
 
 const VALID_DAYS = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
 // ✅ حتى 5000 صف في الملف الواحد — أعلى من كده يفضل الشركة تقسّم الملف
@@ -62,12 +69,16 @@ async function validateEmployeeRows(rawRows, { tenantId, importer, tenantTimezon
   const [branches, departments, existingUsers, tenantDoc] = await Promise.all([
     Branch.find({ tenantId }).select('name timezone').lean(),
     Department.find({ tenantId }).select('name').lean(),
-    User.find({ tenantId }).select('email').lean(),
-    Tenant.findById(tenantId).select('timezone').lean(),
+    User.find({ tenantId }).select('email employeeCode').lean(),
+    Tenant.findById(tenantId).select('timezone baseCurrency').lean(),
   ]);
 
   const existingEmails = new Set(existingUsers.map(u => u.email.toLowerCase()));
+
   const seenEmailsInFile = new Set();
+
+const existingCodes = new Set(existingUsers.map((u) => u.employeeCode).filter(Boolean));
+const seenCodesInFile = new Set();
 
   const results = [];
   let adminCountInFile = 0;
@@ -204,6 +215,36 @@ async function validateEmployeeRows(rawRows, { tenantId, importer, tenantTimezon
 const birth = parseBirthDate(String(raw['Birth Date'] ?? '').trim());
 if (birth.error) push('Birth Date', birth.error);
 
+
+// ── Employee Code (اختياري، فاضي = تلقائي) ──
+const codeInput = normalizeEmployeeCode(String(raw['Employee Code'] ?? ''));
+if (codeInput === false) push('Employee Code', 'Invalid code (A-Z, 0-9, . _ / - ; max 30)');
+else if (codeInput) {
+  if (isViewControl) push('Employee Code', 'View & Control accounts cannot have an employee code');   // NEW
+  if (!isImporterGlobalAdmin) push('Employee Code', 'Only a Global Admin can set custom employee codes');
+  if (existingCodes.has(codeInput)) push('Employee Code', 'Code already exists in this company');
+  if (seenCodesInFile.has(codeInput)) push('Employee Code', 'Duplicate code within this file');
+  seenCodesInFile.add(codeInput);
+}
+
+// ── Currency (اختياري، فاضي = عملة الشركة) ──
+const curInput = normalizeCurrency(String(raw['Currency'] ?? ''));
+if (curInput === false) push('Currency', 'Invalid ISO 4217 code (e.g. EGP, AED, USD)');
+else if (curInput && isViewControl) push('Currency', 'View & Control accounts have no currency');
+const currency = isViewControl ? null : (curInput || tenantDoc?.baseCurrency || null);
+if (!isViewControl && !currency) push('Currency', 'Company currency is not set: fill this column or set it in settings');
+
+
+
+    // ── National ID (اختياري، Global Admin فقط، بيتشفّر تحت) ──
+    const nidRaw = String(raw['National ID'] ?? '').trim();
+    if (nidRaw) {
+      if (!isImporterGlobalAdmin) push('National ID', 'Only a Global Admin can import national ID numbers');
+      else if (isViewControl) push('National ID', 'View & Control accounts cannot have a national ID');
+      else if (!NID_RE.test(normalizeNid(nidRaw))) push('National ID', 'Invalid ID number (5-30 letters/digits)');
+    }
+
+
     // ── Employment Dates ──
     const isSingleBranchForTZ = branchIds.length === 1;
     const branchDocForTZ = isSingleBranchForTZ ? branches.find(b => String(b._id) === String(branchIds[0])) : null;
@@ -232,8 +273,13 @@ if (birth.error) push('Birth Date', birth.error);
       }
     }
 
+        const userId = errors.length ? null : new mongoose.Types.ObjectId();
+    const sealed = userId && nidRaw ? sealNid(nidRaw, tenantId, userId) : null;
+
+
     const normalized = errors.length ? null : {
-      name, email, role,
+      name, email, role,currency,
+      employeeCode: isViewControl ? null : (codeInput || null),
       branches: branchIds,
       departments: deptIds,
       phone: String(raw['Phone'] || '').trim() || undefined,
@@ -242,8 +288,8 @@ if (birth.error) push('Birth Date', birth.error);
       birthDate: birth.value,
       workStartTime, workEndTime,
       workingDaysNames,
-      workingHoursPerDay,     // ✅ auto-computed
-      requiredWorkingDays,    // ✅ auto-computed
+      workingHoursPerDay,     //  auto-computed
+      requiredWorkingDays,    // auto-computed
       isNightShift: parseBool(raw['Is Night Shift']),
       // ✅ Allow Remote Absence و Allowed Transit Minutes مش متاحين من الاستيراد —
       // إعدادات دقيقة على مستوى الفرد، الأدمن يعدّلهم بعد كده من Edit Employee لو محتاج
@@ -253,11 +299,15 @@ if (birth.error) push('Birth Date', birth.error);
       workforceParticipation,
       adminScope,
       effectiveTZ,
+            userId,
+      nationalIdEnc: sealed?.nationalIdEnc ?? null,
+      nationalIdMasked: sealed?.nationalIdMasked ?? null,
+
     };
 
     results.push({
       rowNumber,
-      raw,
+      raw: scrubRaw(raw),
       normalized,
       status: errors.length ? 'invalid' : 'valid',
       errors,

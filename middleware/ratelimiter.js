@@ -45,3 +45,29 @@ exports.myAdvanceWriteLimiter = rateLimit({
   keyGenerator: (req) => `${req.tenantId || 'x'}:${req.user?._id || 'anon'}`,
   message: { message: 'Too many advance requests, please try again later' },
 });
+
+
+exports.sensitiveReadLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `${req.tenantId || 'x'}:${req.user?._id || 'anon'}`,
+  message: { message: 'Too many sensitive requests, please try again later' },
+});
+
+exports.payrollExportLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `${req.tenantId || 'x'}:${req.user?._id || 'anon'}`,
+  message: { message: 'Too many export requests, please try again later' },
+});
+
+
+exports.attachmentLimiter = rateLimit({
+  windowMs: 60 * 1000, max: 30, standardHeaders: true, legacyHeaders: false,
+  keyGenerator: (req) => `${req.tenantId || 'x'}:${req.user?._id || 'anon'}`,
+  message: { message: 'Too many file requests, please try again later' },
+});

@@ -9,6 +9,7 @@ function buildEmployeeSnapshot(user, baseSalary) {
   return {
     name: user.name, email: user.email, phone: user.phone, role: user.role,
     salary: baseSalary,
+    currency: user.currency || null,
     workStartTime: user.workStartTime, workEndTime: user.workEndTime,
     workingDaysNames: user.workingDaysNames, workingHoursPerDay: user.workingHoursPerDay,
     requiredWorkingDays: user.requiredWorkingDays, isNightShift: user.isNightShift,
@@ -36,6 +37,8 @@ function buildPayrollRunDoc({
     tenantId,
     user: userId,
     period: { year, month },
+currency: payroll.currency ?? user?.currency ?? null,
+payrollBranch: payroll.payrollBranch ?? idOf(user?.branches?.[0]) ?? null,
 
     baseSalary:   payroll.baseSalary,
     dailySalary:  payroll.dailySalary,
@@ -50,6 +53,8 @@ function buildPayrollRunDoc({
     advances:   payroll.advances   || { total: 0, breakdown: [] },
 
     netSalary: payroll.netSalary,
+    // currency: user.currency || null,
+    // currency:payroll.currency ?? user.currency,
     // الرقم الخام للنظام — مرجع تدقيقي، والـ Manual Adjustment بيتصفّر مع كل generate
     netSalaryBeforeAdjustment: payroll.netSalary,
     manualAdjustment: { amount: 0, reason: null, appliedBy: null, appliedAt: null },

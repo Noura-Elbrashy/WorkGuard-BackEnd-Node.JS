@@ -1,9 +1,9 @@
 const TRACKED_USER_FIELDS = [
-  'name', 'email', 'role', 'salary', 'birthDate', 'phone', 'address',
+  'name', 'email', 'role', 'salary','currency', 'birthDate', 'phone', 'address',
   'branches', 'departments',
   'workStartTime', 'workEndTime', 'workingDaysNames', 'workingHoursPerDay',
   'requiredWorkingDays', 'isNightShift', 'workTimezone', 'allowedTransitMinutes',
-  'isFullyRemote', 'allowRemoteAbsence', 'workforceParticipation',
+  'isFullyRemote', 'allowRemoteAbsence', 'workforceParticipation','employeeCode', 'payrollBranch', 'paymentMethod',
 ];
 
 const norm = (v) => {
